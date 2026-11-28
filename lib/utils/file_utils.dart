@@ -19,22 +19,12 @@ class FileUtils {
 
   /// 验证文件名是否安全（不包含非法字符）
   static bool isValidFileName(String name) {
-    const invalidChars = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
-    for (final c in invalidChars) {
+    for (final c in _invalidChars) {
       if (name.contains(c)) {
         return false;
       }
     }
     return name.trim().isNotEmpty;
-  }
-
-  /// 过滤文件名中的非法字符
-  static String sanitizeFileName(String name) {
-    String result = name;
-    for (final c in _invalidChars) {
-      result = result.replaceAll(c, '_');
-    }
-    return result.trim();
   }
 
   /// 格式化播放时间

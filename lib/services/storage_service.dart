@@ -13,20 +13,15 @@ import 'path_provider_service.dart';
 /// 管理加密视频的目录结构、文件命名、扫描建模与统计；
 /// 文件夹元数据（.folders.json）由 FolderMetadataService 负责。
 class StorageService {
-  /// 初始化所有必需的目录
+  /// 初始化所有必需的目录（create 自身幂等，已存在时不会报错）
   static Future<void> initDirectories() async {
-    final lockDir = Directory(await PathProviderService.getLockVideoDir());
-    final unlockDir = Directory(await PathProviderService.getUnlockVideoDir());
-    final cacheDir = Directory(await PathProviderService.getCacheDir());
-
-    if (!await lockDir.exists()) {
-      await lockDir.create(recursive: true);
-    }
-    if (!await unlockDir.exists()) {
-      await unlockDir.create(recursive: true);
-    }
-    if (!await cacheDir.exists()) {
-      await cacheDir.create(recursive: true);
+    final dirs = [
+      await PathProviderService.getLockVideoDir(),
+      await PathProviderService.getUnlockVideoDir(),
+      await PathProviderService.getCacheDir(),
+    ];
+    for (final dir in dirs) {
+      await Directory(dir).create(recursive: true);
     }
   }
 

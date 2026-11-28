@@ -64,8 +64,7 @@ class VideoGrid extends StatelessWidget {
         }
 
         return SliverPadding(
-          padding: const EdgeInsets.fromLTRB(
-              AppSpacing.spacing4, AppSpacing.spacing4, AppSpacing.spacing4, AppSpacing.spacing4),
+          padding: const EdgeInsets.all(AppSpacing.spacing4),
           sliver: SliverGrid(
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: GridLayout.crossAxisCount,

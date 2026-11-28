@@ -41,7 +41,6 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   VideoPlayerController? _controller;
   bool _isLoading = true;
   String? _error;
-  String? _tempPath;
 
   /// 当前播放源（代理播放时持有需停止的代理实例）
   PlaybackSource? _source;
@@ -88,12 +87,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       onProgress: _onDecryptProgress,
     );
     _source = source;
-    _tempPath = source.filePath;
 
     debugPrint('[SnPlayer] VideoPlayerScreen: 播放源 ${source.kind.name}');
-    final controller = source.kind == PlaybackSourceKind.proxy
-        ? VideoPlayerController.networkUrl(Uri.parse(source.url!))
-        : VideoPlayerController.file(File(source.filePath!));
+    final controller = _createController(source);
     _controller = controller;
 
     try {
@@ -104,7 +100,6 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       // initialize/play 失败时必须 dispose controller，避免 ExoPlayer 原生资源泄露
       controller.dispose();
       _controller = null;
-      _tempPath = null;
       await _resolver.discard(source);
       _source = null;
 
@@ -121,6 +116,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       }
       rethrow;
     }
+  }
+
+  /// 按播放源类型创建控制器：代理走 HTTP，其余读本地文件
+  VideoPlayerController _createController(PlaybackSource source) {
+    if (source.kind == PlaybackSourceKind.proxy) {
+      return VideoPlayerController.networkUrl(Uri.parse(source.url!));
+    }
+    return VideoPlayerController.file(File(source.filePath!));
   }
 
   /// 解密进度回调（整数百分比变化才 setState，避免高频重建）
@@ -206,30 +209,28 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
 
     // 磁盘缓存文件（缓存命中/全量解密产物）均保留供二次播放，
     // 由 PlaybackCacheManager 的过期/LRU 清理管理生命周期；
-    // 代理播放纯内存解密不落盘（_tempPath 恒为 null），无需清理
+    // 代理播放纯内存解密不落盘，无需清理
 
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
     return Scaffold(
       backgroundColor: Colors.black,
       // 全屏时隐藏 AppBar，把整屏交给视频
-      appBar: _isFullscreen ? null : _buildAppBar(colorScheme),
+      appBar: _isFullscreen ? null : _buildAppBar(),
       body: SafeArea(
         // 非全屏时 AppBar 已占据顶部，无需再让出安全区
         top: _isFullscreen,
         child: Center(
-          child: _buildContent(colorScheme),
+          child: _buildContent(),
         ),
       ),
     );
   }
 
-  PreferredSizeWidget? _buildAppBar(ColorScheme colorScheme) {
+  PreferredSizeWidget? _buildAppBar() {
     return AppBar(
       backgroundColor: Colors.black,
       foregroundColor: Colors.white,
@@ -246,67 +247,76 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     );
   }
 
-  Widget _buildContent(ColorScheme colorScheme) {
+  Widget _buildContent() {
     if (_isLoading) {
-      final progress = _decryptProgress;
-      return Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          if (progress == null)
-            const CircularProgressIndicator(color: Colors.white70)
-          else
-            SizedBox(
-              width: 220,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(3),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 6,
-                  color: Colors.white70,
-                  backgroundColor: Colors.white24,
-                ),
-              ),
-            ),
-          const SizedBox(height: AppSpacing.spacing5),
-          Text(
-            progress == null
-                ? '准备播放...'
-                : '正在解密 ${(progress * 100).floor()}%',
-            style: const TextStyle(color: Colors.white70, fontSize: AppFontSize.sm),
-          ),
-        ],
-      );
+      return _buildLoadingView();
     }
-
     if (_error != null) {
-      return Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.error_outline,
-              size: AppSizes.emptyStateIcon, color: Colors.white70),
-          const SizedBox(height: AppSpacing.spacing5),
-          Text(
-            _error!,
-            style: const TextStyle(color: Colors.white70, fontSize: AppFontSize.sm),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: AppSpacing.spacing7),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('返回'),
-          ),
-        ],
-      );
+      return _buildErrorView(_error!);
     }
-
     if (_controller != null && _controller!.value.isInitialized) {
-      return _buildPlayer(colorScheme);
+      return _buildPlayer();
     }
-
     return const SizedBox.shrink();
   }
 
-  Widget _buildPlayer(ColorScheme colorScheme) {
+  /// 加载视图：无法预估进度时转圈，全量解密阶段显示百分比
+  Widget _buildLoadingView() {
+    final progress = _decryptProgress;
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        if (progress == null)
+          const CircularProgressIndicator(color: Colors.white70)
+        else
+          SizedBox(
+            width: 220,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 6,
+                color: Colors.white70,
+                backgroundColor: Colors.white24,
+              ),
+            ),
+          ),
+        const SizedBox(height: AppSpacing.spacing5),
+        Text(
+          progress == null
+              ? '准备播放...'
+              : '正在解密 ${(progress * 100).floor()}%',
+          style: const TextStyle(
+              color: Colors.white70, fontSize: AppFontSize.sm),
+        ),
+      ],
+    );
+  }
+
+  /// 错误视图
+  Widget _buildErrorView(String message) {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const Icon(Icons.error_outline,
+            size: AppSizes.emptyStateIcon, color: Colors.white70),
+        const SizedBox(height: AppSpacing.spacing5),
+        Text(
+          message,
+          style: const TextStyle(
+              color: Colors.white70, fontSize: AppFontSize.sm),
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: AppSpacing.spacing7),
+        ElevatedButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('返回'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPlayer() {
     return PlayerGesture(
       controller: _controller!,
       onTap: _onGestureTap,

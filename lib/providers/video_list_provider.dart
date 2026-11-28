@@ -1,7 +1,6 @@
 // lib/providers/video_list_provider.dart — 视频列表状态门面（列表/筛选/处理状态，导入导出与缩略图委托协作对象）
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -180,16 +179,8 @@ class VideoListProvider extends ChangeNotifier {
   Future<bool> deleteVideo(VideoItem video) async {
     final success = await SafeDeleteHelper.safeDeleteVideo(video);
     if (success) {
-      // 同步清理磁盘缓存缩略图
-      if (video.thumbCachePath != null) {
-        try {
-          await File(video.thumbCachePath!).delete();
-        } catch (_) {
-          // 文件可能已被清理，忽略
-        }
-      }
-      video.thumbCachePath = null;
-      _thumbnails.forgetVideo(video.id);
+      // 同步清理磁盘缩略图缓存与在途标记
+      await _thumbnails.forgetVideo(video);
       _videos.removeWhere((v) => v.id == video.id);
       _invalidateFolderCache();
       notifyListeners();

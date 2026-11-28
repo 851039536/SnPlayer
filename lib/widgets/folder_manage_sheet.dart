@@ -87,8 +87,6 @@ class _FolderManageSheetState extends State<FolderManageSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.only(bottom: AppSpacing.spacing5),
@@ -123,35 +121,35 @@ class _FolderManageSheetState extends State<FolderManageSheet> {
 
             const SizedBox(height: AppSpacing.spacing3),
 
-            // 文件夹列表
-            if (_folders.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(AppSpacing.spacing8),
-                child: Text(
-                  '还没有文件夹，点击右上角创建一个吧',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              )
-            else
-              ListView.separated(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.sheetHorizontal),
-                itemCount: _folders.length,
-                separatorBuilder: (_, __) =>
-                    const SizedBox(height: AppSpacing.spacing3),
-                itemBuilder: (context, index) {
-                  final folder = _folders[index];
-                  return _buildFolderRow(context, folder);
-                },
-              ),
+            _buildFolderList(context),
           ],
         ),
       ),
+    );
+  }
+
+  /// 文件夹列表：空态提示或可就地刷新的列表
+  Widget _buildFolderList(BuildContext context) {
+    if (_folders.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.all(AppSpacing.spacing8),
+        child: Text(
+          '还没有文件夹，点击右上角创建一个吧',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      );
+    }
+    return ListView.separated(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sheetHorizontal),
+      itemCount: _folders.length,
+      separatorBuilder: (_, __) =>
+          const SizedBox(height: AppSpacing.spacing3),
+      itemBuilder: (context, index) => _buildFolderRow(context, _folders[index]),
     );
   }
 

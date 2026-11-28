@@ -4,14 +4,14 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
-import '../models/video_item.dart';
 import '../config/crypto.dart';
 import '../config/grid_layout.dart';
-import '../utils/color_utils.dart';
+import '../models/video_item.dart';
 import '../theme/app_colors.dart';
-import '../theme/app_spacing.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
+import '../theme/app_spacing.dart';
+import '../utils/color_utils.dart';
 
 /// 视频卡片组件
 ///
@@ -109,36 +109,39 @@ class VideoCard extends StatelessWidget {
           ),
           if (folderLabel != null) ...[
             const SizedBox(height: AppSpacing.spacing2),
-            // 用文件夹自身颜色，与标签栏色彩语言保持一致；
-            // 超长时省略，避免撑破卡片
-            Container(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.spacing2, vertical: 2),
-              decoration: BoxDecoration(
-                color: folderTint.withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(AppRadius.sm),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.folder_rounded,
-                      size: AppSizes.iconXxs, color: folderTint),
-                  const SizedBox(width: AppSpacing.spacing1),
-                  Flexible(
-                    child: Text(
-                      folderLabel!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color: folderTint,
-                            fontWeight: FontWeight.w500,
-                          ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            _buildFolderTag(context),
           ],
+        ],
+      ),
+    );
+  }
+
+  /// 文件夹标签（用文件夹自身颜色，与标签栏色彩语言保持一致）
+  Widget _buildFolderTag(BuildContext context) {
+    final tint = folderTint;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.spacing2, vertical: 2),
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: 0.18),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.folder_rounded, size: AppSizes.iconXxs, color: tint),
+          const SizedBox(width: AppSpacing.spacing1),
+          Flexible(
+            child: Text(
+              folderLabel!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: tint,
+                    fontWeight: FontWeight.w500,
+                  ),
+            ),
+          ),
         ],
       ),
     );

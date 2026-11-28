@@ -173,15 +173,6 @@ class PlaybackCacheManager {
     return files;
   }
 
-  /// 清理过期缓存文件
-  ///
-  /// 删除 [playCacheExpireDays] 天前的缓存文件。
-  /// 返回删除的文件数量。
-  static Future<int> cleanupExpiredCache(String cacheDir) async {
-    final files = await _listPlayCacheFiles(cacheDir);
-    return _deleteExpired(files);
-  }
-
   /// 删除列表中已过期的缓存文件，并从列表移除（供后续 LRU 阶段复用列表）
   static Future<int> _deleteExpired(List<_CacheFileInfo> files) async {
     int deleted = 0;
@@ -257,7 +248,7 @@ class PlaybackCacheManager {
   }
 
   /// 执行完整的缓存清理（孤儿临时文件回收 + 过期 + 超量），单次目录遍历
-  static Future<void> performCleanup(String cacheDir) async {
+  static Future<void> _performCleanup(String cacheDir) async {
     final files = await _listPlayCacheFiles(cacheDir, reapOrphans: true);
     await _deleteExpired(files);
     await _evictOversized(files);
@@ -268,7 +259,7 @@ class PlaybackCacheManager {
   /// 调用方负责延迟执行，避免与首屏扫描竞争 IO。
   static Future<void> performStartupCleanup() async {
     final cacheDir = await PathProviderService.getCacheDir();
-    await performCleanup(cacheDir);
+    await _performCleanup(cacheDir);
 
     final thumbCacheDir = await PathProviderService.getThumbCacheDir();
     await ThumbnailService.cleanupExpiredCache(thumbCacheDir);

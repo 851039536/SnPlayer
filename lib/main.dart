@@ -2,8 +2,8 @@
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'providers/video_list_provider.dart';
 import 'providers/folder_provider.dart';
+import 'providers/video_list_provider.dart';
 import 'screens/video_list_screen.dart';
 import 'theme/app_theme.dart';
 

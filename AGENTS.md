@@ -142,7 +142,7 @@ offset 64+:    AES-256-CTR 密文
 
 所有前台加解密操作均有可见进度（底层 Isolate 进度经 `onProgress` 回调逐层上报）：
 
-- **CryptoProgressDialog / CryptoProgressController**（UI：`widgets/crypto_progress_dialog.dart`；状态：`providers/crypto_progress_controller.dart`）— 统一的模态进度对话框：标题 + 文件名 + 线性进度条 + 百分比，批量场景显示「第 n/总数 个」；controller 按整数百分比节流 notifyListeners，避免高频重建；对话框用 PopScope 屏蔽返回键，由调用方在 finally 中关闭
+- **CryptoProgressDialog / CryptoProgressController**（UI：`widgets/crypto_progress_dialog.dart`；状态：`providers/crypto_progress_controller.dart`）— 统一的模态进度对话框：标题 + 文件名 + 线性进度条 + 百分比，批量场景显示「第 n/总数 个」；controller 按整数百分比节流 notifyListeners，避免高频重建；对话框用 PopScope 屏蔽返回键；常规场景调用 `CryptoProgressDialog.run` 自动完成显示/关闭/释放，需中途切换文案时才用 `show` 自行在 finally 中关闭
 - **加密导入** — `VideoListProvider.pickVideoFiles()` 选文件后由列表页调 `encryptVideos()` 批量加密，全程模态进度对话框（文件名/第 n 个/百分比），完成后 SnackBar 汇总成功/失败数；加密期间视频尚未入列表，不写 processingState
 - **解密导出** — 进度双通道：模态进度对话框 + 视频卡片角标徽章（processingState 文本）
 - **第三方播放全量解密降级** — `ExternalPlayHandler`（`screens/external_play_flow.dart`）内使用同一进度对话框（流式代理启动阶段为不定进度态，降级解密时显示百分比）

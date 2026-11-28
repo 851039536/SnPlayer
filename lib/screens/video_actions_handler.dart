@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/video_item.dart';
-import '../providers/crypto_progress_controller.dart';
 import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
 import '../services/file_intent_gateway.dart';
@@ -31,67 +30,76 @@ class VideoActionsHandler {
     VideoItem video,
     VideoListProvider videoProvider,
   ) {
-    final colorScheme = Theme.of(context).colorScheme;
-
     ActionSheet.show(
       context,
       title: video.displayName,
-      items: [
-        // 播放
-        ActionSheetItem(
-          icon: Icons.play_arrow_rounded,
-          label: '播放',
-          color: colorScheme.primary,
-          onTap: () => _playVideo(context, video),
-        ),
-        // 第三方播放
-        ActionSheetItem(
-          icon: Icons.open_in_new_rounded,
-          label: '第三方播放',
-          color: AppColors.warningOf(context),
-          onTap: () => _externalPlay.play(context, video),
-        ),
-        // 解密导出
-        ActionSheetItem(
-          icon: Icons.file_download_rounded,
-          label: '解密导出',
-          color: AppColors.successOf(context),
-          onTap: () => _decryptVideo(context, video, videoProvider),
-        ),
-        // 重命名
-        ActionSheetItem(
-          icon: Icons.edit_rounded,
-          label: '重命名',
-          onTap: () => _renameVideo(context, video, videoProvider),
-        ),
-        // 移动到文件夹
-        ActionSheetItem(
-          icon: Icons.folder_rounded,
-          label: '移动到文件夹',
-          onTap: () => _moveVideo(context, video, videoProvider),
-        ),
-        // 详细信息
-        ActionSheetItem(
-          icon: Icons.info_outline_rounded,
-          label: '详细信息',
-          color: AppColors.brand,
-          onTap: () => VideoDetailSheet.show(context, video),
-        ),
-        // 打开存储路径
-        ActionSheetItem(
-          icon: Icons.folder_open_rounded,
-          label: '打开存储路径',
-          onTap: () => _openStoragePath(context, video),
-        ),
-        // 删除
-        ActionSheetItem(
-          icon: Icons.delete_outline_rounded,
-          label: '删除',
-          color: colorScheme.error,
-          onTap: () => _deleteVideo(context, video, videoProvider),
-        ),
-      ],
+      items: _buildActionItems(context, video, videoProvider),
     );
+  }
+
+  /// 构建动作面板条目
+  List<ActionSheetItem> _buildActionItems(
+    BuildContext context,
+    VideoItem video,
+    VideoListProvider videoProvider,
+  ) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return [
+      // 播放
+      ActionSheetItem(
+        icon: Icons.play_arrow_rounded,
+        label: '播放',
+        color: colorScheme.primary,
+        onTap: () => _playVideo(context, video),
+      ),
+      // 第三方播放
+      ActionSheetItem(
+        icon: Icons.open_in_new_rounded,
+        label: '第三方播放',
+        color: AppColors.warningOf(context),
+        onTap: () => _externalPlay.play(context, video),
+      ),
+      // 解密导出
+      ActionSheetItem(
+        icon: Icons.file_download_rounded,
+        label: '解密导出',
+        color: AppColors.successOf(context),
+        onTap: () => _decryptVideo(context, video, videoProvider),
+      ),
+      // 重命名
+      ActionSheetItem(
+        icon: Icons.edit_rounded,
+        label: '重命名',
+        onTap: () => _renameVideo(context, video, videoProvider),
+      ),
+      // 移动到文件夹
+      ActionSheetItem(
+        icon: Icons.folder_rounded,
+        label: '移动到文件夹',
+        onTap: () => _moveVideo(context, video, videoProvider),
+      ),
+      // 详细信息
+      ActionSheetItem(
+        icon: Icons.info_outline_rounded,
+        label: '详细信息',
+        color: AppColors.brand,
+        onTap: () => VideoDetailSheet.show(context, video),
+      ),
+      // 打开存储路径
+      ActionSheetItem(
+        icon: Icons.folder_open_rounded,
+        label: '打开存储路径',
+        onTap: () => _openStoragePath(context, video),
+      ),
+      // 删除
+      ActionSheetItem(
+        icon: Icons.delete_outline_rounded,
+        label: '删除',
+        color: colorScheme.error,
+        onTap: () => _deleteVideo(context, video, videoProvider),
+      ),
+    ];
   }
 
   void _playVideo(BuildContext context, VideoItem video) {
@@ -115,20 +123,14 @@ class VideoActionsHandler {
     final confirmed = await VideoDialogs.showDecryptConfirm(context, video.displayName);
     if (confirmed != true || !context.mounted) { return; }
 
-    final controller = CryptoProgressController(
+    final success = await CryptoProgressDialog.run(
+      context,
       label: '正在解密导出',
       fileName: video.displayName,
       progress: 0.0,
+      action: (controller) =>
+          provider.decryptAndExport(video, controller: controller),
     );
-    CryptoProgressDialog.show(context, controller);
-
-    bool success = false;
-    try {
-      success = await provider.decryptAndExport(video, controller: controller);
-    } finally {
-      if (context.mounted) { Navigator.pop(context); } // 关闭进度对话框
-      controller.dispose();
-    }
 
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(

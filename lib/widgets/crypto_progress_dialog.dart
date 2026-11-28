@@ -8,16 +8,8 @@ import '../theme/app_spacing.dart';
 
 /// 模态进度对话框
 ///
-/// 不可点击遮罩关闭；调用方负责在操作结束后 Navigator.pop 关闭。
-/// 用法：
-/// ```dart
-/// final controller = CryptoProgressController(label: '正在加密');
-/// CryptoProgressDialog.show(context, controller); // 不 await
-/// try { await doWork(controller); } finally {
-///   if (mounted) { Navigator.pop(context); }
-///   controller.dispose();
-/// }
-/// ```
+/// 不可点击遮罩关闭。常规场景优先用 [run]：自动完成显示/关闭/释放；
+/// 需要在执行中切换文案或提前关闭时，才用 [show] 自行管理生命周期。
 class CryptoProgressDialog extends StatelessWidget {
   final CryptoProgressController controller;
 
@@ -32,6 +24,32 @@ class CryptoProgressDialog extends StatelessWidget {
         child: CryptoProgressDialog(controller: controller),
       ),
     );
+  }
+
+  /// 显示进度对话框并执行 [action]，结束后自动关闭并释放 controller
+  ///
+  /// [action] 抛出的异常会原样向上抛出，由调用方决定提示方式。
+  static Future<T> run<T>(
+    BuildContext context, {
+    required String label,
+    String? fileName,
+    double? progress,
+    required Future<T> Function(CryptoProgressController controller) action,
+  }) async {
+    final controller = CryptoProgressController(
+      label: label,
+      fileName: fileName ?? '',
+      progress: progress,
+    );
+    show(context, controller);
+    try {
+      return await action(controller);
+    } finally {
+      if (context.mounted) {
+        Navigator.pop(context);
+      }
+      controller.dispose();
+    }
   }
 
   @override

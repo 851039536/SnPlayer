@@ -7,6 +7,7 @@ import '../../theme/app_colors.dart';
 import '../../theme/app_duration.dart';
 import '../../theme/app_font_size.dart';
 import '../../theme/app_spacing.dart';
+import '../../utils/file_utils.dart';
 
 /// 增强进度条
 ///
@@ -66,7 +67,7 @@ class PlayerProgressBar extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        _formatDuration(position),
+                        FileUtils.formatDuration(position),
                         style: const TextStyle(
                           color: AppColors.playerOnSurface,
                           fontSize: AppFontSize.xs,
@@ -74,7 +75,7 @@ class PlayerProgressBar extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        _formatDuration(duration),
+                        FileUtils.formatDuration(duration),
                         style: const TextStyle(
                           color: AppColors.playerOnSurfaceMuted,
                           fontSize: AppFontSize.xs,
@@ -90,16 +91,6 @@ class PlayerProgressBar extends StatelessWidget {
         );
       },
     );
-  }
-
-  String _formatDuration(Duration d) {
-    final hours = d.inHours;
-    final minutes = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final seconds = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    if (hours > 0) {
-      return '$hours:${minutes.padLeft(2, '0')}:$seconds';
-    }
-    return '$minutes:$seconds';
   }
 }
 

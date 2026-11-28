@@ -45,7 +45,7 @@ class VideoExportService {
           // 临时文件可能尚未创建
         }
       }
-      debugPrint('[SnPlayer] VideoExportService: $e');
+      debugPrint('[SnPlayer] VideoExportService.exportDecrypted: $e');
       return false;
     }
   }
