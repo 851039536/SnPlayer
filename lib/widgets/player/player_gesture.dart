@@ -8,6 +8,7 @@ import 'package:video_player/video_player.dart';
 import '../../theme/app_duration.dart';
 import '../../theme/app_font_size.dart';
 import '../../theme/app_radius.dart';
+import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 import '../../utils/file_utils.dart';
 
@@ -247,7 +248,7 @@ class _PlayerGestureState extends State<PlayerGesture> {
                           ? Icons.fast_forward_rounded
                           : Icons.fast_rewind_rounded,
                       color: Colors.white,
-                      size: 24,
+                      size: AppSizes.iconLg,
                     ),
                     const SizedBox(width: AppSpacing.spacing3),
                     Text(
@@ -270,7 +271,7 @@ class _PlayerGestureState extends State<PlayerGesture> {
             child: Container(
               padding: const EdgeInsets.symmetric(
                 horizontal: AppSpacing.spacing6,
-                vertical: 10,
+                vertical: AppSpacing.spacing3,
               ),
               decoration: BoxDecoration(
                 color: Colors.black.withValues(alpha: 0.75),
@@ -280,7 +281,7 @@ class _PlayerGestureState extends State<PlayerGesture> {
                 FileUtils.formatDuration(_dragTargetPosition!),
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: AppFontSize.xl + 2,
+                  fontSize: AppFontSize.xxl,
                   fontWeight: FontWeight.bold,
                 ),
               ),

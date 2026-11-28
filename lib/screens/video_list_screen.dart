@@ -8,11 +8,11 @@ import 'package:provider/provider.dart';
 import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
 import '../services/permission_service.dart';
-import '../theme/app_font_size.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 import '../utils/grid_geometry.dart';
 import '../widgets/folder_tabs.dart';
+import '../widgets/status_view.dart';
 import '../widgets/video_grid.dart';
 import '../widgets/video_list_bottom_bar.dart';
 import 'list_actions_handler.dart';
@@ -175,52 +175,21 @@ class _VideoListScreenState extends State<VideoListScreen> {
     if (_isInitializing) {
       return Scaffold(
         backgroundColor: colorScheme.surface,
-        body: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const CircularProgressIndicator(),
-              const SizedBox(height: AppSpacing.spacing5),
-              Text('正在初始化...',
-                style: TextStyle(color: colorScheme.onSurfaceVariant),
-              ),
-            ],
-          ),
-        ),
+        body: const StatusView(loading: true, title: '正在初始化...'),
       );
     }
 
     if (!_hasPermission) {
       return Scaffold(
         backgroundColor: colorScheme.surface,
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.spacing8),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.folder_off_rounded, size: 72,
-                  color: colorScheme.onSurfaceVariant.withValues(alpha: 0.5)),
-                const SizedBox(height: AppSpacing.spacing7),
-                Text('需要存储权限才能访问视频文件',
-                  style: Theme.of(context).textTheme.titleMedium,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: AppSpacing.spacing3),
-                Text('请在设置中授予存储权限',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: AppSpacing.spacing7),
-                FilledButton.icon(
-                  onPressed: _initApp,
-                  icon: const Icon(Icons.security_rounded),
-                  label: const Text('授予权限'),
-                ),
-              ],
-            ),
+        body: StatusView(
+          icon: Icons.folder_off_rounded,
+          title: '需要存储权限才能访问视频文件',
+          message: '请在设置中授予存储权限',
+          action: FilledButton.icon(
+            onPressed: _initApp,
+            icon: const Icon(Icons.security_rounded),
+            label: const Text('授予权限'),
           ),
         ),
       );
@@ -261,35 +230,57 @@ class _VideoListScreenState extends State<VideoListScreen> {
 
   PreferredSizeWidget _buildAppBar() {
     return AppBar(
-      title: const Text(
-        'SnPlayer',
-        style: TextStyle(
-          fontWeight: FontWeight.w700,
-          fontSize: AppFontSize.xl,
-          letterSpacing: -0.5,
-        ),
-      ),
+      // 标题样式由 AppBarTheme.titleTextStyle 统一提供
+      title: const Text('SnPlayer'),
       actions: [
         IconButton(
           icon: const Icon(Icons.add_rounded, size: AppSizes.iconSm),
-          tooltip: '安全访问添加',
+          tooltip: '导入并加密视频',
           onPressed: () => ListActionsHandler.pickAndEncryptVideos(context),
         ),
-        IconButton(
-          icon: const Icon(Icons.cleaning_services_rounded, size: AppSizes.iconSm),
-          tooltip: '清理缓存',
-          onPressed: () => ListActionsHandler.cleanupCache(
-            context,
-            onVisibleRangeReset: _resetVisibleRangeTracking,
-          ),
-        ),
-        IconButton(
-          icon: const Icon(Icons.storage_rounded, size: AppSizes.iconSm),
-          tooltip: '存储统计',
-          onPressed: () => ListActionsHandler.showStorageStats(context),
+        PopupMenuButton<_ListMenuAction>(
+          icon: const Icon(Icons.more_vert_rounded, size: AppSizes.iconSm),
+          tooltip: '更多',
+          onSelected: _onMenuSelected,
+          itemBuilder: (context) => const [
+            PopupMenuItem(
+              value: _ListMenuAction.cleanupCache,
+              child: Row(
+                children: [
+                  Icon(Icons.cleaning_services_rounded, size: AppSizes.iconSm),
+                  SizedBox(width: AppSpacing.spacing3),
+                  Text('清理缓存'),
+                ],
+              ),
+            ),
+            PopupMenuItem(
+              value: _ListMenuAction.storageStats,
+              child: Row(
+                children: [
+                  Icon(Icons.storage_rounded, size: AppSizes.iconSm),
+                  SizedBox(width: AppSpacing.spacing3),
+                  Text('存储统计'),
+                ],
+              ),
+            ),
+          ],
         ),
       ],
     );
+  }
+
+  void _onMenuSelected(_ListMenuAction action) {
+    switch (action) {
+      case _ListMenuAction.cleanupCache:
+        ListActionsHandler.cleanupCache(
+          context,
+          onVisibleRangeReset: _resetVisibleRangeTracking,
+        );
+        break;
+      case _ListMenuAction.storageStats:
+        ListActionsHandler.showStorageStats(context);
+        break;
+    }
   }
 
   Widget _buildFolderTabs() {
@@ -322,5 +313,7 @@ class _VideoListScreenState extends State<VideoListScreen> {
       ),
     );
   }
-
 }
+
+/// 列表页 AppBar 溢出菜单动作
+enum _ListMenuAction { cleanupCache, storageStats }

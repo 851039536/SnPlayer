@@ -8,8 +8,8 @@ import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 import '../utils/color_utils.dart';
+import 'app_bottom_sheet.dart';
 import 'folder_edit_dialogs.dart';
-import 'sheet_handle.dart';
 
 /// 文件夹管理弹窗（BottomSheet）
 ///
@@ -45,14 +45,8 @@ class FolderManageSheet extends StatefulWidget {
     required Future<bool> Function(String folderName, String color) onRecolor,
     required Future<DeleteFolderResult> Function(String folderName) onDelete,
   }) {
-    return showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(AppRadius.xxl)),
-      ),
+    return AppBottomSheet.show<void>(
+      context,
       builder: (_) => FolderManageSheet(
         folders: folders,
         videoCounts: videoCounts,
@@ -87,44 +81,14 @@ class _FolderManageSheetState extends State<FolderManageSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: AppSpacing.spacing5),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // 拖拽指示条
-            const SheetHandle(),
-
-            // 标题行
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.sheetHorizontal),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    '管理文件夹',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  TextButton.icon(
-                    onPressed: () => _showCreateDialog(context),
-                    icon: const Icon(Icons.add, size: AppSizes.iconLg),
-                    label: const Text('新建'),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: AppSpacing.spacing3),
-
-            _buildFolderList(context),
-          ],
-        ),
+    return AppBottomSheet(
+      title: '管理文件夹',
+      trailing: TextButton.icon(
+        onPressed: () => _showCreateDialog(context),
+        icon: const Icon(Icons.add, size: AppSizes.iconLg),
+        label: const Text('新建'),
       ),
+      child: _buildFolderList(context),
     );
   }
 

@@ -8,8 +8,8 @@ import '../models/video_item.dart';
 import '../models/video_folder.dart';
 import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
-import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
+import 'status_view.dart';
 import 'video_card.dart';
 
 /// 视频卡片网格
@@ -33,43 +33,27 @@ class VideoGrid extends StatelessWidget {
         };
 
         if (allVideos.isEmpty) {
-          return SliverFillRemaining(
-            child: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.video_library_outlined,
-                    size: AppSizes.emptyListIcon,
-                    color: Theme.of(context)
-                        .colorScheme.onSurfaceVariant.withValues(alpha: 0.3)),
-                  const SizedBox(height: AppSpacing.spacing5),
-                  Text(
-                    '还没有加密视频',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.spacing3),
-                  Text(
-                    '点击右上角 + 开始加密',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Theme.of(context)
-                          .colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
-                    ),
-                  ),
-                ],
-              ),
+          return const SliverFillRemaining(
+            hasScrollBody: false,
+            child: StatusView(
+              icon: Icons.video_library_outlined,
+              title: '还没有加密视频',
+              message: '点击右上角 + 开始加密',
             ),
           );
         }
 
+        // 列数与间距走 GridLayout 单一来源，和 GridGeometry 的可见区估算保持一致
+        final columns =
+            GridLayout.columnsForWidth(MediaQuery.sizeOf(context).width);
+
         return SliverPadding(
           padding: const EdgeInsets.all(AppSpacing.spacing4),
           sliver: SliverGrid(
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: GridLayout.crossAxisCount,
-              mainAxisSpacing: AppSpacing.spacing2,
-              crossAxisSpacing: AppSpacing.spacing2,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              mainAxisSpacing: GridLayout.gridSpacing,
+              crossAxisSpacing: GridLayout.gridSpacing,
               childAspectRatio: GridLayout.cardAspectRatio,
             ),
             delegate: SliverChildBuilderDelegate(

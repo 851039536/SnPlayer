@@ -1,9 +1,18 @@
-// test/grid_geometry_test.dart — 网格几何纯函数单测（项高/可见区间/clamp 边界）
+// test/grid_geometry_test.dart — 网格几何纯函数单测（项高/可见区间/clamp 边界/响应式列数）
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sn_player/config/grid_layout.dart';
 import 'package:sn_player/utils/grid_geometry.dart';
 
 void main() {
+  test('列数按宽度断点切换：<600 两列 / 600~900 三列 / ≥900 四列', () {
+    expect(GridLayout.columnsForWidth(360), 2);
+    expect(GridLayout.columnsForWidth(599), 2);
+    expect(GridLayout.columnsForWidth(600), 3);
+    expect(GridLayout.columnsForWidth(899), 3);
+    expect(GridLayout.columnsForWidth(900), 4);
+  });
+
   test('项高按卡片宽高比换算', () {
     expect(GridGeometry.itemHeight(100), closeTo(125, 0.001));
   });

@@ -28,9 +28,6 @@ class StorageStatsDialog extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
 
     return AlertDialog(
-      backgroundColor: colorScheme.surfaceContainerHigh,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppRadius.xxl)),
       title: Row(
         children: [
           Icon(Icons.storage_rounded,

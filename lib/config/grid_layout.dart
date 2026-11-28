@@ -1,14 +1,32 @@
-// lib/config/grid_layout.dart — 视频网格布局参数（列数/卡片宽高比/缩略图宽高比，滚动估算与 SliverGrid 共用）
+// lib/config/grid_layout.dart — 视频网格布局参数（响应式列数/单元间距/卡片与缩略图宽高比）
 
 /// 视频网格布局常量
 ///
-/// 单一来源：滚动估算与 SliverGrid 必须共用同一组参数，否则可见区计算
+/// 单一来源：SliverGrid 与滚动可见区估算必须共用同一组参数，否则可见区
 /// 会与实际布局错位，导致缩略图加载到错误的视频。
 class GridLayout {
   GridLayout._();
 
-  /// 视频网格列数
-  static const int crossAxisCount = 2;
+  /// 网格单元横/纵间距（与 AppSpacing.spacing2 对齐；config 层不反向依赖 theme）
+  static const double gridSpacing = 6.0;
+
+  /// 手机竖屏列数
+  static const int compactColumns = 2;
+
+  /// 小平板/大屏手机横屏列数
+  static const int mediumColumns = 3;
+
+  /// 平板/桌面宽屏列数
+  static const int expandedColumns = 4;
+
+  /// 按可用宽度返回列数
+  ///
+  /// 断点：< 600 两列、600~900 三列、≥ 900 四列。
+  static int columnsForWidth(double width) {
+    if (width >= 900) { return expandedColumns; }
+    if (width >= 600) { return mediumColumns; }
+    return compactColumns;
+  }
 
   /// 视频卡片宽高比（< 1 表示竖向长卡片）
   ///

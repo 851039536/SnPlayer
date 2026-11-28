@@ -9,11 +9,9 @@ import 'package:video_player/video_player.dart';
 
 import '../models/playback_source.dart';
 import '../services/playback_source_resolver.dart';
-import '../theme/app_font_size.dart';
-import '../theme/app_sizes.dart';
-import '../theme/app_spacing.dart';
 import '../widgets/player/player_gesture.dart';
 import '../widgets/player/player_controls.dart';
+import '../widgets/status_view.dart';
 
 /// 视频播放页面
 ///
@@ -237,10 +235,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       elevation: 0,
       title: Text(
         widget.title,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: AppFontSize.base,
-        ),
+        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              color: Colors.white,
+            ),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
@@ -263,56 +260,26 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   /// 加载视图：无法预估进度时转圈，全量解密阶段显示百分比
   Widget _buildLoadingView() {
     final progress = _decryptProgress;
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        if (progress == null)
-          const CircularProgressIndicator(color: Colors.white70)
-        else
-          SizedBox(
-            width: 220,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: LinearProgressIndicator(
-                value: progress,
-                minHeight: 6,
-                color: Colors.white70,
-                backgroundColor: Colors.white24,
-              ),
-            ),
-          ),
-        const SizedBox(height: AppSpacing.spacing5),
-        Text(
-          progress == null
-              ? '准备播放...'
-              : '正在解密 ${(progress * 100).floor()}%',
-          style: const TextStyle(
-              color: Colors.white70, fontSize: AppFontSize.sm),
-        ),
-      ],
+    return StatusView(
+      loading: true,
+      progress: progress,
+      foregroundColor: Colors.white70,
+      title: progress == null
+          ? '准备播放...'
+          : '正在解密 ${(progress * 100).floor()}%',
     );
   }
 
   /// 错误视图
   Widget _buildErrorView(String message) {
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        const Icon(Icons.error_outline,
-            size: AppSizes.emptyStateIcon, color: Colors.white70),
-        const SizedBox(height: AppSpacing.spacing5),
-        Text(
-          message,
-          style: const TextStyle(
-              color: Colors.white70, fontSize: AppFontSize.sm),
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: AppSpacing.spacing7),
-        ElevatedButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('返回'),
-        ),
-      ],
+    return StatusView(
+      icon: Icons.error_outline,
+      foregroundColor: Colors.white70,
+      title: message,
+      action: FilledButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('返回'),
+      ),
     );
   }
 

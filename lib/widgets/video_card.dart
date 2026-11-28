@@ -121,7 +121,8 @@ class VideoCard extends StatelessWidget {
     final tint = folderTint;
     return Container(
       padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.spacing2, vertical: 2),
+          horizontal: AppSpacing.spacing2,
+          vertical: AppSpacing.badgeVertical),
       decoration: BoxDecoration(
         color: tint.withValues(alpha: 0.18),
         borderRadius: BorderRadius.circular(AppRadius.sm),
@@ -232,8 +233,9 @@ class _ProcessingBadge extends StatelessWidget {
     final isError = state.contains('失败');
 
     return Container(
-      padding:
-          const EdgeInsets.symmetric(horizontal: AppSpacing.spacing2, vertical: 2),
+      padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.spacing2,
+          vertical: AppSpacing.badgeVertical),
       decoration: BoxDecoration(
         color: isError
             ? colorScheme.errorContainer.withValues(alpha: 0.8)
@@ -245,8 +247,8 @@ class _ProcessingBadge extends StatelessWidget {
         children: [
           if (!isError)
             SizedBox(
-              width: 10,
-              height: 10,
+              width: AppSizes.badgeIndicator,
+              height: AppSizes.badgeIndicator,
               child: CircularProgressIndicator(
                 strokeWidth: 1.5,
                 color: colorScheme.onPrimaryContainer,

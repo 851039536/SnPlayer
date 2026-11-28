@@ -19,4 +19,7 @@ class AppFontSize {
 
   /// 20px — 超大标题（AppBar 品牌名等）
   static const double xl = 20.0;
+
+  /// 22px — 播放器浮层强调文字（拖动时间预览）
+  static const double xxl = 22.0;
 }

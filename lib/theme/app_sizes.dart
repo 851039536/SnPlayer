@@ -44,4 +44,18 @@ class AppSizes {
   /// 64px — 空列表大图标
   static const double emptyListIcon = 64.0;
 
+  /// 10px — 徽章内嵌迷你进度圈
+  static const double badgeIndicator = 10.0;
+
+  /// 44px — 文件夹标签栏高度（含上下留白，保证中文单行不裁切）
+  static const double folderTabsHeight = 44.0;
+
+  /// 220px — 播放页线性进度条宽度
+  static const double linearProgressWidth = 220.0;
+
+  /// 72px — 详情弹窗左侧标签列宽
+  static const double detailLabelWidth = 72.0;
+
+  /// 6px — 线性进度条高度（默认与对话框/播放页统一）
+  static const double progressBarHeight = 6.0;
 }

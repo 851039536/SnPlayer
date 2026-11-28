@@ -30,7 +30,7 @@ class FolderTabs extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
 
     return SizedBox(
-      height: 40,
+      height: AppSizes.folderTabsHeight,
       child: Row(
         children: [
           Expanded(

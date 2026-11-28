@@ -38,4 +38,7 @@ class AppSpacing {
 
   /// 底部弹窗顶部内边距（拖拽指示条之上）
   static const double sheetTop = spacing3;
+
+  /// 徽章/标签的垂直内边距（比 spacing1 更紧凑，仅用于小徽章）
+  static const double badgeVertical = 2.0;
 }

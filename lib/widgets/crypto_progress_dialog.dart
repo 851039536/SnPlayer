@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../providers/crypto_progress_controller.dart';
 import '../theme/app_radius.dart';
+import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 
 /// 模态进度对话框
@@ -58,7 +59,6 @@ class CryptoProgressDialog extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
 
     return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.xl)),
       content: ListenableBuilder(
         listenable: controller,
         builder: (context, _) {
@@ -91,7 +91,10 @@ class CryptoProgressDialog extends StatelessWidget {
               const SizedBox(height: AppSpacing.spacing4),
               ClipRRect(
                 borderRadius: BorderRadius.circular(AppRadius.sm),
-                child: LinearProgressIndicator(value: progress, minHeight: 6),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: AppSizes.progressBarHeight,
+                ),
               ),
               if (percentText.isNotEmpty) ...[
                 const SizedBox(height: AppSpacing.spacing2),

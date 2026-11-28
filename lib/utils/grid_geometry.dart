@@ -1,4 +1,4 @@
-// lib/utils/grid_geometry.dart — 网格几何纯函数（每项高度/可见索引区间，滚动估算与 SliverGrid 共用参数）
+// lib/utils/grid_geometry.dart — 网格几何纯函数（每项高度/可见索引区间，与 SliverGrid 共用同一套布局参数）
 
 import '../config/grid_layout.dart';
 import '../theme/app_spacing.dart';
@@ -23,12 +23,13 @@ class GridGeometry {
     required int itemCount,
     int preloadRows = 2,
   }) {
-    const crossAxisCount = GridLayout.crossAxisCount;
+    // 列数与间距必须与 VideoGrid 的 SliverGrid 完全一致
+    final crossAxisCount = GridLayout.columnsForWidth(viewportWidth);
     const padding = AppSpacing.spacing4 * 2; // grid padding left+right
-    const spacing = AppSpacing.spacing3 * (crossAxisCount - 1);
+    final spacing = GridLayout.gridSpacing * (crossAxisCount - 1);
     final itemWidth = (viewportWidth - padding - spacing) / crossAxisCount;
 
-    final rowHeight = itemHeight(itemWidth) + AppSpacing.spacing3; // 含 mainAxisSpacing
+    final rowHeight = itemHeight(itemWidth) + GridLayout.gridSpacing;
     final firstVisibleRow = (scrollOffset / rowHeight).floor();
     final visibleRows = (viewportHeight / rowHeight).ceil() + 1; // +1 容错
 

@@ -1,11 +1,11 @@
-// lib/widgets/action_sheet.dart — 底部操作菜单组件（视频卡片点击弹窗，紧凑布局 + 统一字体）
+// lib/widgets/action_sheet.dart — 底部操作菜单组件（视频卡片点击弹窗，统一标题区与取消按钮）
 
 import 'package:flutter/material.dart';
 
-import '../theme/app_spacing.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
-import 'sheet_handle.dart';
+import '../theme/app_spacing.dart';
+import 'app_bottom_sheet.dart';
 
 /// 操作菜单项
 class ActionSheetItem {
@@ -24,7 +24,7 @@ class ActionSheetItem {
 
 /// 底部操作菜单组件
 ///
-/// Material Design 3 风格的底部 ActionSheet
+/// Material Design 3 风格的底部 ActionSheet，外壳统一由 [AppBottomSheet] 提供。
 class ActionSheet extends StatelessWidget {
   final String? title;
   final List<ActionSheetItem> items;
@@ -40,81 +40,43 @@ class ActionSheet extends StatelessWidget {
     BuildContext context, {
     String? title,
     required List<ActionSheetItem> items,
-  }) {
-    return showModalBottomSheet(
-      context: context,
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(AppRadius.xxl)),
-      ),
+  }) async {
+    await AppBottomSheet.show<void>(
+      context,
       builder: (_) => ActionSheet(title: title, items: items),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    // 限制弹窗最大高度为屏幕 80%，超出部分可滚动
-    final maxHeight = MediaQuery.of(context).size.height * 0.8;
+    return AppBottomSheet(
+      title: title,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ...items.map((item) => _buildItem(context, item)),
 
-    return SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: maxHeight),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: AppSpacing.spacing2),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 拖拽指示条
-              const SheetHandle(
-                topPadding: AppSpacing.spacing2,
-                bottomPadding: AppSpacing.spacing2,
-              ),
-
-              // 标题（字号与菜单项一致，仅以加粗区分层级）
-              if (title != null) ...[
-                Padding(
+          // 取消按钮
+          const SizedBox(height: AppSpacing.spacing2),
+          Padding(
+            padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.sheetHorizontal),
+            child: SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: () => Navigator.pop(context),
+                style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.sheetHorizontal,
-                    vertical: AppSpacing.spacing1),
-                  child: Text(
-                    title!,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    vertical: AppSpacing.spacing2),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
                   ),
                 ),
-                const Divider(height: 1),
-              ],
-
-              // 菜单项
-              ...items.map((item) => _buildItem(context, item)),
-
-              // 取消按钮
-              const SizedBox(height: AppSpacing.spacing2),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.sheetHorizontal),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.pop(context),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: AppSpacing.spacing2),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(AppRadius.lg),
-                      ),
-                    ),
-                    child: const Text('取消'),
-                  ),
-                ),
+                child: const Text('取消'),
               ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
