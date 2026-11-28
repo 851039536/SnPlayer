@@ -85,7 +85,7 @@ class SpeedSelector extends StatelessWidget {
               ),
             ),
             const SizedBox(height: AppSpacing.spacing5),
-            _buildSpeedGrid(),
+            _buildSpeedGrid(context),
             const SizedBox(height: AppSpacing.spacing3),
           ],
         ),
@@ -94,7 +94,7 @@ class SpeedSelector extends StatelessWidget {
   }
 
   /// 速度网格：3 列等分，用 LayoutBuilder 实测宽度避免魔法数字
-  Widget _buildSpeedGrid() {
+  Widget _buildSpeedGrid(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
         const columns = 3;
@@ -107,7 +107,7 @@ class SpeedSelector extends StatelessWidget {
           runSpacing: gap,
           alignment: WrapAlignment.center,
           children: _speeds
-              .map((speed) => _buildSpeedOption(speed, itemWidth))
+              .map((speed) => _buildSpeedOption(context, speed, itemWidth))
               .toList(),
         );
       },
@@ -115,7 +115,7 @@ class SpeedSelector extends StatelessWidget {
   }
 
   /// 单个速度选项（选中态高亮，点击后回调并关闭弹窗）
-  Widget _buildSpeedOption(double speed, double width) {
+  Widget _buildSpeedOption(BuildContext context, double speed, double width) {
     final isSelected = currentSpeed == speed;
     return GestureDetector(
       onTap: () {

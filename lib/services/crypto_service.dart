@@ -1,5 +1,6 @@
 // lib/services/crypto_service.dart — AES-256-CTR 加解密核心服务（串行/并行分流、密钥缓存、内存数据加解密）
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
