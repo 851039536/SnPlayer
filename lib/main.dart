@@ -1,3 +1,5 @@
+// lib/main.dart — 应用入口（MultiProvider 注入 + MaterialApp 双主题）
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'providers/video_list_provider.dart';

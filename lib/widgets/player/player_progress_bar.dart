@@ -1,3 +1,5 @@
+// lib/widgets/player/player_progress_bar.dart — 播放器进度条（缓冲分段/点击跳转/拖动 seek）
+
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 

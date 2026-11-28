@@ -6,7 +6,7 @@ import '../theme/app_spacing.dart';
 
 /// 底部弹窗顶部的拖拽指示条
 ///
-/// 原先在 folder_manage_screen / action_sheet / video_detail_sheet 三处
+/// 原先在 folder_manage_sheet / action_sheet / video_detail_sheet 三处
 /// 各自硬编码 `width: 32, height: 4` 与不同的上下 margin，导致同类弹窗
 /// 的视觉节奏不一致。此处收敛为单一实现。
 class SheetHandle extends StatelessWidget {

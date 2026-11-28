@@ -1,21 +1,20 @@
 // lib/screens/video_actions_handler.dart — 视频卡片操作分发（动作面板/播放/第三方播放/导出/重命名/移动/详情/删除）
 
-import 'dart:io';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/video_item.dart';
+import '../providers/crypto_progress_controller.dart';
 import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
+import '../services/file_intent_gateway.dart';
 import '../theme/app_colors.dart';
 import '../utils/file_utils.dart';
 import '../widgets/action_sheet.dart';
 import '../widgets/crypto_progress_dialog.dart';
 import '../widgets/video_detail_sheet.dart';
 import '../widgets/video_dialogs.dart';
-import 'external_play_handler.dart';
+import 'external_play_flow.dart';
 import 'video_player_screen.dart';
 
 /// 视频卡片操作分发器
@@ -24,8 +23,6 @@ import 'video_player_screen.dart';
 /// 持有第三方播放处理器（流式代理需页面存活期间保持运行），
 /// 宿主页面 dispose 时必须调用 [dispose]。
 class VideoActionsHandler {
-  static const _fileChannel = MethodChannel('com.snplayer.sn_player/file');
-
   final ExternalPlayHandler _externalPlay = ExternalPlayHandler();
 
   /// 显示视频操作面板
@@ -192,9 +189,8 @@ class VideoActionsHandler {
   /// 打开加密视频所在文件夹
   Future<void> _openStoragePath(BuildContext context, VideoItem video) async {
     try {
-      final parentDir = File(video.encPath).parent.path;
-      await _fileChannel.invokeMethod('openFolder', {'path': parentDir});
-    } on PlatformException catch (e) {
+      await FileIntentGateway.openFolder(video.parentPath);
+    } on FileIntentException catch (e) {
       debugPrint('[SnPlayer] VideoActionsHandler._openStoragePath: code=${e.code}, msg=${e.message}');
       if (context.mounted) {
         final msg = switch (e.code) {

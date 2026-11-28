@@ -39,16 +39,16 @@ theme/            # Design Token 体系（颜色、间距、字号、圆角、�
 utils/            # 纯函数工具（文件工具、加密工具、颜色工具、可取消令牌）
 ```
 
-依赖方向：`screens → widgets/providers → services → models/config`，上层不跨过 services 直接访问底层。`utils/` 和 `theme/` 是横向工具层，各层均可引用。
+依赖方向：`screens → widgets/providers → services → models/config`，上层不跨过 services 直接访问底层。`utils/` 和 `theme/` 是横向工具层，各层均可引用。**providers 禁止 import widgets/screens**；services 禁止反向 import 上层；`crypto_service` 不得依赖播放缓存（缓存写入见 `services/playback_cache_writer.dart`）。
 
 ### 入口与状态注入
 
 `lib/main.dart` 使用 `MultiProvider` 注入两个顶层 Provider：
 
 - **FolderProvider** — 文件夹 CRUD、当前选中文件夹、筛选逻辑
-- **VideoListProvider** — 视频列表 CRUD、加密/解密流程、缩略图加载队列、存储统计、缓存清理
+- **VideoListProvider** — 列表状态门面：列表 CRUD/筛选缓存/处理状态，导入导出与缩略图队列分别委托 `services/video_import_service.dart`、`video_export_service.dart`、`providers/thumbnail_loader.dart`
 
-首页为 `VideoListScreen`，支持 Material 3 双主题（light/dark），跟随系统 `ThemeMode.system`。主列表页已按职责拆分：卡片操作分发在 `screens/video_actions_handler.dart`，第三方播放三级策略在 `screens/external_play_handler.dart`，详情弹窗与确认/输入对话框分别在 `widgets/video_detail_sheet.dart`、`widgets/video_dialogs.dart`。
+首页为 `VideoListScreen`，支持 Material 3 双主题（light/dark），跟随系统 `ThemeMode.system`。主列表页已按职责拆分：卡片操作分发在 `screens/video_actions_handler.dart`，列表页交互流程在 `screens/list_actions_handler.dart`，网格与底栏在 `widgets/video_grid.dart`、`widgets/video_list_bottom_bar.dart`；三段式播放策略统一在 `services/playback_source_resolver.dart`，第三方播放仅保留 UI 流程 `screens/external_play_flow.dart`，详情弹窗与确认/输入对话框分别在 `widgets/video_detail_sheet.dart`、`widgets/video_dialogs.dart`。
 
 ### 加密核心（services/crypto_service.dart）
 
@@ -69,7 +69,7 @@ offset 64+:    AES-256-CTR 密文
 关键设计：
 - `CryptoService` 使用 **Isolate** 在后台线程执行加解密，避免阻塞 UI。
 - 加密/解密均支持**多 Isolate 并行分块**，`encryptFile`/`decryptFile` 会根据文件大小自动选择路径：≥64MB 走并行（2-6 路），否则串行。并行分块调度器已拆分至 `parallel_crypto_scheduler.dart`（加/解密共用同一参数化调度流程，异步批量合并 + 复制总量校验）。并行路径曾存在文件头版本字节（偏移 32）被截断为 0x00 的 bug，根因是 `_writeBatchToOutput` 使用 `FileMode.write`（等同 `O_TRUNC`）重复打开输出文件，清空了已写入的 64 字节文件头。已于 2026-07-02 修复：改为在整个并行流程中复用同一 `RandomAccessFile` 句柄，由 `try/finally` 保证关闭。并行失败时会清理临时 chunk 文件和损坏的输出文件，进度回调单调递增避免多 chunk 交错跳变。
-- 解密到播放缓存（`decryptToTemp`）先写带微秒时间戳唯一名的 `.decrypting.tmp` 再原子 rename 到最终名，防止半成品被 `PlaybackCacheManager` 误判为有效缓存（TOCTOU）及并发解密同名互踩；rename 失败时若目标缓存大小等于期望解密大小则视为并发赢家已就位正常返回；rename 成功后触发写后容量清理（500MB LRU，豁免刚产出的文件）。
+- 解密到播放缓存（`PlaybackCacheWriter.decryptToCache`）先写带微秒时间戳唯一名的 `.decrypting.tmp` 再原子 rename 到最终名，防止半成品被 `PlaybackCacheManager` 误判为有效缓存（TOCTOU）及并发解密同名互踩；rename 失败时若目标缓存大小等于期望解密大小则视为并发赢家已就位正常返回；rename 成功后触发写后容量清理（500MB LRU，豁免刚产出的文件）。
 - 加密导入（`encryptVideos`）与解密导出（`decryptAndExport`）先写带微秒时间戳的 `.tmp`，成功后原子 rename，失败/取消时清理，避免留下半成品。
 - 密钥派生结果使用 LRU 缓存（容量 100），避免重复 PBKDF2 计算。
 - `crypto_isolate.dart` 是 Isolate Worker，在独立线程中执行 encrypt/decrypt 命令，采用双缓冲流水线（4MB 缓冲区）。
@@ -136,21 +136,21 @@ offset 64+:    AES-256-CTR 密文
    - **连接断开处理**：提前终止时 `detachSocket().destroy()` 发 RST 重置 TCP，让播放器明确收到中断信号并发起新 Range 请求
 3. **全量解密回退** — 前两种方式不可用时，解密整个文件到 play_cache 缓存路径再播放，**产物保留为缓存**（二次播放阶段 1 直接命中），生命周期由过期/LRU 清理管理；解密期间播放页 loading 视图显示线性进度条 +「正在解密 xx%」。注：流式代理是纯内存解密（内存 LRU 块缓存），不落盘、不产生磁盘缓存
 
-缓存策略：`PlaybackCacheManager` 缓存最多保留 3 天，LRU 淘汰上限 500MB；缓存命中时 touch mtime（真 LRU 而非 FIFO）；除启动清理（延迟 5 秒避免与首屏竞争 IO）外，每次 `decryptToTemp` 写入后也触发容量清理。清理过滤必须按 basename 双条件（`play_` 前缀 + `.mp4` 后缀）判定正式缓存——缓存目录名就叫 play_cache，对全路径 `contains('play_')` 恒为真会误伤临时文件；启动清理同时回收超过 1 小时的孤儿临时文件（.decrypting.tmp/.chunk_N.tmp/thumbgen_/thumb_partial_）。第三方播放的全量解密降级产物同样写入 play_cache（不再写公共 UnLockVideo 目录，避免明文残留与用户导出文件互踩）。用户可通过 `VideoListProvider.clearAllCache()` 手动清空全部缓存（播放 + 缩略图，跳过近 2 分钟内修改的在途文件）。
+缓存策略：`PlaybackCacheManager` 缓存最多保留 3 天，LRU 淘汰上限 500MB；缓存命中时 touch mtime（真 LRU 而非 FIFO）；除启动清理（延迟 5 秒避免与首屏竞争 IO）外，每次 `PlaybackCacheWriter.decryptToCache` 写入后也触发容量清理。清理过滤必须按 basename 双条件（`play_` 前缀 + `.mp4` 后缀）判定正式缓存——缓存目录名就叫 play_cache，对全路径 `contains('play_')` 恒为真会误伤临时文件；启动清理同时回收超过 1 小时的孤儿临时文件（.decrypting.tmp/.chunk_N.tmp/thumbgen_/thumb_partial_）。第三方播放的全量解密降级产物同样写入 play_cache（不再写公共 UnLockVideo 目录，避免明文残留与用户导出文件互踩）。用户可通过 `VideoListProvider.clearAllCache()` 手动清空全部缓存（播放 + 缩略图，跳过近 2 分钟内修改的在途文件；删除入口统一为 `PlaybackCacheManager.clearAllUserCache()`，与自动清理的 1 小时孤儿阈值语义不同）。启动清理统一入口为 `PlaybackCacheManager.performStartupCleanup()`（播放缓存 + 缩略图缓存）。
 
 ### 加解密进度 UI
 
 所有前台加解密操作均有可见进度（底层 Isolate 进度经 `onProgress` 回调逐层上报）：
 
-- **CryptoProgressDialog / CryptoProgressController**（`widgets/crypto_progress_dialog.dart`）— 统一的模态进度对话框：标题 + 文件名 + 线性进度条 + 百分比，批量场景显示「第 n/总数 个」；controller 按整数百分比节流 notifyListeners，避免高频重建；对话框用 PopScope 屏蔽返回键，由调用方在 finally 中关闭
+- **CryptoProgressDialog / CryptoProgressController**（UI：`widgets/crypto_progress_dialog.dart`；状态：`providers/crypto_progress_controller.dart`）— 统一的模态进度对话框：标题 + 文件名 + 线性进度条 + 百分比，批量场景显示「第 n/总数 个」；controller 按整数百分比节流 notifyListeners，避免高频重建；对话框用 PopScope 屏蔽返回键，由调用方在 finally 中关闭
 - **加密导入** — `VideoListProvider.pickVideoFiles()` 选文件后由列表页调 `encryptVideos()` 批量加密，全程模态进度对话框（文件名/第 n 个/百分比），完成后 SnackBar 汇总成功/失败数；加密期间视频尚未入列表，不写 processingState
 - **解密导出** — 进度双通道：模态进度对话框 + 视频卡片角标徽章（processingState 文本）
-- **第三方播放全量解密降级** — `ExternalPlayHandler` 内使用同一进度对话框（流式代理启动阶段为不定进度态，降级解密时显示百分比）
+- **第三方播放全量解密降级** — `ExternalPlayHandler`（`screens/external_play_flow.dart`）内使用同一进度对话框（流式代理启动阶段为不定进度态，降级解密时显示百分比）
 - **应用内播放全量解密回退** — 播放页 loading 视图内显示线性进度条，setState 同样按整数百分比节流
 
 ### 存储与文件管理
 
-- **`StorageService`** — 管理加密视频目录（`MewTool/LockVideo/`）和解密导出目录（`MewTool/UnLockVideo/`），扫描 `.enc` 文件，维护 `.folders.json` 元数据，统计存储使用量。支持视频移动/重命名/文件夹 CRUD、孤儿缩略图清理
+- **`StorageService`** — 管理加密视频目录（`MewTool/LockVideo/`）和解密导出目录（`MewTool/UnLockVideo/`），扫描 `.enc` 文件，统计存储使用量。支持视频移动/重命名、孤儿缩略图清理。文件夹元数据（`.folders.json` + 物理目录一致性）已拆分到 `FolderMetadataService`
 - **`PlaybackCacheManager`** — 播放磁盘缓存管理：缓存完整性校验（文件大小比对 + 64 字节文件头非零防御性验证）、命中 touch mtime（真 LRU）、单次目录遍历完成过期清理（3 天）+ LRU 总量淘汰（上限 500MB，支持 exemptPath 豁免）+ 孤儿临时文件回收（1 小时阈值），过滤按 basename 双条件判定
 - **`ThumbnailService`** — 生成缩略图（.tenc 加密格式），提取视频首帧，GIF 格式检测，磁盘缓存管理。后台通过部分解密（前 30MB）从加密视频生成缩略图，避免全量解密开销
 - **`PathProviderService`** — 统一路径管理，提供 LockVideo / UnLockVideo / Cache / ThumbCache 四个目录的路径

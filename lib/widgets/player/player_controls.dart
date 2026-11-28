@@ -1,3 +1,5 @@
+// lib/widgets/player/player_controls.dart — 播放器底部控制栏（播放/暂停/±10s/倍速/全屏）
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';

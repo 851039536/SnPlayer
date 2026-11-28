@@ -48,37 +48,60 @@ SnPlayer/
 ├── lib/
 │   ├── main.dart                             # 应用入口，MultiProvider 注入
 │   ├── config/
-│   │   └── crypto.dart                       # 加密常量（密码、密钥长度、缓冲区大小等）
+│   │   ├── crypto.dart                       # 加密常量与跨仓契约参数
+│   │   └── grid_layout.dart                  # 网格列数/卡片宽高比/缩略图比例
 │   ├── models/
 │   │   ├── video_item.dart                   # VideoItem 数据模型
-│   │   └── video_folder.dart                 # VideoFolder 数据模型
+│   │   ├── video_folder.dart                 # VideoFolder 数据模型
+│   │   └── playback_source.dart              # 播放源解析结果
 │   ├── services/
 │   │   ├── crypto_service.dart               # AES-256-CTR + PBKDF2 加解密核心
 │   │   ├── crypto_isolate.dart               # Isolate 后台加解密 Worker
+│   │   ├── parallel_crypto_scheduler.dart    # 多 Isolate 并行分块调度
 │   │   ├── streaming_decrypt_proxy.dart      # 本地 HTTP 流式解密代理
-│   │   ├── storage_service.dart              # 文件存储管理 + .folders.json 读写
-│   │   ├── playback_cache_manager.dart       # 播放磁盘缓存校验与清理
+│   │   ├── streaming_decrypt_worker.dart     # 流式解密长驻 Worker
+│   │   ├── playback_source_resolver.dart     # 三段式播放源解析（唯一实现）
+│   │   ├── playback_cache_writer.dart        # 播放缓存原子写入 + 并发赢家容忍
+│   │   ├── playback_cache_manager.dart       # 缓存校验/清理唯一入口
+│   │   ├── storage_service.dart              # 扫描/命名/移动重命名/统计
+│   │   ├── folder_metadata_service.dart      # .folders.json 事务 + 物理目录一致性
+│   │   ├── video_import_service.dart         # 加密导入事务
+│   │   ├── video_export_service.dart         # 解密导出事务
+│   │   ├── video_file_picker.dart            # 文件选择器网关
+│   │   ├── file_intent_gateway.dart          # 原生 openFile/openUrl/openFolder 网关
 │   │   ├── thumbnail_service.dart            # 缩略图生成与加密存储
 │   │   ├── permission_service.dart           # Android 存储权限请求
 │   │   ├── safe_delete_helper.dart           # 零覆写安全删除
 │   │   └── path_provider_service.dart        # 统一路径管理
 │   ├── providers/
-│   │   ├── video_list_provider.dart          # 视频列表 CRUD + 缩略图分批加载
-│   │   └── folder_provider.dart              # 文件夹 CRUD + 筛选
+│   │   ├── video_list_provider.dart          # 列表状态门面
+│   │   ├── thumbnail_loader.dart             # 缩略图可见区/后台队列
+│   │   ├── folder_provider.dart              # 文件夹状态与筛选
+│   │   └── crypto_progress_controller.dart   # 加解密进度状态
 │   ├── screens/
 │   │   ├── video_list_screen.dart            # 视频列表主页面
-│   │   ├── video_player_screen.dart          # 内置播放器页面
-│   │   └── folder_manage_screen.dart         # 文件夹管理弹窗
+│   │   ├── list_actions_handler.dart         # 导入/文件夹/统计/清理 UI 流程
+│   │   ├── video_actions_handler.dart        # 卡片动作分发
+│   │   ├── external_play_flow.dart           # 第三方播放流程
+│   │   └── video_player_screen.dart          # 内置播放器页面
 │   ├── widgets/
 │   │   ├── player/
-│   │   │   ├── player_controls.dart          # 底部控制栏（播放/暂停/±10s/倍速/全屏）
-│   │   │   ├── player_gesture.dart           # 手势层（双击跳过/滑动seek）
-│   │   │   ├── player_progress_bar.dart      # 增强进度条（缓冲/拖动/点击）
-│   │   │   └── speed_selector.dart           # 倍速选择底部弹窗
+│   │   │   ├── player_controls.dart          # 底部控制栏
+│   │   │   ├── player_gesture.dart           # 手势层
+│   │   │   ├── player_progress_bar.dart      # 增强进度条
+│   │   │   └── speed_selector.dart           # 倍速选择弹窗
+│   │   ├── video_grid.dart                   # 视频网格与单卡订阅
+│   │   ├── video_list_bottom_bar.dart        # 底部统计条
 │   │   ├── video_card.dart                   # 视频卡片组件
 │   │   ├── folder_tabs.dart                  # 文件夹标签栏
+│   │   ├── folder_manage_sheet.dart          # 文件夹管理弹窗
+│   │   ├── folder_edit_dialogs.dart          # 文件夹编辑对话框
 │   │   ├── action_sheet.dart                 # 底部操作菜单
-│   │   └── storage_stats_dialog.dart         # 存储统计弹窗
+│   │   ├── crypto_progress_dialog.dart       # 加解密进度对话框
+│   │   ├── storage_stats_dialog.dart         # 存储统计弹窗
+│   │   ├── video_detail_sheet.dart           # 视频详情弹窗
+│   │   ├── video_dialogs.dart                # 确认/输入对话框
+│   │   └── sheet_handle.dart                 # 拖拽指示条
 │   ├── theme/
 │   │   ├── app_theme.dart                    # Material 3 双主题（亮/暗）
 │   │   ├── app_colors.dart                   # 语义化颜色 Token
@@ -89,8 +112,9 @@ SnPlayer/
 │   │   └── app_sizes.dart                    # 图标/按钮尺寸 Token
 │   └── utils/
 │       ├── crypto_utils.dart                 # 纯 Dart 密码学工具（PBKDF2/CTR/IV递增）
-│       ├── file_utils.dart                   # 文件名去重、大小格式化、时长格式化
+│       ├── file_utils.dart                   # 大小/时长格式化、临时路径生成
 │       ├── color_utils.dart                  # 颜色工具
+│       ├── grid_geometry.dart                # 网格几何计算（可见区间）
 │       └── cancellable.dart                  # 可取消操作令牌
 └── android/
     └── app/src/main/

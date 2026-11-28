@@ -1,3 +1,5 @@
+// lib/utils/crypto_utils.dart — 纯 Dart 密码学工具（随机数/PBKDF2/CTR/64B 文件头解析与构建）
+
 import 'dart:math';
 import 'dart:typed_data';
 

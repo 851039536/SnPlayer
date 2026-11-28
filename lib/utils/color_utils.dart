@@ -1,3 +1,5 @@
+// lib/utils/color_utils.dart — 十六进制颜色解析工具
+
 import 'package:flutter/material.dart';
 
 /// 颜色工具函数

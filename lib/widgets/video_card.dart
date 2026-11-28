@@ -1,9 +1,12 @@
+// lib/widgets/video_card.dart — 视频卡片（缩略图/标题/大小/文件夹标签/处理状态徽章）
+
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import '../models/video_item.dart';
 import '../config/crypto.dart';
+import '../config/grid_layout.dart';
 import '../utils/color_utils.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
@@ -150,7 +153,7 @@ class VideoCard extends StatelessWidget {
 
   Widget _buildThumbnail(ColorScheme colorScheme) {
     return AspectRatio(
-      aspectRatio: AppSizes.videoThumbnailAspectRatio,
+      aspectRatio: GridLayout.thumbnailAspectRatio,
       child: Stack(
         fit: StackFit.expand,
         children: [

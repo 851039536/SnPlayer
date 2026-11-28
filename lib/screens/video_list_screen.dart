@@ -4,23 +4,18 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:permission_handler/permission_handler.dart';
 
-import '../models/video_item.dart';
 import '../providers/video_list_provider.dart';
 import '../providers/folder_provider.dart';
 import '../services/permission_service.dart';
-import '../utils/file_utils.dart';
-import '../widgets/video_card.dart';
 import '../widgets/folder_tabs.dart';
-import '../widgets/crypto_progress_dialog.dart';
-import '../widgets/storage_stats_dialog.dart';
-import '../widgets/video_dialogs.dart';
 import '../theme/app_font_size.dart';
-import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
-import 'folder_manage_screen.dart';
+import '../utils/grid_geometry.dart';
+import '../widgets/video_grid.dart';
+import '../widgets/video_list_bottom_bar.dart';
+import 'list_actions_handler.dart';
 import 'video_actions_handler.dart';
 
 /// 视频列表主页面
@@ -103,46 +98,28 @@ class _VideoListScreenState extends State<VideoListScreen> {
     final videos = provider.getVideosInFolder(selectedFolder);
     if (videos.isEmpty) { return; }
 
-    const crossAxisCount = AppSizes.gridCrossAxisCount;
-    // 估算每项高度：网格宽度 / 列数 * aspectRatio
-    final screenWidth = MediaQuery.of(context).size.width;
-    const padding = AppSpacing.spacing4 * 2; // grid padding left+right
-    const spacing = AppSpacing.spacing3 * (crossAxisCount - 1);
-    final itemWidth = (screenWidth - padding - spacing) / crossAxisCount;
-    // 与 SliverGrid 的 childAspectRatio 保持一致（1.0 时高度=宽度）
-    final itemHeight = AppSizes.videoCardAspectRatio == 0
-        ? itemWidth
-        : itemWidth / AppSizes.videoCardAspectRatio;
-
-    final scrollOffset = _scrollController.offset;
-    final viewportHeight = _scrollController.position.viewportDimension;
-
-    // 计算可见范围（含预加载行）
-    const itemsPerRow = crossAxisCount;
-    final rowHeight = itemHeight + AppSpacing.spacing3; // 含 mainAxisSpacing
-    final firstVisibleRow = (scrollOffset / rowHeight).floor();
-    final visibleRows = (viewportHeight / rowHeight).ceil() + 1; // +1 容错
-
-    final firstVisible = ((firstVisibleRow - _preloadRows).clamp(0, double.infinity) * itemsPerRow).toInt();
-    final lastVisible = ((firstVisibleRow + visibleRows + _preloadRows) * itemsPerRow)
-        .toInt()
-        .clamp(0, videos.length); // clamp 到筛选后长度，而非全量长度
-
-    if (firstVisible >= lastVisible) { return; }
+    final range = GridGeometry.visibleRange(
+      viewportWidth: MediaQuery.of(context).size.width,
+      scrollOffset: _scrollController.offset,
+      viewportHeight: _scrollController.position.viewportDimension,
+      itemCount: videos.length,
+      preloadRows: _preloadRows,
+    );
+    if (range.first >= range.last) { return; }
 
     // 区间与筛选条件均未变化：跳过重复请求
     if (_lastFolderKeySet &&
         _lastFolderKey == selectedFolder &&
-        _lastRangeStart == firstVisible &&
-        _lastRangeEnd == lastVisible) {
+        _lastRangeStart == range.first &&
+        _lastRangeEnd == range.last) {
       return;
     }
     _lastFolderKeySet = true;
     _lastFolderKey = selectedFolder;
-    _lastRangeStart = firstVisible;
-    _lastRangeEnd = lastVisible;
+    _lastRangeStart = range.first;
+    _lastRangeEnd = range.last;
 
-    unawaited(provider.loadVisibleThumbnails(videos, firstVisible, lastVisible));
+    unawaited(provider.loadVisibleThumbnails(videos, range.first, range.last));
   }
 
   Future<void> _initApp() async {
@@ -170,7 +147,6 @@ class _VideoListScreenState extends State<VideoListScreen> {
       setState(() { _isInitializing = false; });
     }
     unawaited(videoProvider.loadThumbnails());
-    unawaited(videoProvider.cleanupExpiredThumbnails()); // 后台清理过期缓存
 
     // 首屏可见区缩略图（loadThumbnails 之外的兜底，确保当前视口优先）
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -276,7 +252,9 @@ class _VideoListScreenState extends State<VideoListScreen> {
         ),
       ),
       floatingActionButton: null,
-      bottomNavigationBar: _buildBottomBar(),
+      bottomNavigationBar: VideoListBottomBar(
+        onTap: () => ListActionsHandler.showStorageStats(context),
+      ),
     );
   }
 
@@ -294,17 +272,20 @@ class _VideoListScreenState extends State<VideoListScreen> {
         IconButton(
           icon: const Icon(Icons.add_rounded, size: AppSizes.iconSm),
           tooltip: '安全访问添加',
-          onPressed: _pickAndEncryptVideosFullAccess,
+          onPressed: () => ListActionsHandler.pickAndEncryptVideos(context),
         ),
         IconButton(
           icon: const Icon(Icons.cleaning_services_rounded, size: AppSizes.iconSm),
           tooltip: '清理缓存',
-          onPressed: _cleanupCache,
+          onPressed: () => ListActionsHandler.cleanupCache(
+            context,
+            onVisibleRangeReset: _resetVisibleRangeTracking,
+          ),
         ),
         IconButton(
           icon: const Icon(Icons.storage_rounded, size: AppSizes.iconSm),
           tooltip: '存储统计',
-          onPressed: _showStorageStats,
+          onPressed: () => ListActionsHandler.showStorageStats(context),
         ),
       ],
     );
@@ -324,331 +305,21 @@ class _VideoListScreenState extends State<VideoListScreen> {
               if (mounted) { _loadThumbnailsForVisibleRange(); }
             });
           },
-          onManage: () => _showFolderManagement(folderProvider),
+          onManage: () => ListActionsHandler.showFolderManagement(
+              context, folderProvider),
         );
       },
     );
   }
 
   Widget _buildVideoGrid() {
-    // 仅订阅"当前筛选下的视频列表"这一项：
-    // 缩略图就绪会高频 notifyListeners，若用 Consumer2 包整个 sliver，
-    // 每次通知都会重建整个网格。Selector 只在列表身份变化时才重建。
-    return Selector2<VideoListProvider, FolderProvider, List<VideoItem>>(
-      selector: (_, videoProvider, folderProvider) =>
-          videoProvider.getVideosInFolder(folderProvider.selectedFolder),
-      builder: (context, allVideos, _) {
-        // 物理目录名 -> VideoFolder，供卡片渲染文件夹显示名与颜色
-        final folderByName = {
-          for (final f in context.read<FolderProvider>().folders) f.name: f,
-        };
-
-        if (allVideos.isEmpty) {
-          return SliverFillRemaining(
-            child: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.video_library_outlined,
-                    size: AppSizes.emptyListIcon,
-                    color: Theme.of(context)
-                        .colorScheme.onSurfaceVariant.withValues(alpha: 0.3)),
-                  const SizedBox(height: AppSpacing.spacing5),
-                  Text(
-                    '还没有加密视频',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.spacing3),
-                  Text(
-                    '点击右上角 + 开始加密',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Theme.of(context)
-                          .colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }
-
-        return SliverPadding(
-          padding: const EdgeInsets.fromLTRB(
-              AppSpacing.spacing4, AppSpacing.spacing4, AppSpacing.spacing4, AppSpacing.spacing4),
-          sliver: SliverGrid(
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: AppSizes.gridCrossAxisCount,
-              mainAxisSpacing: AppSpacing.spacing2,
-              crossAxisSpacing: AppSpacing.spacing2,
-              childAspectRatio: AppSizes.videoCardAspectRatio,
-            ),
-            delegate: SliverChildBuilderDelegate(
-              (context, index) {
-                final video = allVideos[index];
-                final folder = folderByName[video.folderName];
-                return _VideoCardSlot(
-                  // key 保证卡片在列表增删时保持元素身份，避免不必要重建
-                  key: ValueKey(video.id),
-                  video: video,
-                  folderLabel: folder?.displayName,
-                  folderColor: folder?.color,
-                  onTap: () => _actions.showActions(
-                      context, video, context.read<VideoListProvider>()),
-                );
-              },
-              childCount: allVideos.length,
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildBottomBar() {
-    return Consumer<VideoListProvider>(
-      builder: (context, videoProvider, _) {
-        final videos = videoProvider.videos;
-        final totalSize = videos.fold<int>(0, (sum, v) => sum + v.fileSize);
-        final colorScheme = Theme.of(context).colorScheme;
-
-        return GestureDetector(
-          onTap: _showStorageStats,
-          child: Container(
-            margin: EdgeInsets.fromLTRB(
-              AppSpacing.spacing4,
-              0,
-              AppSpacing.spacing4,
-              // 叠加系统手势条高度，避免被遮挡或误触
-              AppSpacing.spacing2 + MediaQuery.viewPaddingOf(context).bottom,
-            ),
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.spacing4, vertical: AppSpacing.spacing1),
-            decoration: BoxDecoration(
-              color: colorScheme.surfaceContainerHigh.withValues(alpha: 0.9),
-              borderRadius: BorderRadius.circular(AppRadius.xl),
-              border: Border.all(color: colorScheme.outlineVariant),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.videocam_rounded,
-                  size: AppSizes.iconSm,
-                  color: colorScheme.primary),
-                const SizedBox(width: AppSpacing.spacing2),
-                Text(
-                  '${videos.length} 个加密视频 · ${FileUtils.formatFileSize(totalSize)}',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  // --- 交互逻辑 ---
-
-  /// 完全访问模式：先确保拥有 MANAGE_EXTERNAL_STORAGE 权限，再打开文件选择器
-  ///
-  /// Android scoped storage 下若未授予此权限，FilePicker 会走 SAF 显示"安全访问"，
-  /// 仅能看到媒体库中的视频。授予后直接浏览文件系统（"完全访问"）。
-  Future<void> _pickAndEncryptVideosFullAccess() async {
-    final manageStatus = await Permission.manageExternalStorage.status;
-
-    // 已有完全访问权限，直接选文件
-    if (manageStatus.isGranted) {
-      if (mounted) {
-        await _importVideos();
-      }
-      return;
-    }
-
-    // 需要完全访问 — 引导用户去设置页面开启
-    if (!mounted) { return; }
-    final goSettings = await VideoDialogs.showFullAccessGuide(context);
-    if (goSettings == true) {
-      await openAppSettings();
-    }
-  }
-
-  /// 选择视频并批量加密（模态进度对话框显示文件名/第 n 个/百分比）
-  Future<void> _importVideos() async {
-    final videoProvider = context.read<VideoListProvider>();
-    final targetFolder = context.read<FolderProvider>().selectedFolder;
-
-    final paths = await videoProvider.pickVideoFiles();
-    if (paths.isEmpty || !mounted) { return; }
-
-    final controller = CryptoProgressController(label: '正在加密', progress: 0.0);
-    CryptoProgressDialog.show(context, controller);
-
-    ({int success, int failed}) result = (success: 0, failed: paths.length);
-    try {
-      result = await videoProvider.encryptVideos(
-        paths,
-        targetFolder: targetFolder,
-        controller: controller,
-      );
-    } finally {
-      if (mounted) { Navigator.pop(context); } // 关闭进度对话框
-      controller.dispose();
-    }
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result.failed == 0
-              ? '加密完成：成功 ${result.success} 个'
-              : '加密完成：成功 ${result.success} 个，失败 ${result.failed} 个'),
-          backgroundColor:
-              result.failed == 0 ? null : Theme.of(context).colorScheme.error,
-        ),
-      );
-    }
-  }
-
-  void _showFolderManagement(FolderProvider folderProvider) {
-    final videoProvider = context.read<VideoListProvider>();
-
-    final folderDataList = folderProvider.folders.map((folder) {
-      final count = videoProvider.videos
-          .where((v) => v.folderName == folder.name)
-          .length;
-      return FolderData(
-        name: folder.name,
-        displayName: folder.displayName,
-        color: folder.color,
-        videoCount: count,
-      );
-    }).toList();
-
-    FolderManageSheet.show(
-      context,
-      folders: folderDataList,
-      onCreate: (displayName, color) async {
-        final created = await folderProvider.createFolder(displayName, color);
-        if (created == null) { return null; }
-        await videoProvider.loadVideos();
-        final count = videoProvider.videos
-            .where((v) => v.folderName == created.name)
-            .length;
-        return FolderData(
-          name: created.name,
-          displayName: created.displayName,
-          color: created.color,
-          videoCount: count,
-        );
-      },
-      onRename: (folderName, newName) async {
-        return await folderProvider.renameFolder(folderName, newName);
-      },
-      onRecolor: (folderName, color) async {
-        return await folderProvider.recolorFolder(folderName, color);
-      },
-      onDelete: (folderName) async {
-        return await folderProvider.deleteFolder(folderName);
-      },
-    );
-  }
-
-  Future<void> _showStorageStats() async {
-    final videoProvider = context.read<VideoListProvider>();
-    final stats = await videoProvider.getStorageStats();
-    if (mounted) {
-      StorageStatsDialog.show(context, stats);
-    }
-  }
-
-  Future<void> _cleanupCache() async {
-    final confirmed = await VideoDialogs.showCleanupConfirm(context);
-    if (confirmed != true || !mounted) { return; }
-
-    final videoProvider = context.read<VideoListProvider>();
-
-    // 显示 loading
-    if (mounted) {
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => const Center(child: CircularProgressIndicator()),
-      );
-    }
-
-    int cacheCleaned = 0;
-    int orphansCleaned = 0;
-    bool failed = false;
-    try {
-      cacheCleaned = await videoProvider.clearAllCache();
-      orphansCleaned = await videoProvider.cleanOrphanThumbnails();
-    } catch (e) {
-      failed = true;
-      debugPrint('[SnPlayer] VideoListScreen._cleanupCache: $e');
-    } finally {
-      // 无论成功失败都关闭 loading，避免 barrierDismissible:false 的圈永久卡死
-      if (mounted) { Navigator.pop(context); }
-    }
-
-    // 重新加载缩略图
-    _resetVisibleRangeTracking();
-    unawaited(videoProvider.loadThumbnails());
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            failed
-                ? '清理未完成，请重试'
-                : '清理完成：缓存 $cacheCleaned 个，孤儿缩略图 $orphansCleaned 个',
-          ),
-          backgroundColor:
-              failed ? Theme.of(context).colorScheme.error : null,
-        ),
-      );
-    }
-  }
-}
-
-/// 单个视频卡片槽位
-///
-/// 只订阅"本视频的缩略图路径 + 处理状态"，使缩略图就绪的高频通知
-/// 仅重建对应卡片，而非整个网格。外层的 [Selector2] 负责列表增删/筛选变化。
-class _VideoCardSlot extends StatelessWidget {
-  final VideoItem video;
-  final VoidCallback onTap;
-
-  /// 文件夹显示名与颜色（由外层按 folderName 解析后传入）
-  final String? folderLabel;
-  final String? folderColor;
-
-  const _VideoCardSlot({
-    super.key,
-    required this.video,
-    required this.onTap,
-    this.folderLabel,
-    this.folderColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Selector<VideoListProvider, ({String? thumb, String? state})>(
-      selector: (_, provider) => (
-        thumb: video.thumbCachePath,
-        state: provider.processingState[video.id],
+    return VideoGrid(
+      onTap: (video) => _actions.showActions(
+        context,
+        video,
+        context.read<VideoListProvider>(),
       ),
-      builder: (context, data, _) {
-        return VideoCard(
-          video: video,
-          processingState: data.state,
-          onTap: onTap,
-          folderLabel: folderLabel,
-          folderColor: folderColor,
-        );
-      },
     );
   }
+
 }

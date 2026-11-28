@@ -1,3 +1,5 @@
+// lib/widgets/player/player_gesture.dart — 播放器手势层（单击/双击/横竖滑动 seek）
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';

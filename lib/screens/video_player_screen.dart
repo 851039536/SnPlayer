@@ -7,11 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
-import '../services/crypto_service.dart';
-import '../services/safe_delete_helper.dart';
-import '../services/path_provider_service.dart';
-import '../services/playback_cache_manager.dart';
-import '../services/streaming_decrypt_proxy.dart';
+import '../models/playback_source.dart';
+import '../services/playback_source_resolver.dart';
 import '../theme/app_font_size.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
@@ -23,7 +20,7 @@ import '../widgets/player/player_controls.dart';
 /// 播放策略（三段式，逐级降级）：
 /// 1. 磁盘缓存命中 → 直接播放缓存文件（零解密等待）
 /// 2. 流式解密代理 → 按需 Range 解密，秒级起播（首次播放）
-/// 3. 全量解密回退 → 代理异常时使用原有 decryptToTemp 路径
+/// 3. 全量解密回退 → 代理异常时使用 PlaybackCacheWriter 路径
 ///
 /// 支持手势控制（双击跳过、滑动 seek）、控制按钮、倍速等功能。
 class VideoPlayerScreen extends StatefulWidget {
@@ -46,11 +43,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   String? _error;
   String? _tempPath;
 
-  /// 流式解密代理（仅在使用代理播放时非 null）
-  StreamingDecryptProxy? _proxy;
+  /// 当前播放源（代理播放时持有需停止的代理实例）
+  PlaybackSource? _source;
 
-  /// 标记当前播放源是否为代理（dispose 时需停止代理）
-  bool _usingProxy = false;
+  /// 三段式播放源解析器
+  final PlaybackSourceResolver _resolver = PlaybackSourceResolver();
 
   bool _isFullscreen = false;
 
@@ -65,48 +62,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
 
   Future<void> _initPlayer() async {
     try {
-      final cacheDir = await PathProviderService.getCacheDir();
-
-      // ── 阶段 1：检查磁盘缓存 ──
-      final cachedFile = await PlaybackCacheManager.getCachedFile(
-        widget.encPath,
-        cacheDir,
-      );
-      if (cachedFile != null) {
-        debugPrint('[SnPlayer] VideoPlayerScreen: 磁盘缓存命中，直接播放');
-        try {
-          _tempPath = cachedFile;
-          _controller = VideoPlayerController.file(File(cachedFile));
-          await _controller!.initialize();
-          await _controller!.play();
-          _setLoading(false);
-          return;
-        } catch (e) {
-          // 缓存文件损坏（如磁盘异常/半成品残留），删除并降级
-          debugPrint('[SnPlayer] VideoPlayerScreen: 缓存播放失败，降级到流式代理: $e');
-          _controller?.dispose();
-          _controller = null;
-          _tempPath = null;
-          await SafeDeleteHelper.fastDelete(cachedFile);
-        }
-      }
-
-      // ── 阶段 2：流式解密代理 ──
-      try {
-        await _initWithProxy();
-        return;
-      } catch (e) {
-        debugPrint('[SnPlayer] VideoPlayerScreen: 流式代理失败，降级全量解密: $e');
-        // 清理代理资源 + controller（_initWithProxy 内部可能已创建 controller）
-        _controller?.dispose();
-        _controller = null;
-        await _proxy?.stop();
-        _proxy = null;
-        _usingProxy = false;
-      }
-
-      // ── 阶段 3：降级全量解密 ──
-      await _initWithFullDecrypt(cacheDir);
+      await _openSource(skipCache: false, skipProxy: false);
     } catch (e) {
       debugPrint('[SnPlayer] VideoPlayerScreen._initPlayer: $e');
       if (mounted) {
@@ -118,44 +74,53 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     }
   }
 
-  /// 使用流式解密代理初始化播放器
-  Future<void> _initWithProxy() async {
-    _proxy = StreamingDecryptProxy();
-    await _proxy!.start(widget.encPath);
-    _usingProxy = true;
-
-    debugPrint('[SnPlayer] VideoPlayerScreen: 流式代理播放 ${_proxy!.proxyUrl}');
-    _controller = VideoPlayerController.networkUrl(
-      Uri.parse(_proxy!.proxyUrl),
+  /// 解析并打开播放源
+  ///
+  /// 打开失败时按"跳过缓存 → 跳过代理"逐级降级；全量解密失败则向上抛出。
+  Future<void> _openSource({
+    required bool skipCache,
+    required bool skipProxy,
+  }) async {
+    final source = await _resolver.resolve(
+      widget.encPath,
+      skipCache: skipCache,
+      skipProxy: skipProxy,
+      onProgress: _onDecryptProgress,
     );
+    _source = source;
+    _tempPath = source.filePath;
+
+    debugPrint('[SnPlayer] VideoPlayerScreen: 播放源 ${source.kind.name}');
+    final controller = source.kind == PlaybackSourceKind.proxy
+        ? VideoPlayerController.networkUrl(Uri.parse(source.url!))
+        : VideoPlayerController.file(File(source.filePath!));
+    _controller = controller;
 
     try {
-      await _controller!.initialize();
-      await _controller!.play();
+      await controller.initialize();
+      await controller.play();
       _setLoading(false);
     } catch (e) {
       // initialize/play 失败时必须 dispose controller，避免 ExoPlayer 原生资源泄露
-      _controller?.dispose();
+      controller.dispose();
       _controller = null;
+      _tempPath = null;
+      await _resolver.discard(source);
+      _source = null;
+
+      if (source.kind == PlaybackSourceKind.cache && !skipCache) {
+        // 缓存文件损坏（如磁盘异常/半成品残留），删除并降级到流式代理
+        debugPrint('[SnPlayer] VideoPlayerScreen: 缓存播放失败，跳过缓存重试: $e');
+        await _openSource(skipCache: true, skipProxy: skipProxy);
+        return;
+      }
+      if (source.kind == PlaybackSourceKind.proxy && !skipProxy) {
+        debugPrint('[SnPlayer] VideoPlayerScreen: 代理播放失败，降级全量解密: $e');
+        await _openSource(skipCache: skipCache, skipProxy: true);
+        return;
+      }
       rethrow;
     }
-  }
-
-  /// 降级路径：全量解密后播放，解密进度显示在 loading 视图
-  ///
-  /// 解密产物写入 play_ 缓存路径并保留（二次播放阶段 1 直接命中），
-  /// 生命周期交给 PlaybackCacheManager 的 3 天过期 + 500MB LRU 管理。
-  Future<void> _initWithFullDecrypt(String cacheDir) async {
-    debugPrint('[SnPlayer] VideoPlayerScreen: 全量解密播放');
-    _tempPath = await CryptoService.decryptToTemp(
-      widget.encPath,
-      cacheDir,
-      onProgress: _onDecryptProgress,
-    );
-    _controller = VideoPlayerController.file(File(_tempPath!));
-    await _controller!.initialize();
-    await _controller!.play();
-    _setLoading(false);
   }
 
   /// 解密进度回调（整数百分比变化才 setState，避免高频重建）
@@ -233,8 +198,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     // 停止流式解密代理（如果在用）
     // stop() 内部首行即设置 _stopped=true 阻止新请求，
     // 后续异步清理（server close、文件 flush）可以 fire-and-forget
-    if (_usingProxy && _proxy != null) {
-      unawaited(_proxy!.stop());
+    final source = _source;
+    if (source != null) {
+      unawaited(_resolver.release(source));
+      _source = null;
     }
 
     // 磁盘缓存文件（缓存命中/全量解密产物）均保留供二次播放，

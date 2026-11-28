@@ -1,0 +1,45 @@
+// lib/services/file_intent_gateway.dart — 原生文件意图网关（openFile/openUrl/openFolder 的唯一 MethodChannel 入口）
+
+import 'package:flutter/services.dart';
+
+/// 原生文件意图调用异常（保留原生错误码，供 UI 层映射文案）
+class FileIntentException implements Exception {
+  final String code;
+  final String? message;
+
+  const FileIntentException(this.code, this.message);
+
+  @override
+  String toString() => 'FileIntentException($code): $message';
+}
+
+/// 文件意图网关
+///
+/// 唯一持有 MethodChannel('com.snplayer.sn_player/file') 的位置，
+/// 原生方法名与参数须与 MainActivity.kt 保持一致。
+class FileIntentGateway {
+  FileIntentGateway._();
+
+  static const MethodChannel _channel =
+      MethodChannel('com.snplayer.sn_player/file');
+
+  /// 用第三方应用打开文件
+  static Future<void> openFile(String path) =>
+      _invoke('openFile', {'path': path});
+
+  /// 用第三方应用打开 URL（流式解密代理地址）
+  static Future<void> openUrl(String url) =>
+      _invoke('openUrl', {'url': url});
+
+  /// 打开文件管理器并定位到目录
+  static Future<void> openFolder(String path) =>
+      _invoke('openFolder', {'path': path});
+
+  static Future<void> _invoke(String method, Map<String, dynamic> args) async {
+    try {
+      await _channel.invokeMethod<void>(method, args);
+    } on PlatformException catch (e) {
+      throw FileIntentException(e.code, e.message);
+    }
+  }
+}

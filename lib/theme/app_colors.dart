@@ -1,3 +1,5 @@
+// lib/theme/app_colors.dart — 语义化颜色 Token（品牌/状态色/文件夹预设色/播放器色）
+
 import 'package:flutter/material.dart';
 
 /// 语义化颜色 Token

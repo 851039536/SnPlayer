@@ -34,8 +34,10 @@ class StorageStatsDialog extends StatelessWidget {
     final thumbCacheCount = stats['thumbCacheCount'] as int? ?? 0;
     final thumbCacheSize = stats['thumbCacheSize'] as int? ?? 0;
 
-    final totalSize = encSize + tencSize + cacheSize + thumbCacheSize;
-    final clearableSize = cacheSize + thumbCacheSize;
+    final totalSize = stats['totalSize'] as int? ??
+        encSize + tencSize + cacheSize + thumbCacheSize;
+    final clearableSize = stats['clearableSize'] as int? ??
+        cacheSize + thumbCacheSize;
 
     return AlertDialog(
       backgroundColor: colorScheme.surfaceContainerHigh,

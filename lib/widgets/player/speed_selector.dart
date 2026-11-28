@@ -1,3 +1,5 @@
+// lib/widgets/player/speed_selector.dart — 倍速选择底部弹窗（0.5x~2.0x）
+
 import 'package:flutter/material.dart';
 
 import '../../theme/app_colors.dart';

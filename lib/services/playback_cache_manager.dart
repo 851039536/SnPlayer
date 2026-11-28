@@ -6,7 +6,9 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../config/crypto.dart';
+import 'path_provider_service.dart';
 import 'safe_delete_helper.dart';
+import 'thumbnail_service.dart';
 
 /// 播放磁盘缓存管理器
 ///
@@ -28,6 +30,12 @@ class PlaybackCacheManager {
   /// .decrypting.tmp / .chunk_N.tmp / thumbgen_ / thumb_partial_ 正常流程由
   /// 创建方 finally 自删；进程被杀时会遗留，超过此时长仍存在即视为孤儿。
   static const Duration _orphanTempMaxAge = Duration(hours: 1);
+
+  /// 用户主动清理时的在途护栏（2 分钟）
+  ///
+  /// 与 [_orphanTempMaxAge] 语义不同：护栏保护"正在写"的文件不被用户清理误删，
+  /// 孤儿阈值判断"写入方已死"的残留；二者不可合并为同一数值。
+  static const Duration userClearInFlightGuard = Duration(minutes: 2);
 
   /// 检查缓存是否命中且完整
   ///
@@ -103,7 +111,7 @@ class PlaybackCacheManager {
 
   /// 生成缓存文件路径
   ///
-  /// 命名规则与现有 [CryptoService.decryptToTemp] 保持一致：`play_{文件名}.mp4`
+  /// 命名规则与 [PlaybackCacheWriter.decryptToCache] 保持一致：`play_{文件名}.mp4`
   static String getCacheFilePath(String encPath, String cacheDir) {
     final fileName = p.basenameWithoutExtension(encPath);
     return p.join(cacheDir, 'play_$fileName.mp4');
@@ -253,6 +261,59 @@ class PlaybackCacheManager {
     final files = await _listPlayCacheFiles(cacheDir, reapOrphans: true);
     await _deleteExpired(files);
     await _evictOversized(files);
+  }
+
+  /// 启动清理：播放缓存（过期 + 超量 + 孤儿）与缩略图磁盘缓存过期
+  ///
+  /// 调用方负责延迟执行，避免与首屏扫描竞争 IO。
+  static Future<void> performStartupCleanup() async {
+    final cacheDir = await PathProviderService.getCacheDir();
+    await performCleanup(cacheDir);
+
+    final thumbCacheDir = await PathProviderService.getThumbCacheDir();
+    await ThumbnailService.cleanupExpiredCache(thumbCacheDir);
+  }
+
+  /// 用户主动清理全部缓存（播放缓存目录 + 缩略图磁盘缓存目录）
+  ///
+  /// 统一使用 [userClearInFlightGuard] 保护在途文件；删除走快速删除。
+  static Future<({int playDeleted, int thumbDeleted})> clearAllUserCache() async {
+    final cacheDir = await PathProviderService.getCacheDir();
+    final playDeleted = await _deleteAllWithInFlightGuard(cacheDir);
+
+    final thumbCacheDir = await PathProviderService.getThumbCacheDir();
+    final thumbDeleted = await _deleteAllWithInFlightGuard(thumbCacheDir);
+
+    return (playDeleted: playDeleted, thumbDeleted: thumbDeleted);
+  }
+
+  /// 删除目录下所有顶层文件（跳过在途护栏内的文件）
+  static Future<int> _deleteAllWithInFlightGuard(String dirPath) async {
+    final dir = Directory(dirPath);
+    if (!await dir.exists()) {
+      return 0;
+    }
+
+    final now = DateTime.now();
+    int count = 0;
+    await for (final entity in dir.list()) {
+      if (entity is! File) {
+        continue;
+      }
+      try {
+        final stat = await entity.stat();
+        if (now.difference(stat.modified) < userClearInFlightGuard) {
+          continue;
+        }
+        if (await SafeDeleteHelper.fastDelete(entity.path)) {
+          count++;
+        }
+      } catch (e) {
+        // 单文件异常（如被并发删除）不中断整个清理
+        debugPrint('[SnPlayer] PlaybackCacheManager._deleteAllWithInFlightGuard: $e');
+      }
+    }
+    return count;
   }
 }
 

@@ -1,3 +1,5 @@
+// lib/theme/app_theme.dart — Material 3 双主题（亮/暗）与组件默认样式
+
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';

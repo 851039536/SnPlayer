@@ -1,7 +1,5 @@
 // lib/widgets/video_detail_sheet.dart — 视频详细信息底部弹窗（文件名/大小/路径/文件夹/加密日期等）
 
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../models/video_item.dart';
@@ -18,10 +16,9 @@ class VideoDetailSheet {
   /// 显示视频文件详细信息底部弹窗
   static void show(BuildContext context, VideoItem video) {
     final colorScheme = Theme.of(context).colorScheme;
-    final file = File(video.encPath);
-    final fileName = file.uri.pathSegments.last;
-    final ext = fileName.contains('.') ? fileName.split('.').last.toUpperCase() : '未知';
-    final parentPath = file.parent.path;
+    final fileName = video.fileName;
+    final ext = video.fileExtension;
+    final parentPath = video.parentPath;
     final folderLabel = video.folderName ?? '根目录';
 
     // 格式化日期

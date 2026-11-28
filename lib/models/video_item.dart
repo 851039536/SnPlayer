@@ -1,6 +1,7 @@
 // lib/models/video_item.dart — 视频数据模型（路径/显示名/所属文件夹/大小/加密时间/缩略图缓存）
 
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 
 import '../utils/file_utils.dart';
 
@@ -56,6 +57,21 @@ class VideoItem {
       debugPrint('[SnPlayer] VideoItem.parseEncryptedAt: $e');
     }
     return DateTime.now();
+  }
+
+  /// 加密文件名（含扩展名）
+  String get fileName => p.basename(encPath);
+
+  /// 所在目录路径
+  String get parentPath => p.dirname(encPath);
+
+  /// 文件扩展名（大写、不含点；无扩展名返回「未知」）
+  String get fileExtension {
+    final ext = p.extension(encPath);
+    if (ext.isEmpty) {
+      return '未知';
+    }
+    return ext.substring(1).toUpperCase();
   }
 
   /// 格式化文件大小为人可读字符串
