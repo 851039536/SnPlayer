@@ -53,7 +53,8 @@ SnPlayer/
 │   ├── models/
 │   │   ├── video_item.dart                   # VideoItem 数据模型
 │   │   ├── video_folder.dart                 # VideoFolder 数据模型
-│   │   └── playback_source.dart              # 播放源解析结果
+│   │   ├── playback_source.dart              # 播放源解析结果
+│   │   └── storage_stats.dart                # 存储统计快照（永久数据/可清理缓存）
 │   ├── services/
 │   │   ├── crypto_service.dart               # AES-256-CTR + PBKDF2 加解密核心
 │   │   ├── crypto_isolate.dart               # Isolate 后台加解密 Worker

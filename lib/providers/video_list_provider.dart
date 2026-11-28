@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../models/storage_stats.dart';
 import '../models/video_item.dart';
 import '../services/playback_cache_manager.dart';
 import '../services/safe_delete_helper.dart';
@@ -228,9 +229,7 @@ class VideoListProvider extends ChangeNotifier {
   // --- 存储统计 ---
 
   /// 获取存储统计
-  Future<Map<String, dynamic>> getStorageStats() {
-    return StorageService.getStorageStats();
-  }
+  Future<StorageStats> getStorageStats() => StorageService.getStorageStats();
 
   /// 清空全部缓存（播放缓存 + 缩略图磁盘缓存）
   ///

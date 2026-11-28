@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../models/storage_stats.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
@@ -10,12 +11,12 @@ import '../utils/file_utils.dart';
 
 /// 存储统计弹窗
 class StorageStatsDialog extends StatelessWidget {
-  final Map<String, dynamic> stats;
+  final StorageStats stats;
 
   const StorageStatsDialog({super.key, required this.stats});
 
   /// 显示存储统计弹窗
-  static Future<void> show(BuildContext context, Map<String, dynamic> stats) {
+  static Future<void> show(BuildContext context, StorageStats stats) {
     return showDialog(
       context: context,
       builder: (_) => StorageStatsDialog(stats: stats),
@@ -25,20 +26,6 @@ class StorageStatsDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    int intOf(String key) => stats[key] as int? ?? 0;
-    final encCount = intOf('encCount');
-    final encSize = intOf('encSize');
-    final tencCount = intOf('tencCount');
-    final tencSize = intOf('tencSize');
-    final cacheCount = intOf('cacheCount');
-    final cacheSize = intOf('cacheSize');
-    final thumbCacheCount = intOf('thumbCacheCount');
-    final thumbCacheSize = intOf('thumbCacheSize');
-
-    final totalSize = stats['totalSize'] as int? ??
-        encSize + tencSize + cacheSize + thumbCacheSize;
-    final clearableSize = stats['clearableSize'] as int? ??
-        cacheSize + thumbCacheSize;
 
     return AlertDialog(
       backgroundColor: colorScheme.surfaceContainerHigh,
@@ -52,20 +39,7 @@ class StorageStatsDialog extends StatelessWidget {
           const Text('存储统计'),
         ],
       ),
-      content: _buildContent(
-        context,
-        colorScheme,
-        encCount: encCount,
-        encSize: encSize,
-        tencCount: tencCount,
-        tencSize: tencSize,
-        cacheCount: cacheCount,
-        cacheSize: cacheSize,
-        thumbCacheCount: thumbCacheCount,
-        thumbCacheSize: thumbCacheSize,
-        totalSize: totalSize,
-        clearableSize: clearableSize,
-      ),
+      content: _buildContent(context, colorScheme, stats),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
@@ -78,18 +52,9 @@ class StorageStatsDialog extends StatelessWidget {
   /// 统计内容区（永久数据 / 可清理缓存 / 双总计）
   Widget _buildContent(
     BuildContext context,
-    ColorScheme colorScheme, {
-    required int encCount,
-    required int encSize,
-    required int tencCount,
-    required int tencSize,
-    required int cacheCount,
-    required int cacheSize,
-    required int thumbCacheCount,
-    required int thumbCacheSize,
-    required int totalSize,
-    required int clearableSize,
-  }) {
+    ColorScheme colorScheme,
+    StorageStats stats,
+  ) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -100,8 +65,8 @@ class StorageStatsDialog extends StatelessWidget {
           context,
           icon: Icons.videocam_rounded,
           label: '加密视频',
-          count: encCount,
-          size: encSize,
+          count: stats.encCount,
+          size: stats.encSize,
           color: colorScheme.primary,
         ),
         const SizedBox(height: AppSpacing.spacing3),
@@ -109,8 +74,8 @@ class StorageStatsDialog extends StatelessWidget {
           context,
           icon: Icons.image_rounded,
           label: '缩略图源',
-          count: tencCount,
-          size: tencSize,
+          count: stats.tencCount,
+          size: stats.tencSize,
           color: AppColors.successOf(context),
         ),
         const SizedBox(height: AppSpacing.spacing4),
@@ -120,8 +85,8 @@ class StorageStatsDialog extends StatelessWidget {
           context,
           icon: Icons.play_circle_outline_rounded,
           label: '播放缓存',
-          count: cacheCount,
-          size: cacheSize,
+          count: stats.cacheCount,
+          size: stats.cacheSize,
           color: AppColors.warningOf(context),
         ),
         const SizedBox(height: AppSpacing.spacing3),
@@ -129,17 +94,18 @@ class StorageStatsDialog extends StatelessWidget {
           context,
           icon: Icons.cached_rounded,
           label: '缩略图缓存',
-          count: thumbCacheCount,
-          size: thumbCacheSize,
+          count: stats.thumbCacheCount,
+          size: stats.thumbCacheSize,
           color: AppColors.brandOf(context),
         ),
         const SizedBox(height: AppSpacing.spacing3),
         Divider(color: colorScheme.outlineVariant, height: AppSpacing.spacing5),
         _buildTotalRow(context, '占用总量',
-            FileUtils.formatFileSize(totalSize), colorScheme.primary),
+            FileUtils.formatFileSize(stats.totalSize), colorScheme.primary),
         const SizedBox(height: AppSpacing.spacing2),
         _buildTotalRow(context, '其中可清理',
-            FileUtils.formatFileSize(clearableSize), AppColors.warningOf(context)),
+            FileUtils.formatFileSize(stats.clearableSize),
+            AppColors.warningOf(context)),
       ],
     );
   }

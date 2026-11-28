@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../models/storage_stats.dart';
 import '../models/video_item.dart';
 import 'path_provider_service.dart';
 
@@ -217,8 +218,9 @@ class StorageService {
   /// - encSize/tencSize：加密视频与加密缩略图源（LockVideo 目录，永久数据）
   /// - cacheSize：播放磁盘缓存（play_cache 目录，可清理）
   /// - thumbCacheSize：缩略图解密磁盘缓存（thumb_cache 目录，可清理）
-  /// - totalSize：上述四类合计；clearableSize：cache + thumbCache
-  static Future<Map<String, dynamic>> getStorageStats() async {
+  ///
+  /// 合计与可清理大小由 [StorageStats] 的派生 getter 计算，避免多处维护口径。
+  static Future<StorageStats> getStorageStats() async {
     final lockDir = await PathProviderService.getLockVideoDir();
     final cacheDir = await PathProviderService.getCacheDir();
     final thumbCacheDir = await PathProviderService.getThumbCacheDir();
@@ -249,18 +251,16 @@ class StorageService {
     // 缩略图磁盘缓存统计（thumb_cache）
     final thumbCache = await _dirFileStats(thumbCacheDir);
 
-    return {
-      'encCount': encCount,
-      'encSize': encSize,
-      'tencCount': tencCount,
-      'tencSize': tencSize,
-      'cacheCount': playCache.count,
-      'cacheSize': playCache.size,
-      'thumbCacheCount': thumbCache.count,
-      'thumbCacheSize': thumbCache.size,
-      'totalSize': encSize + tencSize + playCache.size + thumbCache.size,
-      'clearableSize': playCache.size + thumbCache.size,
-    };
+    return StorageStats(
+      encCount: encCount,
+      encSize: encSize,
+      tencCount: tencCount,
+      tencSize: tencSize,
+      cacheCount: playCache.count,
+      cacheSize: playCache.size,
+      thumbCacheCount: thumbCache.count,
+      thumbCacheSize: thumbCache.size,
+    );
   }
 
   /// 统计目录顶层文件数量与总大小（非递归）
