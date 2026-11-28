@@ -1,6 +1,6 @@
-// lib/providers/folder_provider.dart — 文件夹状态管理（增删改查/选中筛选，元数据操作委托 StorageService）
+// lib/providers/folder_provider.dart — 文件夹状态管理（增删改查/选中筛选，元数据操作委托 FolderMetadataService）
 
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 
 import '../models/video_folder.dart';
 import '../services/folder_metadata_service.dart';
