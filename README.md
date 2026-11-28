@@ -35,6 +35,10 @@ flutter pub get
 
 # 4. 连接 Android 设备并运行
 flutter run
+
+# Windows 也可用一键脚本：自动补齐 SDK/镜像环境变量，参数原样透传给 flutter run
+scripts\run.bat                    # 等价于 flutter run
+scripts\run.bat -d 2d2527d1        # 指定设备
 ```
 
 > **注意**：由于 Flutter CLI 未在当前环境安装，项目已提供完整的 `lib/` 源码和 `pubspec.yaml`。执行 `flutter create` 将补全缺失的平台目录结构（`android/app/build.gradle` 等）。
