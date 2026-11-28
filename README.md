@@ -117,6 +117,7 @@ SnPlayer/
 │   │   └── app_sizes.dart                    # 图标/按钮尺寸 Token
 │   └── utils/
 │       ├── crypto_utils.dart                 # 纯 Dart 密码学工具（PBKDF2/CTR/IV递增）
+│       ├── encrypted_file_naming.dart        # .enc/.tenc 命名契约（生成/解析/重命名）
 │       ├── file_utils.dart                   # 大小/时长格式化、临时路径生成
 │       ├── color_utils.dart                  # 颜色工具
 │       ├── grid_geometry.dart                # 网格几何计算（可见区间）

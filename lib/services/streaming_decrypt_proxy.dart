@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../config/playback.dart';
+import '../utils/encrypted_file_naming.dart';
 import 'crypto_service.dart';
 import 'streaming_decrypt_worker.dart';
 
@@ -110,10 +111,9 @@ class StreamingDecryptProxy {
   /// 加密文件名格式：原始名称_yyyyMMdd.enc
   /// 从原始名称的扩展名推断视频格式。
   String _guessContentType(String encPath) {
-    // 去掉 .enc 后缀，再取原始扩展名
-    final baseName = p.basenameWithoutExtension(encPath);
-    // 去掉日期后缀 _yyyyMMdd
-    final originalName = baseName.replaceFirst(RegExp(r'_\d{8}$'), '');
+    // 去掉 .enc 后缀与日期后缀 _yyyyMMdd，再取原始扩展名
+    final originalName =
+        EncryptedFileNaming.originalNameOf(p.basename(encPath));
     final ext = p.extension(originalName).toLowerCase();
 
     const mimeMap = {

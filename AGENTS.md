@@ -152,7 +152,7 @@ offset 64+:    AES-256-CTR 密文
 
 ### 存储与文件管理
 
-- **`StorageService`** — 管理加密视频目录（`MewTool/LockVideo/`）和解密导出目录（`MewTool/UnLockVideo/`），扫描 `.enc` 文件，统计存储使用量。支持视频移动/重命名、孤儿缩略图清理。文件夹元数据（`.folders.json` + 物理目录一致性）已拆分到 `FolderMetadataService`
+- **`StorageService`** — 管理加密视频目录（`MewTool/LockVideo/`）和解密导出目录（`MewTool/UnLockVideo/`），扫描 `.enc` 文件，统计存储使用量。支持视频移动/重命名、孤儿缩略图清理。文件夹元数据（`.folders.json` + 物理目录一致性）已拆分到 `FolderMetadataService`。加密文件命名契约（`原始名称_yyyyMMdd` 的生成/解析/重命名、`.enc↔.tenc` 后缀转换）统一在 `utils/encrypted_file_naming.dart`，禁止在业务层另写正则
 - **`PlaybackCacheManager`** — 播放磁盘缓存管理：缓存完整性校验（文件大小比对 + 64 字节文件头非零防御性验证）、命中 touch mtime（真 LRU）、单次目录遍历完成过期清理（3 天）+ LRU 总量淘汰（上限 500MB，支持 exemptPath 豁免）+ 孤儿临时文件回收（1 小时阈值），过滤按 basename 双条件判定
 - **`ThumbnailService`** — 生成缩略图（.tenc 加密格式），提取视频首帧，GIF 格式检测，磁盘缓存管理。后台通过部分解密（前 30MB）从加密视频生成缩略图，避免全量解密开销
 - **`PathProviderService`** — 统一路径管理，提供 LockVideo / UnLockVideo / Cache / ThumbCache 四个目录的路径

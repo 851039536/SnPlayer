@@ -1,8 +1,8 @@
 // lib/models/video_item.dart — 视频数据模型（路径/显示名/所属文件夹/大小/加密时间/缩略图缓存）
 
-import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../utils/encrypted_file_naming.dart';
 import '../utils/file_utils.dart';
 
 /// 视频数据模型
@@ -43,20 +43,9 @@ class VideoItem {
     this.thumbCachePath,
   });
 
-  /// 从文件名解析加密时间
+  /// 从文件名解析加密时间（无法解析时回退当前时间）
   static DateTime parseEncryptedAt(String fileName) {
-    try {
-      final base = fileName.replaceAll('.enc', '');
-      final match = RegExp(r'_(\d{8})$').firstMatch(base);
-      if (match != null) {
-        final d = match.group(1)!;
-        return DateTime(int.parse(d.substring(0, 4)),
-            int.parse(d.substring(4, 6)), int.parse(d.substring(6, 8)));
-      }
-    } catch (e) {
-      debugPrint('[SnPlayer] VideoItem.parseEncryptedAt: $e');
-    }
-    return DateTime.now();
+    return EncryptedFileNaming.tryParseEncryptedAt(fileName) ?? DateTime.now();
   }
 
   /// 加密文件名（含扩展名）

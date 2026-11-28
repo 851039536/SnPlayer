@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../models/storage_stats.dart';
 import '../models/video_item.dart';
+import '../utils/encrypted_file_naming.dart';
 import 'path_provider_service.dart';
 
 /// 文件存储管理服务
@@ -37,7 +38,8 @@ class StorageService {
     final videos = <VideoItem>[];
 
     await for (final entity in dir.list(recursive: true)) {
-      if (entity is File && entity.path.endsWith('.enc')) {
+      if (entity is File &&
+          entity.path.endsWith(EncryptedFileNaming.encExtension)) {
         final video = await _fileToVideoItem(entity);
         if (video != null) {
           videos.add(video);
@@ -58,7 +60,7 @@ class StorageService {
       final thumbPath = buildThumbPath(encPath);
 
       // 解析显示名称和时间戳
-      final displayName = _parseDisplayName(fileName);
+      final displayName = EncryptedFileNaming.originalNameOf(fileName);
       final encryptedAt = VideoItem.parseEncryptedAt(fileName);
 
       // 判断所属文件夹
@@ -70,7 +72,7 @@ class StorageService {
       final stat = await encFile.stat();
 
       return VideoItem(
-        id: _replaceSuffix(fileName, '.enc', ''),
+        id: EncryptedFileNaming.idOf(fileName),
         encPath: encPath,
         thumbPath: thumbPath,
         displayName: displayName,
@@ -84,36 +86,9 @@ class StorageService {
     }
   }
 
-  /// 从文件名解析显示名称
-  /// 格式: 原始名称_yyyyMMdd.enc → 原始名称
-  static String _parseDisplayName(String fileName) {
-    final baseName = _replaceSuffix(fileName, '.enc', '');
-    return baseName.replaceFirst(RegExp(r'_\d{8}$'), '');
-  }
-
-  /// 仅替换路径结尾的后缀
-  ///
-  /// replaceAll 会误替换路径中间的同名子串
-  /// （如 my.encode_x.enc 会被替换成两处），必须限定结尾匹配。
-  static String _replaceSuffix(String path, String from, String to) {
-    if (!path.endsWith(from)) {
-      return path;
-    }
-    return path.substring(0, path.length - from.length) + to;
-  }
-
-  /// 生成加密文件命名
-  /// 格式: 原始名称_yyyyMMdd
+  /// 生成加密文件名（不含扩展名）：`原始名称_yyyyMMdd`
   static String generateEncryptedFileName(String originalName) {
-    final now = DateTime.now();
-    final dateStr =
-        '${now.year}${now.month.toString().padLeft(2, '0')}'
-        '${now.day.toString().padLeft(2, '0')}';
-
-    // 去除原始名称中的扩展名
-    final baseName = p.basenameWithoutExtension(originalName);
-
-    return '${baseName}_$dateStr';
+    return EncryptedFileNaming.buildBaseName(originalName);
   }
 
   /// 构建加密视频的完整输出路径
@@ -122,15 +97,16 @@ class StorageService {
     String encryptedFileName,
   ) async {
     final lockDir = await PathProviderService.getLockVideoDir();
+    final encName = '$encryptedFileName${EncryptedFileNaming.encExtension}';
     if (folderName.isNotEmpty) {
-      return p.join(lockDir, folderName, '$encryptedFileName.enc');
+      return p.join(lockDir, folderName, encName);
     }
-    return p.join(lockDir, '$encryptedFileName.enc');
+    return p.join(lockDir, encName);
   }
 
   /// 构建加密缩略图的完整路径
   static String buildThumbPath(String encPath) {
-    return _replaceSuffix(encPath, '.enc', '.tenc');
+    return EncryptedFileNaming.thumbPathFor(encPath);
   }
 
   /// 移动视频到目标文件夹
@@ -181,14 +157,12 @@ class StorageService {
   static Future<bool> renameVideo(VideoItem video, String newDisplayName) async {
     try {
       final oldEncName = p.basename(video.encPath);
-      // 提取日期后缀 _yyyyMMdd
-      final dateMatch = RegExp(r'_(\d{8})\.enc$').firstMatch(oldEncName);
-      final dateSuffix = dateMatch != null ? '_${dateMatch.group(1)}' : '';
-      final newEncName = '$newDisplayName$dateSuffix.enc';
+      final newEncName =
+          EncryptedFileNaming.renamedFileName(oldEncName, newDisplayName);
 
       final dirPath = p.dirname(video.encPath);
       final newEncPath = p.join(dirPath, newEncName);
-      final newThumbPath = _replaceSuffix(newEncPath, '.enc', '.tenc');
+      final newThumbPath = EncryptedFileNaming.thumbPathFor(newEncPath);
 
       // 名称未变化视为成功
       if (newEncPath == video.encPath) {
@@ -235,10 +209,11 @@ class StorageService {
       await for (final entity in dir.list(recursive: true)) {
         if (entity is File) {
           final stat = await entity.stat();
-          if (entity.path.endsWith('.enc')) {
+          if (entity.path.endsWith(EncryptedFileNaming.encExtension)) {
             encCount++;
             encSize += stat.size;
-          } else if (entity.path.endsWith('.tenc')) {
+          } else if (entity.path.endsWith(
+              EncryptedFileNaming.thumbExtension)) {
             tencCount++;
             tencSize += stat.size;
           }
@@ -290,8 +265,9 @@ class StorageService {
 
     int deleted = 0;
     await for (final entity in dir.list(recursive: true)) {
-      if (entity is File && entity.path.endsWith('.tenc')) {
-        final encPath = _replaceSuffix(entity.path, '.tenc', '.enc');
+      if (entity is File &&
+          entity.path.endsWith(EncryptedFileNaming.thumbExtension)) {
+        final encPath = EncryptedFileNaming.encPathForThumb(entity.path);
         if (!await File(encPath).exists()) {
           try {
             await entity.delete();
