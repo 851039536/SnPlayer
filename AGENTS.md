@@ -106,6 +106,18 @@ offset 64+:    AES-256-CTR 密文
 - APP 加密一个项目，桌面能解密并播放；
 - 确认生成文件头偏移 32 为 `0x02`，PBKDF2 为 10 次。
 
+#### 变动感知与通知（强制）
+
+任一端加密契约文件发生提交，另一端必须能感知并确认，禁止只改一端不通知。
+
+- **监控范围**：下方「加密相关文件」列出的全部文件（含两端 `docs/encrypted-file-format.md`），以远端默认分支为准。
+- **检查命令**：`node scripts/check-crypto-sync.mjs`（需 Node.js）。脚本通过 GitHub REST API 拉取对端仓库各监控文件的最新提交，与 `scripts/crypto-sync-baseline.json` 的已确认基线比对；发现漂移时输出 `[DRIFT]` 并以退出码 1 结束。
+- **执行时机**：改动加密相关文件前运行一次；提交加密改动后由对端运行一次；发版前必须通过（退出码 0）。
+- **确认同步后**：运行 `node scripts/check-crypto-sync.mjs --update` 更新基线，并在提交说明标注 `(sync snVideoEditor)`。
+- **通知义务**：发起加密改动的一方必须在提交说明写明联动影响并告知对端维护者；对端确认同步后更新自己仓库的基线，双方基线对齐后该轮联动才算完成。
+- **网络限制**：本机 GitHub 仅 `api.github.com` 可达，脚本只走 REST API；匿名限额 60 次/小时（单次检查 3 次请求），必要时设置 `GITHUB_TOKEN`。
+- **脚本同源**：桌面端 `E:\demo\desktop\snVideoEditor\scripts\check-crypto-sync.mjs` 与本仓库脚本内容一致（自动识别所在仓库并检查对端，桌面端可用 `npm run sync:check` 执行），修改脚本逻辑必须两端同改；基线文件 `crypto-sync-baseline.json` 各自独立维护。
+
 加密相关文件：
 
 - APP：`lib/config/crypto.dart`、`lib/utils/crypto_utils.dart`、`lib/services/crypto_service.dart`、`lib/services/crypto_isolate.dart`、`lib/services/parallel_crypto_scheduler.dart`

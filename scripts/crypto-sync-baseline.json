@@ -1,0 +1,22 @@
+{
+  "_note": "已确认同步的对端（桌面端 snVideoEditor）加密契约提交基线；确认双向同步后运行 --update 更新",
+  "peer": "851039536/snVideoEditor",
+  "updatedAt": "2026-11-28",
+  "commits": {
+    "src/main/modules/crypto.ts": {
+      "sha": "e4d2093",
+      "date": "2026-11-07",
+      "message": "fix(crypto): 重构加解密流程以支持原子写入与可靠取消"
+    },
+    "src/renderer/src/config/crypto.ts": {
+      "sha": "58b1c4b",
+      "date": "2026-06-29",
+      "message": "feat(encrypt): 使用默认密钥自动加解密并新增获取密钥按钮"
+    },
+    "docs/encrypted-file-format.md": {
+      "sha": "e4d2093",
+      "date": "2026-11-07",
+      "message": "fix(crypto): 重构加解密流程以支持原子写入与可靠取消"
+    }
+  }
+}
