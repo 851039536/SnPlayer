@@ -5,7 +5,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-import '../config/crypto.dart';
+import '../config/media.dart';
 import '../models/video_item.dart';
 import '../services/path_provider_service.dart';
 import '../services/thumbnail_service.dart';

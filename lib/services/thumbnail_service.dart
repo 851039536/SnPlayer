@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:video_thumbnail/video_thumbnail.dart';
 
-import '../config/crypto.dart';
+import '../config/media.dart';
 import 'crypto_service.dart';
 import 'path_provider_service.dart';
 

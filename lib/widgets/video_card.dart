@@ -4,8 +4,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
-import '../config/crypto.dart';
 import '../config/grid_layout.dart';
+import '../config/media.dart';
 import '../models/video_item.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_radius.dart';

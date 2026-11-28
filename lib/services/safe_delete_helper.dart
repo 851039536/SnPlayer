@@ -5,8 +5,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../config/storage.dart';
 import '../models/video_item.dart';
-import '../config/crypto.dart';
 
 /// 安全删除工具类
 ///
@@ -75,7 +75,7 @@ class SafeDeleteHelper {
 
         // 定期 flush 确保零块真正落盘，同时限制未落盘数据量
         unflushed += toWrite;
-        if (unflushed >= isolateFlushIntervalBytes) {
+        if (unflushed >= safeDeleteFlushIntervalBytes) {
           await raf.flush();
           unflushed = 0;
         }

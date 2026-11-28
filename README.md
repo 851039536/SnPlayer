@@ -48,7 +48,11 @@ SnPlayer/
 ├── lib/
 │   ├── main.dart                             # 应用入口，MultiProvider 注入
 │   ├── config/
-│   │   ├── crypto.dart                       # 加密常量与跨仓契约参数
+│   │   ├── crypto.dart                       # 跨仓 .enc 契约常量（头布局/KDF/计数器）
+│   │   ├── crypto_tuning.dart                # 加密缓冲区/并行分块调参（非契约）
+│   │   ├── media.dart                        # 缩略图尺寸/质量/部分解密/缓存过期
+│   │   ├── playback.dart                     # 流式解密/内存块缓存/播放缓存上限
+│   │   ├── storage.dart                      # 目录名/文件夹元数据/安全删除
 │   │   └── grid_layout.dart                  # 网格列数/卡片宽高比/缩略图比例
 │   ├── models/
 │   │   ├── video_item.dart                   # VideoItem 数据模型

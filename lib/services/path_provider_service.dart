@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-import '../config/crypto.dart';
+import '../config/storage.dart';
 
 /// 路径管理服务
 ///

@@ -9,6 +9,8 @@ import 'package:path/path.dart' as p;
 import 'package:pointycastle/api.dart';
 
 import '../config/crypto.dart';
+import '../config/crypto_tuning.dart';
+import '../config/media.dart';
 import '../utils/crypto_utils.dart';
 import 'crypto_isolate.dart';
 import 'parallel_crypto_scheduler.dart';

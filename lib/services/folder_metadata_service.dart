@@ -8,7 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
-import '../config/crypto.dart';
+import '../config/storage.dart';
 import '../models/video_folder.dart';
 import 'path_provider_service.dart';
 

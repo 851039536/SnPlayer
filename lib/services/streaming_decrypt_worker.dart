@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:pointycastle/api.dart';
 
 import '../config/crypto.dart';
+import '../config/playback.dart';
 import '../utils/crypto_utils.dart';
 
 // 解密在独立 Isolate 执行，主线程事件循环零同步阻塞。

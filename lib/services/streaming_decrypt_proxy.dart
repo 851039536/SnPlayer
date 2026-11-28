@@ -7,7 +7,7 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
-import '../config/crypto.dart';
+import '../config/playback.dart';
 import 'crypto_service.dart';
 import 'streaming_decrypt_worker.dart';
 

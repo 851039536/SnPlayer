@@ -8,6 +8,7 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 
 import '../config/crypto.dart';
+import '../config/crypto_tuning.dart';
 import '../utils/crypto_utils.dart';
 import 'crypto_isolate.dart';
 

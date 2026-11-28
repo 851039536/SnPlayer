@@ -75,6 +75,8 @@ offset 64+:    AES-256-CTR 密文
 - `crypto_isolate.dart` 是 Isolate Worker，在独立线程中执行 encrypt/decrypt 命令，采用双缓冲流水线（4MB 缓冲区）。
 - `utils/crypto_utils.dart` 是纯 Dart 的密码学工具函数（含 64 字节文件头的统一解析/构建 `parseEncHeader`/`buildEncHeader`），不依赖 Flutter/Isolate，可跨平台使用。
 
+配置分层：`config/crypto.dart` 只保留跨仓契约常量（头布局 / KDF / 计数器）；缓冲区与并行分块等实现调参见 `config/crypto_tuning.dart`（非契约，改后仍需 16 字节对齐回归）；缩略图、播放链路、存储删除的配置分别在 `config/media.dart`、`config/playback.dart`、`config/storage.dart`。
+
 ### 跨项目联动（snVideoEditor）
 
 本 APP 的 `.enc` 格式与桌面端 **snVideoEditor** 共用，改动加密相关代码必须双向同步。
