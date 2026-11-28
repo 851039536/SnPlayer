@@ -1,7 +1,6 @@
 // lib/providers/thumbnail_loader.dart — 缩略图加载器（可见区懒加载 + 缺失缩略图后台队列 + 并发去重）
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -66,7 +65,7 @@ class ThumbnailLoader extends ChangeNotifier {
 
             // 收集缺失 .tenc 的视频，稍后后台逐条生成
             if (video.thumbCachePath == null &&
-                !await File(video.thumbPath).exists()) {
+                !await ThumbnailService.hasEncryptedThumb(video.thumbPath)) {
               _missing.add(video);
             }
           } catch (e) {
@@ -161,11 +160,7 @@ class ThumbnailLoader extends ChangeNotifier {
     if (cachePath == null) {
       return;
     }
-    try {
-      await File(cachePath).delete();
-    } catch (_) {
-      // 缓存文件可能已被清理，忽略
-    }
+    await ThumbnailService.deleteCachedThumbnail(cachePath);
   }
 
   /// 解密单个视频的缩略图到磁盘缓存（带去重与超时）

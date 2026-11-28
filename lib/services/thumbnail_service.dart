@@ -204,6 +204,20 @@ class ThumbnailService {
     }
   }
 
+  /// 加密缩略图源文件（.tenc）是否存在
+  static Future<bool> hasEncryptedThumb(String thumbPath) {
+    return File(thumbPath).exists();
+  }
+
+  /// 删除磁盘缓存缩略图（不存在或删除失败均忽略）
+  static Future<void> deleteCachedThumbnail(String cachePath) async {
+    try {
+      await File(cachePath).delete();
+    } catch (_) {
+      // 缓存文件可能已被清理，忽略
+    }
+  }
+
   /// 加密 JPEG 写入 .tenc，再解密到磁盘缓存供 UI 显示
   static Future<String?> _saveThumbnailAndCache(
     Uint8List jpegBytes,

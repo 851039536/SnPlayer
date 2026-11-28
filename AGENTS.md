@@ -17,10 +17,14 @@ flutter test
 
 # 补全平台目录结构（如果 android/ios 等目录不完整）
 flutter create --project-name sn_player --org com.snplayer .
+
+# 架构守卫（分层依赖方向 / 首行注释 / 文件行数 / 平台通道唯一性）
+node scripts/check-architecture.mjs
 ```
 
 - **不要私自执行 `flutter build` 构建项目**，构建过程太慢太卡，修改完代码后由用户自行调试验证。
 - lint 规则来自 `analysis_options.yaml`：强制要求 `if` 语句必须有花括号 `{}`（`curly_braces_in_flow_control_structures: true`）。
+- 提交前运行 `node scripts/check-architecture.mjs`；`[FAIL]` 必须修复（越层依赖 / 缺首行注释 / >500 行 / MethodChannel 不唯一），`[WARN]` 为 >300 行的拆分提示。
 
 ## 项目架构
 

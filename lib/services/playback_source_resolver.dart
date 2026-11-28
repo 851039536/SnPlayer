@@ -45,6 +45,9 @@ class PlaybackSourceResolver {
   final FullDecrypt _fullDecrypt;
   final CacheDiscard _discardCache;
 
+  /// 存活的代理实例（按代理 URL 索引），release 时停止并移除
+  final Map<String, StreamingDecryptProxy> _activeProxies = {};
+
   /// 解析播放源
   ///
   /// [skipCache] 用于缓存文件损坏后的重试：跳过缓存直接进入代理。
@@ -68,7 +71,8 @@ class PlaybackSourceResolver {
       final proxy = _proxyFactory();
       try {
         await proxy.start(encPath);
-        return PlaybackSource.proxy(proxy.proxyUrl, proxy);
+        _activeProxies[proxy.proxyUrl] = proxy;
+        return PlaybackSource.proxy(proxy.proxyUrl);
       } catch (e) {
         debugPrint('[SnPlayer] PlaybackSourceResolver: 流式代理失败，降级全量解密: $e');
         await proxy.stop();
@@ -99,10 +103,12 @@ class PlaybackSourceResolver {
     }
   }
 
-  /// 释放播放源持有的资源（停止代理）
+  /// 释放播放源持有的资源（停止并移除代理）
   Future<void> release(PlaybackSource source) async {
-    if (source.kind == PlaybackSourceKind.proxy) {
-      await source.proxy?.stop();
+    if (source.kind != PlaybackSourceKind.proxy) {
+      return;
     }
+    final proxy = _activeProxies.remove(source.url);
+    await proxy?.stop();
   }
 }

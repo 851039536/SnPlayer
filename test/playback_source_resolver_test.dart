@@ -87,6 +87,7 @@ void main() {
     final proxy = _FakeProxy();
     final resolver = PlaybackSourceResolver(
       cacheDirProvider: () async => '/cache',
+      cacheLookup: (encPath, cacheDir) async => null,
       discardCache: (path) async {
         discardedPath = path;
         return true;
@@ -97,7 +98,8 @@ void main() {
     await resolver.discard(PlaybackSource.cache('/cache/play_bad.mp4'));
     expect(discardedPath, '/cache/play_bad.mp4');
 
-    await resolver.discard(PlaybackSource.proxy('http://127.0.0.1/stream', proxy));
+    final proxySource = await resolver.resolve('/videos/a.enc', skipCache: true);
+    await resolver.discard(proxySource);
     expect(proxy.stopped, isTrue);
   });
 }
