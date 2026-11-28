@@ -5,14 +5,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../providers/video_list_provider.dart';
 import '../providers/folder_provider.dart';
+import '../providers/video_list_provider.dart';
 import '../services/permission_service.dart';
-import '../widgets/folder_tabs.dart';
 import '../theme/app_font_size.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 import '../utils/grid_geometry.dart';
+import '../widgets/folder_tabs.dart';
 import '../widgets/video_grid.dart';
 import '../widgets/video_list_bottom_bar.dart';
 import 'list_actions_handler.dart';
@@ -130,7 +130,9 @@ class _VideoListScreenState extends State<VideoListScreen> {
     }
 
     if (!hasPerm) {
-      setState(() { _isInitializing = false; });
+      if (mounted) {
+        setState(() { _isInitializing = false; });
+      }
       return;
     }
 
@@ -251,7 +253,6 @@ class _VideoListScreenState extends State<VideoListScreen> {
           ],
         ),
       ),
-      floatingActionButton: null,
       bottomNavigationBar: VideoListBottomBar(
         onTap: () => ListActionsHandler.showStorageStats(context),
       ),

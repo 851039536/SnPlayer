@@ -73,10 +73,10 @@ class _PlayerGestureState extends State<PlayerGesture> {
       // 双击
       _handleDoubleTap(details);
     } else {
-      // 延迟触发单击，以便区分双击
+      // 延迟触发单击，以便区分双击；页面已销毁时丢弃回调
       _lastTapTime = now;
       Future.delayed(_doubleTapInterval, () {
-        if (_lastTapTime == now) {
+        if (mounted && _lastTapTime == now) {
           widget.onTap();
         }
       });

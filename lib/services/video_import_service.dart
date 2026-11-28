@@ -66,15 +66,15 @@ class VideoImportService {
         final thumbResult =
             await ThumbnailService.generateAndEncryptThumbnail(path, thumbPath);
         if (thumbResult == null) {
-          debugPrint(
-              '[SnPlayer] VideoImportService: thumbnail generation failed for $path');
+          debugPrint('[SnPlayer] VideoImportService.importVideos: '
+              '缩略图生成失败 $path');
         }
         success++;
       } catch (e) {
         if (tempPath != null) {
           await _deleteTempOutputQuietly(tempPath);
         }
-        debugPrint('[SnPlayer] VideoImportService: $e');
+        debugPrint('[SnPlayer] VideoImportService.importVideos: $e');
         failed++;
       }
     }
