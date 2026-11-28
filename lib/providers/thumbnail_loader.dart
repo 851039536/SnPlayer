@@ -153,9 +153,19 @@ class ThumbnailLoader extends ChangeNotifier {
     _inFlight.clear();
   }
 
-  /// 移除单个视频的在途标记（删除视频时调用）
-  void forgetVideo(String videoId) {
-    _inFlight.remove(videoId);
+  /// 移除单个视频的在途标记并删除其磁盘缩略图缓存（删除视频时调用）
+  Future<void> forgetVideo(VideoItem video) async {
+    _inFlight.remove(video.id);
+    final cachePath = video.thumbCachePath;
+    video.thumbCachePath = null;
+    if (cachePath == null) {
+      return;
+    }
+    try {
+      await File(cachePath).delete();
+    } catch (_) {
+      // 缓存文件可能已被清理，忽略
+    }
   }
 
   /// 解密单个视频的缩略图到磁盘缓存（带去重与超时）
@@ -217,10 +227,6 @@ class ThumbnailLoader extends ChangeNotifier {
           continue;
         }
 
-        final shortId =
-            video.id.length > 8 ? video.id.substring(0, 8) : video.id;
-        debugPrint('[SnPlayer] ThumbnailLoader: 后台缩略图 [$shortId]');
-
         try {
           video.thumbCachePath =
               await ThumbnailService.generateThumbnailFromEncryptedPartial(
@@ -229,13 +235,8 @@ class ThumbnailLoader extends ChangeNotifier {
             cacheDir,
             video.id,
           );
-          if (video.thumbCachePath != null) {
-            debugPrint('[SnPlayer] ThumbnailLoader: 后台缩略图 [$shortId] 生成成功');
-          } else {
-            debugPrint('[SnPlayer] ThumbnailLoader: 后台缩略图 [$shortId] 生成失败（返回null）');
-          }
         } catch (e) {
-          debugPrint('[SnPlayer] ThumbnailLoader: 后台缩略图 [$shortId] 异常: $e');
+          debugPrint('[SnPlayer] ThumbnailLoader: 后台缩略图生成异常 ${video.id}: $e');
         } finally {
           _inFlight.remove(video.id);
         }

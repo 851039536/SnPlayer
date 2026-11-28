@@ -85,59 +85,61 @@ class SpeedSelector extends StatelessWidget {
               ),
             ),
             const SizedBox(height: AppSpacing.spacing5),
-            // 速度网格：3 列等分，用 LayoutBuilder 实测宽度避免魔法数字
-            LayoutBuilder(
-              builder: (context, constraints) {
-                const columns = 3;
-                const gap = AppSpacing.spacing4;
-                final itemWidth =
-                    (constraints.maxWidth - gap * (columns - 1)) / columns;
-
-                return Wrap(
-                  spacing: gap,
-                  runSpacing: gap,
-                  alignment: WrapAlignment.center,
-                  children: _speeds.map((speed) {
-                    final isSelected = currentSpeed == speed;
-                    return GestureDetector(
-                      onTap: () {
-                        onSpeedSelected(speed);
-                        Navigator.pop(context);
-                      },
-                      child: AnimatedContainer(
-                        duration: AppDuration.standard,
-                        width: itemWidth,
-                        padding: const EdgeInsets.symmetric(
-                            vertical: AppSpacing.spacing4),
-                        decoration: BoxDecoration(
-                          color: isSelected
-                              ? AppColors.brand
-                              : AppColors.playerSurfaceVariant,
-                          borderRadius: BorderRadius.circular(AppRadius.lg),
-                          border: isSelected
-                              ? null
-                              : Border.all(color: AppColors.playerOutline),
-                        ),
-                        child: Text(
-                          _speedLabel(speed),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: isSelected
-                                ? Colors.white
-                                : AppColors.playerOnSurface,
-                            fontSize: AppFontSize.sm,
-                            fontWeight:
-                                isSelected ? FontWeight.w600 : FontWeight.w400,
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                );
-              },
-            ),
+            _buildSpeedGrid(),
             const SizedBox(height: AppSpacing.spacing3),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// 速度网格：3 列等分，用 LayoutBuilder 实测宽度避免魔法数字
+  Widget _buildSpeedGrid() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const columns = 3;
+        const gap = AppSpacing.spacing4;
+        final itemWidth =
+            (constraints.maxWidth - gap * (columns - 1)) / columns;
+
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          alignment: WrapAlignment.center,
+          children: _speeds
+              .map((speed) => _buildSpeedOption(speed, itemWidth))
+              .toList(),
+        );
+      },
+    );
+  }
+
+  /// 单个速度选项（选中态高亮，点击后回调并关闭弹窗）
+  Widget _buildSpeedOption(double speed, double width) {
+    final isSelected = currentSpeed == speed;
+    return GestureDetector(
+      onTap: () {
+        onSpeedSelected(speed);
+        Navigator.pop(context);
+      },
+      child: AnimatedContainer(
+        duration: AppDuration.standard,
+        width: width,
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.spacing4),
+        decoration: BoxDecoration(
+          color: isSelected ? AppColors.brand : AppColors.playerSurfaceVariant,
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+          border:
+              isSelected ? null : Border.all(color: AppColors.playerOutline),
+        ),
+        child: Text(
+          _speedLabel(speed),
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: isSelected ? Colors.white : AppColors.playerOnSurface,
+            fontSize: AppFontSize.sm,
+            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+          ),
         ),
       ),
     );

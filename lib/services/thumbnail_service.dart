@@ -1,6 +1,5 @@
 // lib/services/thumbnail_service.dart — 缩略图服务（提帧/加密 .tenc 存储/磁盘缓存/过期清理）
 
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -126,41 +125,30 @@ class ThumbnailService {
   ) async {
     String? tempPath;
     try {
-      final shortId = videoId.length > 8 ? videoId.substring(0, 8) : videoId;
       // 1. 解密视频到独立命名的临时文件
       //
-      // 不能复用 decryptToTemp 的 play_{name}.mp4 命名：那是播放缓存路径，
+      // 不能复用 play_{name}.mp4 命名：那是播放缓存路径，
       // 后台缩略图生成会截断正在播放的缓存，finally 还会把它删掉
-      debugPrint('[SnPlayer] ThumbnailService: [$shortId] 完整解密中...');
       final playCacheDir = await PathProviderService.getCacheDir();
       await Directory(playCacheDir).create(recursive: true);
       tempPath = p.join(playCacheDir, 'thumbgen_$videoId.mp4');
       await CryptoService.decryptFile(encPath, tempPath);
-      debugPrint('[SnPlayer] ThumbnailService: [$shortId] 解密完成，提取帧...');
 
       // 2. 从临时文件提取缩略帧
       final jpegBytes = await extractThumbnail(tempPath);
       if (jpegBytes == null) {
-        debugPrint('[SnPlayer] ThumbnailService: [$shortId] 提取帧失败');
+        debugPrint('[SnPlayer] ThumbnailService.generateThumbnailFromEncrypted: '
+            '提取帧失败 $videoId');
         return null;
       }
-      debugPrint('[SnPlayer] ThumbnailService: [$shortId] 提取帧成功，保存 .tenc...');
 
-      // 3. 加密 JPEG 数据并写入 .tenc 文件
-      final encrypted = await CryptoService.encryptBytes(jpegBytes);
-      final thumbFile = File(thumbPath);
-      await thumbFile.parent.create(recursive: true);
-      await thumbFile.writeAsBytes(encrypted);
-
-      // 4. 解密到磁盘缓存供 UI 显示
-      final cachePath = await decryptThumbnailToCache(videoId, thumbPath, cacheDir);
-      debugPrint('[SnPlayer] ThumbnailService: [$shortId] 缩略图生成完成 → $cachePath');
-      return cachePath;
+      // 3. 加密写入 .tenc，再解密到磁盘缓存供 UI 显示
+      return _saveThumbnailAndCache(jpegBytes, thumbPath, cacheDir, videoId);
     } catch (e) {
       debugPrint('[SnPlayer] ThumbnailService.generateThumbnailFromEncrypted: $e');
       return null;
     } finally {
-      // 5. 删除临时解密文件
+      // 4. 删除临时解密文件
       if (tempPath != null) {
         try {
           await File(tempPath).delete();
@@ -184,37 +172,21 @@ class ThumbnailService {
     String videoId,
   ) async {
     String? tempPath;
-    bool partialOk = false;
-    final shortId = videoId.length > 8 ? videoId.substring(0, 8) : videoId;
 
     // --- 阶段 1：尝试部分解密 ---
     try {
       final playCacheDir = await PathProviderService.getCacheDir();
-      debugPrint('[SnPlayer] ThumbnailService: [$shortId] 阶段1/3: 部分解密30MB...');
       tempPath = await CryptoService.decryptToTempPartial(
         encPath, playCacheDir, videoId,
       );
 
-      debugPrint('[SnPlayer] ThumbnailService: [$shortId] 阶段2/3: 从截断文件提取帧...');
       final jpegBytes = await extractThumbnail(tempPath);
       if (jpegBytes != null) {
-        // 部分解密成功！
-        debugPrint('[SnPlayer] ThumbnailService: [$shortId] 部分解密提取成功');
-        partialOk = true;
-
-        // 加密 JPEG 并写入 .tenc
-        final encrypted = await CryptoService.encryptBytes(jpegBytes);
-        final thumbFile = File(thumbPath);
-        await thumbFile.parent.create(recursive: true);
-        await thumbFile.writeAsBytes(encrypted);
-
-        // 解密到磁盘缓存
-        final cachePath = await decryptThumbnailToCache(videoId, thumbPath, cacheDir);
-        return cachePath;
+        return _saveThumbnailAndCache(jpegBytes, thumbPath, cacheDir, videoId);
       }
       // extract 返回 null → 视频可能 moov atom 在尾部，需要完整解密
     } catch (e) {
-      debugPrint('[SnPlayer] ThumbnailService: [$shortId] 部分解密异常: $e');
+      debugPrint('[SnPlayer] ThumbnailService: 部分解密异常 $videoId: $e');
       // 异常也继续走回退路径
     } finally {
       // 清理临时文件
@@ -223,18 +195,27 @@ class ThumbnailService {
       }
     }
 
-    // --- 阶段 2：回退到完整解密 ---
-    if (!partialOk) {
-      debugPrint('[SnPlayer] ThumbnailService: [$shortId] 阶段3/3: 回退完整解密...');
-      try {
-        return await generateThumbnailFromEncrypted(encPath, thumbPath, cacheDir, videoId);
-      } catch (e) {
-        debugPrint('[SnPlayer] ThumbnailService: [$shortId] 完整解密也失败: $e');
-        return null;
-      }
+    // --- 阶段 2：回退到完整解密（部分解密未产出帧时才会走到这里）---
+    try {
+      return await generateThumbnailFromEncrypted(encPath, thumbPath, cacheDir, videoId);
+    } catch (e) {
+      debugPrint('[SnPlayer] ThumbnailService: 完整解密也失败 $videoId: $e');
+      return null;
     }
+  }
 
-    return null;
+  /// 加密 JPEG 写入 .tenc，再解密到磁盘缓存供 UI 显示
+  static Future<String?> _saveThumbnailAndCache(
+    Uint8List jpegBytes,
+    String thumbPath,
+    String cacheDir,
+    String videoId,
+  ) async {
+    final encrypted = await CryptoService.encryptBytes(jpegBytes);
+    final thumbFile = File(thumbPath);
+    await thumbFile.parent.create(recursive: true);
+    await thumbFile.writeAsBytes(encrypted);
+    return decryptThumbnailToCache(videoId, thumbPath, cacheDir);
   }
 
   /// 清理过期的磁盘缓存文件

@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
-import '../providers/crypto_progress_controller.dart';
 import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
 import '../widgets/crypto_progress_dialog.dart';
@@ -55,22 +54,16 @@ class ListActionsHandler {
       return;
     }
 
-    final controller = CryptoProgressController(label: '正在加密', progress: 0.0);
-    CryptoProgressDialog.show(context, controller);
-
-    ({int success, int failed}) result = (success: 0, failed: paths.length);
-    try {
-      result = await videoProvider.encryptVideos(
+    final result = await CryptoProgressDialog.run(
+      context,
+      label: '正在加密',
+      progress: 0.0,
+      action: (controller) => videoProvider.encryptVideos(
         paths,
         targetFolder: targetFolder,
         controller: controller,
-      );
-    } finally {
-      if (context.mounted) {
-        Navigator.pop(context); // 关闭进度对话框
-      }
-      controller.dispose();
-    }
+      ),
+    );
 
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(

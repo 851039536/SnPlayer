@@ -2,11 +2,11 @@
 
 import 'package:flutter/material.dart';
 
-import '../utils/file_utils.dart';
-import '../theme/app_spacing.dart';
+import '../theme/app_colors.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
-import '../theme/app_colors.dart';
+import '../theme/app_spacing.dart';
+import '../utils/file_utils.dart';
 
 /// 存储统计弹窗
 class StorageStatsDialog extends StatelessWidget {
@@ -25,14 +25,15 @@ class StorageStatsDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final encCount = stats['encCount'] as int? ?? 0;
-    final encSize = stats['encSize'] as int? ?? 0;
-    final tencCount = stats['tencCount'] as int? ?? 0;
-    final tencSize = stats['tencSize'] as int? ?? 0;
-    final cacheCount = stats['cacheCount'] as int? ?? 0;
-    final cacheSize = stats['cacheSize'] as int? ?? 0;
-    final thumbCacheCount = stats['thumbCacheCount'] as int? ?? 0;
-    final thumbCacheSize = stats['thumbCacheSize'] as int? ?? 0;
+    int intOf(String key) => stats[key] as int? ?? 0;
+    final encCount = intOf('encCount');
+    final encSize = intOf('encSize');
+    final tencCount = intOf('tencCount');
+    final tencSize = intOf('tencSize');
+    final cacheCount = intOf('cacheCount');
+    final cacheSize = intOf('cacheSize');
+    final thumbCacheCount = intOf('thumbCacheCount');
+    final thumbCacheSize = intOf('thumbCacheSize');
 
     final totalSize = stats['totalSize'] as int? ??
         encSize + tencSize + cacheSize + thumbCacheSize;
@@ -51,66 +52,94 @@ class StorageStatsDialog extends StatelessWidget {
           const Text('存储统计'),
         ],
       ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // 永久数据（删除需重新生成，不可通过"清理缓存"释放）
-          _buildSectionLabel(context, '永久数据'),
-          _buildStatRow(
-            context,
-            icon: Icons.videocam_rounded,
-            label: '加密视频',
-            count: encCount,
-            size: encSize,
-            color: colorScheme.primary,
-          ),
-          const SizedBox(height: AppSpacing.spacing3),
-          _buildStatRow(
-            context,
-            icon: Icons.image_rounded,
-            label: '缩略图源',
-            count: tencCount,
-            size: tencSize,
-            color: AppColors.successOf(context),
-          ),
-
-          const SizedBox(height: AppSpacing.spacing4),
-
-          // 可清理缓存（点击"清理缓存"即可释放）
-          _buildSectionLabel(context, '可清理缓存'),
-          _buildStatRow(
-            context,
-            icon: Icons.play_circle_outline_rounded,
-            label: '播放缓存',
-            count: cacheCount,
-            size: cacheSize,
-            color: AppColors.warningOf(context),
-          ),
-          const SizedBox(height: AppSpacing.spacing3),
-          _buildStatRow(
-            context,
-            icon: Icons.cached_rounded,
-            label: '缩略图缓存',
-            count: thumbCacheCount,
-            size: thumbCacheSize,
-            color: AppColors.brandOf(context),
-          ),
-
-          const SizedBox(height: AppSpacing.spacing3),
-          Divider(color: colorScheme.outlineVariant, height: AppSpacing.spacing5),
-          _buildTotalRow(context, '占用总量',
-            FileUtils.formatFileSize(totalSize), colorScheme.primary),
-          const SizedBox(height: AppSpacing.spacing2),
-          _buildTotalRow(context, '其中可清理',
-            FileUtils.formatFileSize(clearableSize), AppColors.warningOf(context)),
-        ],
+      content: _buildContent(
+        context,
+        colorScheme,
+        encCount: encCount,
+        encSize: encSize,
+        tencCount: tencCount,
+        tencSize: tencSize,
+        cacheCount: cacheCount,
+        cacheSize: cacheSize,
+        thumbCacheCount: thumbCacheCount,
+        thumbCacheSize: thumbCacheSize,
+        totalSize: totalSize,
+        clearableSize: clearableSize,
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('关闭'),
         ),
+      ],
+    );
+  }
+
+  /// 统计内容区（永久数据 / 可清理缓存 / 双总计）
+  Widget _buildContent(
+    BuildContext context,
+    ColorScheme colorScheme, {
+    required int encCount,
+    required int encSize,
+    required int tencCount,
+    required int tencSize,
+    required int cacheCount,
+    required int cacheSize,
+    required int thumbCacheCount,
+    required int thumbCacheSize,
+    required int totalSize,
+    required int clearableSize,
+  }) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // 永久数据（删除需重新生成，不可通过"清理缓存"释放）
+        _buildSectionLabel(context, '永久数据'),
+        _buildStatRow(
+          context,
+          icon: Icons.videocam_rounded,
+          label: '加密视频',
+          count: encCount,
+          size: encSize,
+          color: colorScheme.primary,
+        ),
+        const SizedBox(height: AppSpacing.spacing3),
+        _buildStatRow(
+          context,
+          icon: Icons.image_rounded,
+          label: '缩略图源',
+          count: tencCount,
+          size: tencSize,
+          color: AppColors.successOf(context),
+        ),
+        const SizedBox(height: AppSpacing.spacing4),
+        // 可清理缓存（点击"清理缓存"即可释放）
+        _buildSectionLabel(context, '可清理缓存'),
+        _buildStatRow(
+          context,
+          icon: Icons.play_circle_outline_rounded,
+          label: '播放缓存',
+          count: cacheCount,
+          size: cacheSize,
+          color: AppColors.warningOf(context),
+        ),
+        const SizedBox(height: AppSpacing.spacing3),
+        _buildStatRow(
+          context,
+          icon: Icons.cached_rounded,
+          label: '缩略图缓存',
+          count: thumbCacheCount,
+          size: thumbCacheSize,
+          color: AppColors.brandOf(context),
+        ),
+        const SizedBox(height: AppSpacing.spacing3),
+        Divider(color: colorScheme.outlineVariant, height: AppSpacing.spacing5),
+        _buildTotalRow(context, '占用总量',
+            FileUtils.formatFileSize(totalSize), colorScheme.primary),
+        const SizedBox(height: AppSpacing.spacing2),
+        _buildTotalRow(context, '其中可清理',
+            FileUtils.formatFileSize(clearableSize), AppColors.warningOf(context)),
       ],
     );
   }

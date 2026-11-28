@@ -60,29 +60,14 @@ class _PlayerControlsState extends State<PlayerControls> {
     );
   }
 
-  void _skipBack() {
-    final currentPos = widget.controller.value.position;
-    final newPos = currentPos - const Duration(seconds: 10);
-    final clamped = Duration(
-      milliseconds: newPos.inMilliseconds.clamp(
-        0,
-        widget.controller.value.duration.inMilliseconds,
-      ),
+  /// 相对当前位置跳转（负值后退、正值快进），结果夹在 [0, duration] 内
+  void _skip(Duration delta) {
+    final target = widget.controller.value.position + delta;
+    final clampedMs = target.inMilliseconds.clamp(
+      0,
+      widget.controller.value.duration.inMilliseconds,
     );
-    widget.controller.seekTo(clamped);
-    _ensurePlayAfterSeek();
-  }
-
-  void _skipForward() {
-    final currentPos = widget.controller.value.position;
-    final newPos = currentPos + const Duration(seconds: 10);
-    final clamped = Duration(
-      milliseconds: newPos.inMilliseconds.clamp(
-        0,
-        widget.controller.value.duration.inMilliseconds,
-      ),
-    );
-    widget.controller.seekTo(clamped);
+    widget.controller.seekTo(Duration(milliseconds: clampedMs));
     _ensurePlayAfterSeek();
   }
 
@@ -167,7 +152,7 @@ class _PlayerControlsState extends State<PlayerControls> {
           mainAxisSize: MainAxisSize.min,
           children: [
             _ControlButton(
-              onTap: _skipBack,
+              onTap: () => _skip(const Duration(seconds: -10)),
               child: const Text(
                 '-10s',
                 style: TextStyle(
@@ -191,7 +176,6 @@ class _PlayerControlsState extends State<PlayerControls> {
                     }
                   });
                 }
-                setState(() {});
               },
               child: Container(
                 width: AppSizes.iconButtonMd,
@@ -211,7 +195,7 @@ class _PlayerControlsState extends State<PlayerControls> {
             ),
             const SizedBox(width: AppSpacing.spacing4),
             _ControlButton(
-              onTap: _skipForward,
+              onTap: () => _skip(const Duration(seconds: 10)),
               child: const Text(
                 '+10s',
                 style: TextStyle(
@@ -236,15 +220,15 @@ class _PlayerControlsState extends State<PlayerControls> {
 }
 
 class _ControlButton extends StatelessWidget {
-  final VoidCallback? onTap;
+  final VoidCallback onTap;
   final IconData? icon;
   final Widget? child;
 
   const _ControlButton({
-    this.onTap,
+    required this.onTap,
     this.icon,
     this.child,
-  });
+  }) : assert(icon != null || child != null, 'icon 与 child 至少提供一个');
 
   @override
   Widget build(BuildContext context) {
