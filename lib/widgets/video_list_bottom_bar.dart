@@ -47,10 +47,14 @@ class VideoListBottomBar extends StatelessWidget {
                   size: AppSizes.iconSm,
                   color: colorScheme.primary),
                 const SizedBox(width: AppSpacing.spacing2),
-                Text(
-                  '${videos.length} 个加密视频 · ${FileUtils.formatFileSize(totalSize)}',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w500,
+                Flexible(
+                  child: Text(
+                    '${videos.length} 个加密视频 · ${FileUtils.formatFileSize(totalSize)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
               ],

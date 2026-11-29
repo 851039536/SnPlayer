@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../theme/app_colors.dart';
-import '../../theme/app_font_size.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 import 'player_progress_bar.dart';
@@ -131,15 +130,15 @@ class _PlayerControlsState extends State<PlayerControls> {
   Widget _buildLeftButtons() {
     return _ControlButton(
       onTap: _showSpeedSelector,
+      semanticLabel: '播放速度',
       child: Text(
         _speedLabel(),
-        style: TextStyle(
-          color: _currentSpeed != 1.0
-              ? AppColors.brand
-              : AppColors.playerOnSurface,
-          fontSize: AppFontSize.xs,
-          fontWeight: FontWeight.w600,
-        ),
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: _currentSpeed != 1.0
+                  ? AppColors.brand
+                  : AppColors.playerOnSurface,
+              fontWeight: FontWeight.w600,
+            ),
       ),
     );
   }
@@ -153,57 +152,52 @@ class _PlayerControlsState extends State<PlayerControls> {
           children: [
             _ControlButton(
               onTap: () => _skip(const Duration(seconds: -10)),
-              child: const Text(
-                '-10s',
-                style: TextStyle(
-                  color: AppColors.playerOnSurface,
-                  fontSize: AppFontSize.xs,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
+              semanticLabel: '后退 10 秒',
+              icon: Icons.replay_10_rounded,
+              iconSize: AppSizes.iconLg,
             ),
             const SizedBox(width: AppSpacing.spacing4),
-            GestureDetector(
-              onTap: () {
-                if (value.isPlaying) {
-                  widget.controller.pause();
-                } else {
-                  widget.controller.play();
-                  _playRetryTimer?.cancel();
-                  _playRetryTimer = Timer(const Duration(milliseconds: 500), () {
-                    if (mounted && !widget.controller.value.isPlaying) {
-                      widget.controller.play();
-                    }
-                  });
-                }
-              },
-              child: Container(
-                width: AppSizes.iconButtonMd,
-                height: AppSizes.iconButtonMd,
-                decoration: const BoxDecoration(
-                  color: AppColors.playerButtonFill,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  value.isPlaying
-                      ? Icons.pause_rounded
-                      : Icons.play_arrow_rounded,
-                  color: Colors.white,
-                  size: AppSizes.iconXl,
+            Semantics(
+              button: true,
+              label: value.isPlaying ? '暂停' : '播放',
+              child: GestureDetector(
+                onTap: () {
+                  if (value.isPlaying) {
+                    widget.controller.pause();
+                  } else {
+                    widget.controller.play();
+                    _playRetryTimer?.cancel();
+                    _playRetryTimer =
+                        Timer(const Duration(milliseconds: 500), () {
+                      if (mounted && !widget.controller.value.isPlaying) {
+                        widget.controller.play();
+                      }
+                    });
+                  }
+                },
+                child: Container(
+                  width: AppSizes.iconButtonMd,
+                  height: AppSizes.iconButtonMd,
+                  decoration: const BoxDecoration(
+                    color: AppColors.playerButtonFill,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    value.isPlaying
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
+                    color: Colors.white,
+                    size: AppSizes.iconXl,
+                  ),
                 ),
               ),
             ),
             const SizedBox(width: AppSpacing.spacing4),
             _ControlButton(
               onTap: () => _skip(const Duration(seconds: 10)),
-              child: const Text(
-                '+10s',
-                style: TextStyle(
-                  color: AppColors.playerOnSurface,
-                  fontSize: AppFontSize.xs,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
+              semanticLabel: '快进 10 秒',
+              icon: Icons.forward_10_rounded,
+              iconSize: AppSizes.iconLg,
             ),
           ],
         );
@@ -214,6 +208,7 @@ class _PlayerControlsState extends State<PlayerControls> {
   Widget _buildRightButtons() {
     return _ControlButton(
       onTap: widget.onToggleFullscreen,
+      semanticLabel: '切换全屏',
       icon: Icons.fullscreen_rounded,
     );
   }
@@ -223,26 +218,34 @@ class _ControlButton extends StatelessWidget {
   final VoidCallback onTap;
   final IconData? icon;
   final Widget? child;
+  final String? semanticLabel;
+  final double iconSize;
 
   const _ControlButton({
     required this.onTap,
     this.icon,
     this.child,
+    this.semanticLabel,
+    this.iconSize = AppSizes.iconSm,
   }) : assert(icon != null || child != null, 'icon 与 child 至少提供一个');
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.spacing3),
-        child: child ??
-            Icon(
-              icon,
-              color: AppColors.playerOnSurface,
-              size: AppSizes.iconSm,
-            ),
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.spacing3),
+          child: child ??
+              Icon(
+                icon,
+                color: AppColors.playerOnSurface,
+                size: iconSize,
+              ),
+        ),
       ),
     );
   }

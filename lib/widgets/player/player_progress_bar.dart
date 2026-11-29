@@ -5,7 +5,7 @@ import 'package:video_player/video_player.dart';
 
 import '../../theme/app_colors.dart';
 import '../../theme/app_duration.dart';
-import '../../theme/app_font_size.dart';
+import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 import '../../utils/file_utils.dart';
 
@@ -50,7 +50,7 @@ class PlayerProgressBar extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 SizedBox(
-                  height: 40,
+                  height: AppSizes.playerControlHitHeight,
                   child: Center(
                     child: _BufferedSlider(
                       progress: progress,
@@ -68,19 +68,15 @@ class PlayerProgressBar extends StatelessWidget {
                     children: [
                       Text(
                         FileUtils.formatDuration(position),
-                        style: const TextStyle(
-                          color: AppColors.playerOnSurface,
-                          fontSize: AppFontSize.xs,
-                          fontWeight: FontWeight.w500,
-                        ),
+                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                              color: AppColors.playerOnSurface,
+                            ),
                       ),
                       Text(
                         FileUtils.formatDuration(duration),
-                        style: const TextStyle(
-                          color: AppColors.playerOnSurfaceMuted,
-                          fontSize: AppFontSize.xs,
-                          fontWeight: FontWeight.w500,
-                        ),
+                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                              color: AppColors.playerOnSurfaceMuted,
+                            ),
                       ),
                     ],
                   ),
@@ -168,7 +164,7 @@ class _BufferedSliderState extends State<_BufferedSlider> {
               // 触摸热区：轨道视觉上只有 4px，但点击/拖动需要更宽松的命中范围
               // （Material 建议 ≥48px；此处 40px 与上下按钮留白配合，避免误触）
               SizedBox(
-                height: 40,
+                height: AppSizes.playerControlHitHeight,
                 width: constraints.maxWidth,
               ),
             ],

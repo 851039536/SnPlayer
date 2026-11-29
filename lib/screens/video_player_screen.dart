@@ -9,6 +9,7 @@ import 'package:video_player/video_player.dart';
 
 import '../models/playback_source.dart';
 import '../services/playback_source_resolver.dart';
+import '../theme/app_duration.dart';
 import '../widgets/player/player_gesture.dart';
 import '../widgets/player/player_controls.dart';
 import '../widgets/status_view.dart';
@@ -47,6 +48,13 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   final PlaybackSourceResolver _resolver = PlaybackSourceResolver();
 
   bool _isFullscreen = false;
+
+  /// 控制栏是否可见（播放中自动隐藏，单击视频区唤出）
+  bool _controlsVisible = true;
+  Timer? _hideControlsTimer;
+
+  /// 控制栏自动隐藏延迟
+  static const Duration _controlsAutoHideDelay = Duration(seconds: 3);
 
   /// 全量解密回退的进度（0.0~1.0），null = 未进入全量解密阶段
   double? _decryptProgress;
@@ -118,10 +126,48 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
 
   /// 按播放源类型创建控制器：代理走 HTTP，其余读本地文件
   VideoPlayerController _createController(PlaybackSource source) {
-    if (source.kind == PlaybackSourceKind.proxy) {
-      return VideoPlayerController.networkUrl(Uri.parse(source.url!));
+    final controller = source.kind == PlaybackSourceKind.proxy
+        ? VideoPlayerController.networkUrl(Uri.parse(source.url!))
+        : VideoPlayerController.file(File(source.filePath!));
+    controller.addListener(_syncControlsPlaybackState);
+    return controller;
+  }
+
+  /// 播放状态变化时同步控制栏：暂停常显，播放中 3 秒后自动隐藏
+  void _syncControlsPlaybackState() {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) { return; }
+
+    if (!controller.value.isPlaying) {
+      _hideControlsTimer?.cancel();
+      _hideControlsTimer = null;
+      if (!_controlsVisible && mounted) {
+        setState(() => _controlsVisible = true);
+      }
+      return;
     }
-    return VideoPlayerController.file(File(source.filePath!));
+    // 监听器随播放进度高频触发，仅在没有在途隐藏计时时补一次
+    if (_controlsVisible && !(_hideControlsTimer?.isActive ?? false)) {
+      _scheduleControlsHide();
+    }
+  }
+
+  /// 立即显示控制栏；播放中则重新开始自动隐藏倒计时
+  void _showControlsTemporarily() {
+    setState(() => _controlsVisible = true);
+    if (_controller?.value.isPlaying ?? false) {
+      _scheduleControlsHide();
+    }
+  }
+
+  void _scheduleControlsHide() {
+    _hideControlsTimer?.cancel();
+    _hideControlsTimer = Timer(_controlsAutoHideDelay, () {
+      if (!mounted) { return; }
+      if ((_controller?.value.isPlaying ?? false) && _controlsVisible) {
+        setState(() => _controlsVisible = false);
+      }
+    });
   }
 
   /// 解密进度回调（整数百分比变化才 setState，避免高频重建）
@@ -150,6 +196,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   Future<void> _toggleFullscreen() async {
     final entering = !_isFullscreen;
     setState(() => _isFullscreen = entering);
+    _showControlsTemporarily();
 
     if (entering) {
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
@@ -180,11 +227,19 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   // --- 手势回调 ---
 
   void _onGestureTap() {
-    if (_controller == null) { return; }
-    if (_controller!.value.isPlaying) {
-      _controller!.pause();
+    final controller = _controller;
+    if (controller == null) { return; }
+
+    // 控制栏隐藏时，单击先唤出控制栏，不改变播放状态
+    if (!_controlsVisible) {
+      _showControlsTemporarily();
+      return;
+    }
+
+    if (controller.value.isPlaying) {
+      controller.pause();
     } else {
-      _controller!.play();
+      controller.play();
     }
     setState(() {});
   }
@@ -194,6 +249,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     // 退出页面时务必恢复系统栏与方向，否则会残留全屏态影响列表页
     unawaited(_restoreSystemUi());
 
+    _hideControlsTimer?.cancel();
+    _controller?.removeListener(_syncControlsPlaybackState);
     _controller?.dispose();
 
     // 停止流式解密代理（如果在用）
@@ -300,14 +357,21 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
             ),
           ),
 
-          // 底部控制栏
+          // 底部控制栏（播放中自动隐藏，隐藏时不拦截手势）
           Positioned(
             bottom: 0,
             left: 0,
             right: 0,
-            child: PlayerControls(
-              controller: _controller!,
-              onToggleFullscreen: _toggleFullscreen,
+            child: IgnorePointer(
+              ignoring: !_controlsVisible,
+              child: AnimatedOpacity(
+                opacity: _controlsVisible ? 1.0 : 0.0,
+                duration: AppDuration.standard,
+                child: PlayerControls(
+                  controller: _controller!,
+                  onToggleFullscreen: _toggleFullscreen,
+                ),
+              ),
             ),
           ),
         ],

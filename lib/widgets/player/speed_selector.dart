@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../../theme/app_colors.dart';
 import '../../theme/app_duration.dart';
-import '../../theme/app_font_size.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
 
@@ -74,14 +73,12 @@ class SpeedSelector extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // 标题
-            const Center(
+            Center(
               child: Text(
                 '播放速度',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: AppFontSize.base,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: Colors.white,
+                    ),
               ),
             ),
             const SizedBox(height: AppSpacing.spacing5),
@@ -135,11 +132,10 @@ class SpeedSelector extends StatelessWidget {
         child: Text(
           _speedLabel(speed),
           textAlign: TextAlign.center,
-          style: TextStyle(
-            color: isSelected ? Colors.white : AppColors.playerOnSurface,
-            fontSize: AppFontSize.sm,
-            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-          ),
+          style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                color: isSelected ? Colors.white : AppColors.playerOnSurface,
+                fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+              ),
         ),
       ),
     );

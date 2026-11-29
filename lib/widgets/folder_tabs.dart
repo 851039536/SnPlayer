@@ -1,8 +1,11 @@
 // lib/widgets/folder_tabs.dart — 文件夹标签栏（横向滚动/选中态高亮/长按进入管理）
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../models/video_folder.dart';
+import '../theme/app_font_size.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
@@ -30,7 +33,7 @@ class FolderTabs extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
 
     return SizedBox(
-      height: AppSizes.folderTabsHeight,
+      height: _tabBarHeight(context),
       child: Row(
         children: [
           Expanded(
@@ -83,6 +86,16 @@ class FolderTabs extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// 标签栏高度：随系统字号放大而增高，避免标签文字被裁切
+  double _tabBarHeight(BuildContext context) {
+    final labelHeight =
+        MediaQuery.textScalerOf(context).scale(AppFontSize.xs) * 1.5;
+    final content = labelHeight +
+        AppSpacing.spacing2 * 2 + // 标签上下内边距
+        AppSpacing.spacing1 * 2; // 标签上下外边距
+    return math.max(AppSizes.folderTabsHeight, content);
   }
 
   Widget _buildTab(

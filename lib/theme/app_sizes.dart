@@ -58,4 +58,7 @@ class AppSizes {
 
   /// 6px — 线性进度条高度（默认与对话框/播放页统一）
   static const double progressBarHeight = 6.0;
+
+  /// 40px — 播放器进度条点击/拖动命中高度
+  static const double playerControlHitHeight = 40.0;
 }

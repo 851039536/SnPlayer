@@ -45,19 +45,23 @@ class VideoCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // 缩略图区域：固定 16:9，不再用 Expanded 抢占剩余高度
-            // （Expanded + AspectRatio 在正方形网格单元内会互相争夺高度导致布局冲突）
-            _buildThumbnail(colorScheme),
-            // 信息区域：占据剩余高度，超长内容裁切而非溢出报错
-            Expanded(child: _buildInfo(context, colorScheme)),
-          ],
+    // 网格卡片高度由宽高比固定，限制超大字号避免信息区溢出
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 缩略图区域：固定 16:9，不再用 Expanded 抢占剩余高度
+              // （Expanded + AspectRatio 在正方形网格单元内会互相争夺高度导致布局冲突）
+              _buildThumbnail(colorScheme),
+              // 信息区域：占据剩余高度，超长内容裁切而非溢出报错
+              Expanded(child: _buildInfo(context, colorScheme)),
+            ],
+          ),
         ),
       ),
     );
