@@ -23,6 +23,7 @@ typedef _CollectionData = ({
   List<VideoFolder> folders,
   VideoViewMode mode,
   VideoSortOption sort,
+  bool searching,
 });
 
 /// 视频集合
@@ -44,16 +45,23 @@ class VideoCollection extends StatelessWidget {
         folders: folderProvider.folders,
         mode: videoProvider.viewMode,
         sort: videoProvider.sortOption,
+        searching: videoProvider.isSearching,
       ),
       builder: (context, data, _) {
         if (data.videos.isEmpty) {
-          return const SliverFillRemaining(
+          return SliverFillRemaining(
             hasScrollBody: false,
-            child: StatusView(
-              icon: Icons.video_library_outlined,
-              title: '还没有加密视频',
-              message: '点击右上角 + 开始加密',
-            ),
+            child: data.searching
+                ? const StatusView(
+                    icon: Icons.search_off_rounded,
+                    title: '没有匹配的视频',
+                    message: '试试其他关键词，或清空搜索',
+                  )
+                : const StatusView(
+                    icon: Icons.video_library_outlined,
+                    title: '还没有加密视频',
+                    message: '点击右上角 + 开始加密',
+                  ),
           );
         }
 

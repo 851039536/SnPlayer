@@ -8,6 +8,7 @@ import '../models/storage_stats.dart';
 import '../models/video_item.dart';
 import '../models/video_sort.dart';
 import '../services/playback_cache_manager.dart';
+import '../services/playback_position_store.dart';
 import '../services/safe_delete_helper.dart';
 import '../services/storage_service.dart';
 import '../services/video_export_service.dart';
@@ -48,12 +49,32 @@ class VideoListProvider extends ChangeNotifier {
   /// 当前排序规则（默认与扫描顺序一致：加密时间新→旧）
   VideoSortOption _sortOption = VideoSortOption.encryptedAtDesc;
 
+  /// 搜索关键词（已 trim），空串表示未搜索
+  String _searchQuery = '';
+
+  /// 关键词小写形式，避免每次过滤都重复转换
+  String _searchLower = '';
+
   // --- 公开 getters ---
 
   List<VideoItem> get videos => _videos;
   Map<String, String> get processingState => _processingState;
   VideoViewMode get viewMode => _viewMode;
   VideoSortOption get sortOption => _sortOption;
+  String get searchQuery => _searchQuery;
+  bool get isSearching => _searchQuery.isNotEmpty;
+
+  /// 设置搜索关键词（按显示名过滤，忽略大小写；空串清除搜索）
+  void setSearchQuery(String query) {
+    final trimmed = query.trim();
+    if (trimmed == _searchQuery) {
+      return;
+    }
+    _searchQuery = trimmed;
+    _searchLower = trimmed.toLowerCase();
+    _invalidateFolderCache();
+    notifyListeners();
+  }
 
   /// 切换网格/列表视图
   void toggleViewMode() {
@@ -105,9 +126,9 @@ class VideoListProvider extends ChangeNotifier {
     }
   }
 
-  /// 获取指定文件夹下的视频
+  /// 获取指定文件夹下（且匹配搜索关键词）的视频
   ///
-  /// 结果按文件夹缓存，仅在 [_videos] 或文件夹归属变化后重建，
+  /// 结果按文件夹缓存，仅在 [_videos]、文件夹归属或搜索关键词变化后重建，
   /// 保证同一筛选条件下返回**同一列表实例**（SliverGrid 据此避免无谓重建）。
   List<VideoItem> getVideosInFolder(String? folderName) {
     if (_folderCacheBuiltVersion != _folderCacheVersion) {
@@ -115,8 +136,8 @@ class VideoListProvider extends ChangeNotifier {
       _folderCacheBuiltVersion = _folderCacheVersion;
     }
 
-    // 根目录（null）直接复用原列表，避免无谓复制
-    if (folderName == null) {
+    // 无搜索且为根目录：直接复用原列表，避免无谓复制
+    if (_searchLower.isEmpty && folderName == null) {
       return _videos;
     }
 
@@ -125,7 +146,13 @@ class VideoListProvider extends ChangeNotifier {
       return cached;
     }
 
-    final filtered = _videos.where((v) => v.folderName == folderName).toList();
+    final filtered = _videos.where((v) {
+      if (folderName != null && v.folderName != folderName) {
+        return false;
+      }
+      return _searchLower.isEmpty ||
+          v.displayName.toLowerCase().contains(_searchLower);
+    }).toList();
     _folderCache[folderName] = filtered;
     return filtered;
   }
@@ -214,6 +241,8 @@ class VideoListProvider extends ChangeNotifier {
     if (success) {
       // 同步清理磁盘缩略图缓存与在途标记
       await _thumbnails.forgetVideo(video);
+      // 续播记录随视频一起失效
+      unawaited(PlaybackPositionStore.remove(video.id));
       _videos.removeWhere((v) => v.id == video.id);
       _invalidateFolderCache();
       notifyListeners();
@@ -227,6 +256,8 @@ class VideoListProvider extends ChangeNotifier {
     if (success) {
       // 直接更新现有对象，避免全量重扫
       video.displayName = newName;
+      // 搜索按显示名过滤，改名后筛选缓存必须失效
+      _invalidateFolderCache();
       notifyListeners();
     }
     return success;

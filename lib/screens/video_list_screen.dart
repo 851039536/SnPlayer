@@ -119,7 +119,8 @@ class _VideoListScreenState extends State<VideoListScreen> {
     if (range.first >= range.last) { return; }
 
     // 区间、筛选条件与视图模式均未变化：跳过重复请求
-    final rangeKey = '${selectedFolder ?? ''}|${mode.name}';
+    final rangeKey =
+        '${selectedFolder ?? ''}|${mode.name}|${provider.searchQuery}';
     if (_lastFolderKeySet &&
         _lastFolderKey == rangeKey &&
         _lastRangeStart == range.first &&
@@ -245,12 +246,19 @@ class _VideoListScreenState extends State<VideoListScreen> {
       onImport: () => ListActionsHandler.pickAndEncryptVideos(context),
       onToggleViewMode: _toggleViewMode,
       onSortSelected: _applySort,
+      onSearchChanged: _onSearchChanged,
       onCleanupCache: () => ListActionsHandler.cleanupCache(
         context,
         onVisibleRangeReset: _resetVisibleRangeTracking,
       ),
       onStorageStats: () => ListActionsHandler.showStorageStats(context),
     );
+  }
+
+  /// 搜索关键词变化：更新筛选并重新加载可见区缩略图
+  void _onSearchChanged(String query) {
+    context.read<VideoListProvider>().setSearchQuery(query);
+    _reloadVisibleThumbnails();
   }
 
   void _toggleViewMode() {

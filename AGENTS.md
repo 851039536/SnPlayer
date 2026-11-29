@@ -52,7 +52,7 @@ utils/            # 纯函数工具（文件工具、加密工具、颜色工具
 - **FolderProvider** — 文件夹 CRUD、当前选中文件夹、筛选逻辑
 - **VideoListProvider** — 列表状态门面：列表 CRUD/筛选缓存/处理状态，导入导出与缩略图队列分别委托 `services/video_import_service.dart`、`video_export_service.dart`、`providers/thumbnail_loader.dart`
 
-首页为 `VideoListScreen`，支持 Material 3 双主题（light/dark），跟随系统 `ThemeMode.system`。主列表页已按职责拆分：卡片操作分发在 `screens/video_actions_handler.dart`，列表页交互流程在 `screens/list_actions_handler.dart`，视频集合（网格/列表双视图）与底栏在 `widgets/video_collection.dart`、`widgets/video_list_bottom_bar.dart`；视图模式与排序状态由 `VideoListProvider` 持有（`models/video_sort.dart` 定义规则，切换/排序后重置可见区并重载缩略图）；三段式播放策略统一在 `services/playback_source_resolver.dart`，第三方播放仅保留 UI 流程 `screens/external_play_flow.dart`，详情弹窗与确认/输入对话框分别在 `widgets/video_detail_sheet.dart`、`widgets/video_dialogs.dart`。
+首页为 `VideoListScreen`，支持 Material 3 双主题（light/dark），跟随系统 `ThemeMode.system`。主列表页已按职责拆分：卡片操作分发在 `screens/video_actions_handler.dart`，列表页交互流程在 `screens/list_actions_handler.dart`，视频集合（网格/列表双视图）与底栏在 `widgets/video_collection.dart`、`widgets/video_list_bottom_bar.dart`；视图模式、排序与搜索关键词由 `VideoListProvider` 持有（`models/video_sort.dart` 定义规则；搜索按显示名忽略大小写，与文件夹筛选叠加；切换/排序/搜索后重置可见区并重载缩略图，搜索框在 `widgets/video_list_app_bar.dart` 内自持搜索态并拦截返回键）；三段式播放策略统一在 `services/playback_source_resolver.dart`，第三方播放仅保留 UI 流程 `screens/external_play_flow.dart`，详情弹窗与确认/输入对话框分别在 `widgets/video_detail_sheet.dart`、`widgets/video_dialogs.dart`。
 
 ### 加密核心（services/crypto_service.dart）
 
@@ -200,6 +200,8 @@ Android 三级权限回退策略：
 - **PlayerGesture** — 手势层：单击（控制栏隐藏时先唤出控制栏，显示时切换播放/暂停）、双击左右半区 ±10s 跳过（带反馈动画）、水平滑动粗粒度 seek、垂直滑动细粒度 seek（2x 速度）。拖动时不实时 seek（避免加密视频频繁 seek 卡死），仅显示位置预览浮层，松手才真正 seek。seek 后 100ms 延迟恢复播放
 - **PlayerProgressBar** — 进度条：ExoPlayer 缓冲区域显示（灰色分段）、点击跳转、拖动 seek（实时预览）、时间显示含小时格式（h:mm:ss）
 - **SpeedSelector** — 倍速选择底部弹窗（0.5x / 0.75x / 1.0x / 1.25x / 1.5x / 2.0x 六档），当前速度高亮，选中自动关闭
+
+断点续播：`services/playback_position_store.dart` 以 `VideoItem.id` 为键把播放位置与总时长持久化到应用支持目录的 `playback_positions.json`（内存缓存 + 串行化写盘，60 天过期、最多 200 条）。播放页初始化后自动跳转到上次位置并提示「已从 mm:ss 继续播放」（可点「从头开始」清除记录）；播放中每 5 秒及退出页面时保存，位置 <5 秒或距结尾 <10 秒视为无需续播并删除条目；视频删除时同步清除记录。
 
 ### 关键代码规范
 

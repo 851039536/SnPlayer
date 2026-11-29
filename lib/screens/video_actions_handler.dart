@@ -108,6 +108,7 @@ class VideoActionsHandler {
       context,
       MaterialPageRoute(
         builder: (_) => VideoPlayerScreen(
+          videoId: video.id,
           encPath: video.encPath,
           title: video.displayName,
         ),

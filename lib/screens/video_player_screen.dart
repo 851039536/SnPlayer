@@ -8,8 +8,10 @@ import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
 import '../models/playback_source.dart';
+import '../services/playback_position_store.dart';
 import '../services/playback_source_resolver.dart';
 import '../theme/app_duration.dart';
+import '../utils/file_utils.dart';
 import '../widgets/player/player_gesture.dart';
 import '../widgets/player/player_controls.dart';
 import '../widgets/status_view.dart';
@@ -21,13 +23,16 @@ import '../widgets/status_view.dart';
 /// 2. 流式解密代理 → 按需 Range 解密，秒级起播（首次播放）
 /// 3. 全量解密回退 → 代理异常时使用 PlaybackCacheWriter 路径
 ///
-/// 支持手势控制（双击跳过、滑动 seek）、控制按钮、倍速等功能。
+/// 支持手势控制（双击跳过、滑动 seek）、控制按钮、倍速、断点续播等功能。
 class VideoPlayerScreen extends StatefulWidget {
+  /// 视频唯一标识（续播位置按此键持久化）
+  final String videoId;
   final String encPath;
   final String title;
 
   const VideoPlayerScreen({
     super.key,
+    required this.videoId,
     required this.encPath,
     required this.title,
   });
@@ -58,6 +63,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
 
   /// 全量解密回退的进度（0.0~1.0），null = 未进入全量解密阶段
   double? _decryptProgress;
+
+  /// 播放位置定时保存（断点续播用）
+  Timer? _positionSaveTimer;
+  static const Duration _positionSaveInterval = Duration(seconds: 5);
 
   @override
   void initState() {
@@ -100,7 +109,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
 
     try {
       await controller.initialize();
+      await _applyResumePosition(controller);
       await controller.play();
+      _startPositionAutoSave();
       _setLoading(false);
     } catch (e) {
       // initialize/play 失败时必须 dispose controller，避免 ExoPlayer 原生资源泄露
@@ -190,6 +201,68 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     }
   }
 
+  // --- 断点续播 ---
+
+  /// 跳转到上次播放位置（无记录或读取失败时静默跳过）
+  Future<void> _applyResumePosition(VideoPlayerController controller) async {
+    final Duration? saved;
+    try {
+      saved = await PlaybackPositionStore.load(widget.videoId);
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoPlayerScreen: 读取续播位置失败: $e');
+      return;
+    }
+    if (saved == null || !mounted) {
+      return;
+    }
+
+    try {
+      await controller.seekTo(saved);
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoPlayerScreen: 续播跳转失败: $e');
+      return;
+    }
+    if (!mounted) {
+      return;
+    }
+
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('已从 ${FileUtils.formatDuration(saved)} 继续播放'),
+        duration: const Duration(seconds: 4),
+        action: SnackBarAction(
+          label: '从头开始',
+          onPressed: () {
+            unawaited(controller.seekTo(Duration.zero));
+            unawaited(PlaybackPositionStore.remove(widget.videoId));
+          },
+        ),
+      ),
+    );
+  }
+
+  void _startPositionAutoSave() {
+    _positionSaveTimer ??= Timer.periodic(
+      _positionSaveInterval,
+      (_) => _persistPosition(),
+    );
+  }
+
+  /// 保存当前播放位置（定时与退出时调用；规则过滤在 Store 内部完成）
+  void _persistPosition() {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) {
+      return;
+    }
+    unawaited(PlaybackPositionStore.save(
+      widget.videoId,
+      controller.value.position,
+      controller.value.duration,
+    ));
+  }
+
   // --- 全屏 ---
 
   /// 切换全屏：隐藏系统栏 + 横屏；退出时恢复系统栏 + 竖屏
@@ -250,6 +323,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     unawaited(_restoreSystemUi());
 
     _hideControlsTimer?.cancel();
+    // 退出前保存最后位置（须在 controller.dispose 之前读取 value）
+    _positionSaveTimer?.cancel();
+    _persistPosition();
     _controller?.removeListener(_syncControlsPlaybackState);
     _controller?.dispose();
 

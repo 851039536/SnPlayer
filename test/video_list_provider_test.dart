@@ -114,6 +114,69 @@ void main() {
     });
   });
 
+  group('搜索筛选', () {
+    test('按显示名忽略大小写过滤，且与文件夹筛选叠加', () {
+      final provider = VideoListProvider();
+      provider.debugSetVideos([
+        _video('Holiday', folder: 'f1'),
+        _video('holiday2', folder: 'f2'),
+        _video('work', folder: 'f1'),
+      ]);
+
+      provider.setSearchQuery('HOLI');
+
+      expect(provider.getVideosInFolder(null).map((v) => v.id),
+          ['Holiday', 'holiday2']);
+      expect(provider.getVideosInFolder('f1').map((v) => v.id), ['Holiday']);
+    });
+
+    test('根目录搜索返回过滤副本，清空搜索后恢复原列表实例', () {
+      final provider = VideoListProvider();
+      final videos = [_video('a'), _video('b')];
+      provider.debugSetVideos(videos);
+
+      provider.setSearchQuery('a');
+      final filtered = provider.getVideosInFolder(null);
+      expect(filtered.map((v) => v.id), ['a']);
+      expect(filtered, isNot(same(videos)));
+
+      provider.setSearchQuery('');
+      expect(provider.getVideosInFolder(null), same(videos));
+    });
+
+    test('相同关键词重复取用返回同一实例，换关键词后失效', () {
+      final provider = VideoListProvider();
+      provider.debugSetVideos([_video('alpha'), _video('beta')]);
+
+      provider.setSearchQuery('a');
+      final first = provider.getVideosInFolder(null);
+      expect(provider.getVideosInFolder(null), same(first));
+
+      provider.setSearchQuery('b');
+      expect(provider.getVideosInFolder(null).map((v) => v.id), ['beta']);
+    });
+
+    test('无匹配时返回空列表', () {
+      final provider = VideoListProvider();
+      provider.debugSetVideos([_video('alpha')]);
+
+      provider.setSearchQuery('zzz');
+
+      expect(provider.isSearching, isTrue);
+      expect(provider.getVideosInFolder(null), isEmpty);
+    });
+
+    test('关键词首尾空白被忽略', () {
+      final provider = VideoListProvider();
+      provider.debugSetVideos([_video('alpha')]);
+
+      provider.setSearchQuery('  alpha  ');
+
+      expect(provider.searchQuery, 'alpha');
+      expect(provider.getVideosInFolder(null).length, 1);
+    });
+  });
+
   group('可见区索引（P0 回归防护）', () {
     test('筛选后的列表索引与全量列表索引不同 —— 证明必须传筛选列表', () {
       final provider = VideoListProvider();
