@@ -157,10 +157,13 @@ class _VideoCardSlot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Selector<VideoListProvider, ({String? thumb, String? state})>(
+    return Selector<VideoListProvider,
+        ({String? thumb, String? state, String? duration})>(
       selector: (_, provider) => (
         thumb: video.thumbCachePath,
         state: provider.processingState[video.id],
+        // 元信息（时长）异步补全，纳入选择器才能刷新角标
+        duration: video.durationLabel,
       ),
       builder: (context, data, _) {
         return VideoCard(
@@ -192,10 +195,12 @@ class _VideoListSlot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Selector<VideoListProvider, ({String? thumb, String? state})>(
+    return Selector<VideoListProvider,
+        ({String? thumb, String? state, String? duration})>(
       selector: (_, provider) => (
         thumb: video.thumbCachePath,
         state: provider.processingState[video.id],
+        duration: video.durationLabel,
       ),
       builder: (context, data, _) {
         return VideoListTile(

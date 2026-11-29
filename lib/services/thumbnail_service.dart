@@ -7,8 +7,13 @@ import 'package:path/path.dart' as p;
 import 'package:video_thumbnail/video_thumbnail.dart';
 
 import '../config/media.dart';
+import '../models/video_metadata.dart';
 import 'crypto_service.dart';
 import 'path_provider_service.dart';
+import 'video_metadata_service.dart';
+
+/// 缩略图生成结果：缓存路径 + 顺带提取的元信息（可能为 null）
+typedef ThumbnailOutcome = ({String? cachePath, VideoMetadata? metadata});
 
 /// 缩略图服务
 ///
@@ -114,16 +119,17 @@ class ThumbnailService {
   /// 从加密视频生成缩略图并保存为 .tenc
   ///
   /// 用于处理缺少 .tenc 的第三方 .enc 文件。
-  /// 流程：解密到临时文件 → 提取帧 → 加密为 .tenc → 解密到缓存 → 清理临时文件
+  /// 流程：解密到临时文件 → 读取元信息 → 提取帧 → 加密为 .tenc → 解密到缓存 → 清理临时文件
   ///
-  /// 返回磁盘缓存路径，失败返回 null
-  static Future<String?> generateThumbnailFromEncrypted(
+  /// 返回缓存路径与元信息（元信息可能为 null）
+  static Future<ThumbnailOutcome> generateThumbnailFromEncrypted(
     String encPath,
     String thumbPath,
     String cacheDir,
     String videoId,
   ) async {
     String? tempPath;
+    VideoMetadata? metadata;
     try {
       // 1. 解密视频到独立命名的临时文件
       //
@@ -134,21 +140,26 @@ class ThumbnailService {
       tempPath = p.join(playCacheDir, 'thumbgen_$videoId.mp4');
       await CryptoService.decryptFile(encPath, tempPath);
 
-      // 2. 从临时文件提取缩略帧
+      // 2. 顺带读取元信息（同一个临时文件，零额外解密开销）
+      metadata = await VideoMetadataService.readFromFile(tempPath);
+
+      // 3. 从临时文件提取缩略帧
       final jpegBytes = await extractThumbnail(tempPath);
       if (jpegBytes == null) {
         debugPrint('[SnPlayer] ThumbnailService.generateThumbnailFromEncrypted: '
             '提取帧失败 $videoId');
-        return null;
+        return (cachePath: null, metadata: metadata);
       }
 
-      // 3. 加密写入 .tenc，再解密到磁盘缓存供 UI 显示
-      return _saveThumbnailAndCache(jpegBytes, thumbPath, cacheDir, videoId);
+      // 4. 加密写入 .tenc，再解密到磁盘缓存供 UI 显示
+      final cachePath =
+          await _saveThumbnailAndCache(jpegBytes, thumbPath, cacheDir, videoId);
+      return (cachePath: cachePath, metadata: metadata);
     } catch (e) {
       debugPrint('[SnPlayer] ThumbnailService.generateThumbnailFromEncrypted: $e');
-      return null;
+      return (cachePath: null, metadata: metadata);
     } finally {
-      // 4. 删除临时解密文件
+      // 5. 删除临时解密文件
       if (tempPath != null) {
         try {
           await File(tempPath).delete();
@@ -164,14 +175,15 @@ class ThumbnailService {
   /// 先尝试部分解密（仅前 [partialDecryptMaxBytes] 30MB）再提取帧。
   /// 若任一步骤失败（部分解密异常、截断文件无法解析等），自动回退到完整解密。
   ///
-  /// 返回磁盘缓存路径，失败返回 null
-  static Future<String?> generateThumbnailFromEncryptedPartial(
+  /// 返回缓存路径与元信息（元信息可能为 null）
+  static Future<ThumbnailOutcome> generateThumbnailFromEncryptedPartial(
     String encPath,
     String thumbPath,
     String cacheDir,
     String videoId,
   ) async {
     String? tempPath;
+    VideoMetadata? metadata;
 
     // --- 阶段 1：尝试部分解密 ---
     try {
@@ -180,9 +192,14 @@ class ThumbnailService {
         encPath, playCacheDir, videoId,
       );
 
+      // 顺带读取元信息（同一临时文件）
+      metadata = await VideoMetadataService.readFromFile(tempPath);
+
       final jpegBytes = await extractThumbnail(tempPath);
       if (jpegBytes != null) {
-        return _saveThumbnailAndCache(jpegBytes, thumbPath, cacheDir, videoId);
+        final cachePath = await _saveThumbnailAndCache(
+            jpegBytes, thumbPath, cacheDir, videoId);
+        return (cachePath: cachePath, metadata: metadata);
       }
       // extract 返回 null → 视频可能 moov atom 在尾部，需要完整解密
     } catch (e) {
@@ -197,10 +214,15 @@ class ThumbnailService {
 
     // --- 阶段 2：回退到完整解密（部分解密未产出帧时才会走到这里）---
     try {
-      return await generateThumbnailFromEncrypted(encPath, thumbPath, cacheDir, videoId);
+      final outcome = await generateThumbnailFromEncrypted(
+          encPath, thumbPath, cacheDir, videoId);
+      return (
+        cachePath: outcome.cachePath,
+        metadata: metadata ?? outcome.metadata,
+      );
     } catch (e) {
       debugPrint('[SnPlayer] ThumbnailService: 完整解密也失败 $videoId: $e');
-      return null;
+      return (cachePath: null, metadata: metadata);
     }
   }
 

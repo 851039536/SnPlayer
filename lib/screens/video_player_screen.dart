@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
 import '../models/playback_source.dart';
+import '../models/video_metadata.dart';
 import '../services/playback_position_store.dart';
 import '../services/playback_source_resolver.dart';
 import '../theme/app_duration.dart';
@@ -30,11 +31,15 @@ class VideoPlayerScreen extends StatefulWidget {
   final String encPath;
   final String title;
 
+  /// 初始化完成后上报时长/分辨率（播放时是唯一能保证拿到真实元信息的时机）
+  final ValueChanged<VideoMetadata>? onMetadata;
+
   const VideoPlayerScreen({
     super.key,
     required this.videoId,
     required this.encPath,
     required this.title,
+    this.onMetadata,
   });
 
   @override
@@ -109,6 +114,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
 
     try {
       await controller.initialize();
+      _publishMetadata(controller);
       await _applyResumePosition(controller);
       await controller.play();
       _startPositionAutoSave();
@@ -202,6 +208,24 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   }
 
   // --- 断点续播 ---
+
+  /// 上报初始化后的时长/分辨率（回调丢失或时长无效时跳过）
+  void _publishMetadata(VideoPlayerController controller) {
+    final callback = widget.onMetadata;
+    if (callback == null) {
+      return;
+    }
+    final duration = controller.value.duration;
+    if (duration <= Duration.zero) {
+      return;
+    }
+    final size = controller.value.size;
+    callback(VideoMetadata(
+      duration: duration,
+      width: size.width.round(),
+      height: size.height.round(),
+    ));
+  }
 
   /// 跳转到上次播放位置（无记录或读取失败时静默跳过）
   Future<void> _applyResumePosition(VideoPlayerController controller) async {

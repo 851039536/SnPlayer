@@ -3,6 +3,7 @@ package com.snplayer.sn_player
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -96,6 +97,13 @@ class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 openFolder(path, result)
+            } else if (call.method == "getVideoMetadata") {
+                val path = call.argument<String>("path")
+                if (path == null) {
+                    result.error("NO_PATH", "path is null", null)
+                    return@setMethodCallHandler
+                }
+                getVideoMetadata(path, result)
             } else {
                 result.notImplemented()
             }
@@ -232,6 +240,57 @@ class MainActivity : FlutterActivity() {
             "com.android.externalstorage.documents",
             "primary:$relativePath"
         )
+    }
+
+    // ----------------------------------------------------------------
+    // 视频元信息（时长 / 分辨率）
+    // ----------------------------------------------------------------
+
+    /**
+     * 用 MediaMetadataRetriever 读取时长与宽高。
+     * 竖屏视频的宽高按旋转角归一，避免 1080x1920 显示为 1920x1080。
+     */
+    private fun getVideoMetadata(path: String, result: Result) {
+        val file = File(path)
+        if (!file.exists()) {
+            result.error("FILE_NOT_FOUND", "file not found: $path", null)
+            return
+        }
+
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(path)
+            val durationMs = retriever
+                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+            var width = retriever
+                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                ?.toIntOrNull() ?: 0
+            var height = retriever
+                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                ?.toIntOrNull() ?: 0
+            val rotation = retriever
+                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                ?.toIntOrNull() ?: 0
+            if (rotation == 90 || rotation == 270) {
+                val swap = width
+                width = height
+                height = swap
+            }
+            result.success(mapOf(
+                "durationMs" to durationMs,
+                "width" to width,
+                "height" to height
+            ))
+        } catch (e: Exception) {
+            result.error("METADATA_FAILED", e.message, null)
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {
+                // 忽略释放异常
+            }
+        }
     }
 
     // ----------------------------------------------------------------

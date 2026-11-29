@@ -52,7 +52,7 @@ class VideoActionsHandler {
         icon: Icons.play_arrow_rounded,
         label: '播放',
         color: colorScheme.primary,
-        onTap: () => _playVideo(context, video),
+        onTap: () => _playVideo(context, video, videoProvider),
       ),
       // 第三方播放
       ActionSheetItem(
@@ -103,7 +103,11 @@ class VideoActionsHandler {
     ];
   }
 
-  void _playVideo(BuildContext context, VideoItem video) {
+  void _playVideo(
+    BuildContext context,
+    VideoItem video,
+    VideoListProvider provider,
+  ) {
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -111,6 +115,9 @@ class VideoActionsHandler {
           videoId: video.id,
           encPath: video.encPath,
           title: video.displayName,
+          // 播放时补全元信息（部分解密无法解析 moov 的视频靠这条路径兜底）
+          onMetadata: (metadata) =>
+              provider.applyVideoMetadata(video, metadata),
         ),
       ),
     );

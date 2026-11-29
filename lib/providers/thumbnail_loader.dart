@@ -6,8 +6,11 @@ import 'package:flutter/foundation.dart';
 
 import '../config/media.dart';
 import '../models/video_item.dart';
+import '../models/video_metadata.dart';
 import '../services/path_provider_service.dart';
 import '../services/thumbnail_service.dart';
+import '../services/video_metadata_service.dart';
+import '../services/video_metadata_store.dart';
 import '../utils/cancellable.dart';
 
 /// 缩略图加载器
@@ -20,6 +23,9 @@ class ThumbnailLoader extends ChangeNotifier {
   /// 后台缩略图生成队列
   final List<VideoItem> _missing = [];
   bool _isBackgroundGenRunning = false;
+
+  /// 后台任务链（缩略图生成 → 元信息补全），避免重复 loadAll 时并发解密同一视频
+  Future<void>? _backgroundWork;
 
   /// 正在解密中的缩略图 id 集合（可见区加载与后台队列共享）
   ///
@@ -80,14 +86,34 @@ class ThumbnailLoader extends ChangeNotifier {
       await Future.delayed(Duration.zero);
     }
 
-    // 启动后台队列逐条生成缺失缩略图（不阻塞 UI）
+    // 启动后台任务链：先补齐缺失缩略图（顺带提取元信息），再补全其余视频的元信息
     if (_missing.isNotEmpty) {
       debugPrint(
           '[SnPlayer] ThumbnailLoader: 发现 ${_missing.length} 个视频缺少缩略图，启动后台生成队列');
-      unawaited(_startBackgroundGeneration(cacheDir));
     } else {
       debugPrint('[SnPlayer] ThumbnailLoader: 所有视频缩略图已就绪');
     }
+    _ensureBackgroundWork(videos, cacheDir);
+  }
+
+  void _ensureBackgroundWork(List<VideoItem> videos, String cacheDir) {
+    if (_backgroundWork != null) {
+      return;
+    }
+    _backgroundWork = _runBackgroundWork(videos, cacheDir).whenComplete(() {
+      _backgroundWork = null;
+    });
+    unawaited(_backgroundWork);
+  }
+
+  Future<void> _runBackgroundWork(
+    List<VideoItem> videos,
+    String cacheDir,
+  ) async {
+    if (_missing.isNotEmpty) {
+      await _startBackgroundGeneration(cacheDir);
+    }
+    await _startMetadataBackfill(videos);
   }
 
   /// 取消缩略图加载（含后台生成队列）
@@ -223,13 +249,15 @@ class ThumbnailLoader extends ChangeNotifier {
         }
 
         try {
-          video.thumbCachePath =
+          final outcome =
               await ThumbnailService.generateThumbnailFromEncryptedPartial(
             video.encPath,
             video.thumbPath,
             cacheDir,
             video.id,
           );
+          video.thumbCachePath = outcome.cachePath;
+          await _applyMetadata(video, outcome.metadata);
         } catch (e) {
           debugPrint('[SnPlayer] ThumbnailLoader: 后台缩略图生成异常 ${video.id}: $e');
         } finally {
@@ -247,6 +275,48 @@ class ThumbnailLoader extends ChangeNotifier {
       _isBackgroundGenRunning = false;
       debugPrint('[SnPlayer] ThumbnailLoader: 后台缩略图生成队列完成（共 $completedCount 张）');
       _notify();
+    }
+  }
+
+  /// 写入解出的元信息并持久化（video 字段与存储保持一致）
+  Future<void> _applyMetadata(VideoItem video, VideoMetadata? metadata) async {
+    if (metadata == null) {
+      return;
+    }
+    video.applyMetadata(metadata);
+    await VideoMetadataStore.save(video.id, metadata);
+  }
+
+  /// 补全元信息（缺少时长/分辨率的视频，后台逐条部分解密提取）
+  ///
+  /// 在缩略图队列之后串行执行，避免与缩略图生成重复部分解密同一视频；
+  /// 部分解密无法解析（moov 在尾部）时留空，交由播放时补全。
+  Future<void> _startMetadataBackfill(List<VideoItem> videos) async {
+    final pending = videos.where((v) => v.durationMs == null).toList();
+    if (pending.isEmpty) {
+      return;
+    }
+    debugPrint('[SnPlayer] ThumbnailLoader: 补全 ${pending.length} 个视频的元信息');
+
+    for (final video in pending) {
+      if (_token.isCancelled) {
+        break;
+      }
+      // 元信息已就绪或正在被缩略图队列处理：跳过
+      if (video.durationMs != null || _inFlight.contains(video.id)) {
+        continue;
+      }
+      final metadata = await VideoMetadataService.extractFromEncrypted(
+        video.encPath,
+        video.id,
+      );
+      if (metadata != null) {
+        video.applyMetadata(metadata);
+        await VideoMetadataStore.save(video.id, metadata);
+        _notify();
+      }
+      // 让出主线程，避免连续解密抢占 UI/IO
+      await Future.delayed(const Duration(milliseconds: 50));
     }
   }
 }

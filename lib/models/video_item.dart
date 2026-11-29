@@ -1,9 +1,10 @@
-// lib/models/video_item.dart — 视频数据模型（路径/显示名/所属文件夹/大小/加密时间/缩略图缓存）
+// lib/models/video_item.dart — 视频数据模型（路径/显示名/所属文件夹/大小/加密时间/缩略图缓存/元信息）
 
 import 'package:path/path.dart' as p;
 
 import '../utils/encrypted_file_naming.dart';
 import '../utils/file_utils.dart';
+import 'video_metadata.dart';
 
 /// 视频数据模型
 class VideoItem {
@@ -31,6 +32,13 @@ class VideoItem {
   /// 磁盘缓存缩略图路径（thumb_cache/ 下的 JPEG 文件路径）
   /// null 表示尚未加载
   String? thumbCachePath;
+
+  /// 视频时长（毫秒），null = 尚未提取
+  int? durationMs;
+
+  /// 视频宽/高（像素，已按旋转角归一），null = 尚未提取
+  int? videoWidth;
+  int? videoHeight;
 
   VideoItem({
     required this.id,
@@ -65,4 +73,28 @@ class VideoItem {
 
   /// 格式化文件大小为人可读字符串
   String get formattedSize => FileUtils.formatFileSize(fileSize);
+
+  /// 时长（未提取返回 null）
+  Duration? get duration =>
+      durationMs == null ? null : Duration(milliseconds: durationMs!);
+
+  /// 时长显示文本（mm:ss / h:mm:ss），未提取返回 null
+  String? get durationLabel {
+    final d = duration;
+    return d == null ? null : FileUtils.formatDuration(d);
+  }
+
+  /// 分辨率显示文本（W×H），未提取返回 null
+  String? get resolutionLabel {
+    final w = videoWidth;
+    final h = videoHeight;
+    return (w == null || h == null) ? null : '$w×$h';
+  }
+
+  /// 应用提取到的元信息
+  void applyMetadata(VideoMetadata metadata) {
+    durationMs = metadata.duration.inMilliseconds;
+    videoWidth = metadata.width;
+    videoHeight = metadata.height;
+  }
 }

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../config/media.dart';
 import '../models/video_item.dart';
+import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 import 'folder_tag.dart';
@@ -55,7 +56,7 @@ class VideoCard extends StatelessWidget {
             children: [
               // 缩略图占满信息区之外的剩余高度：信息区按内容收底，
               // 避免根目录视频（无文件夹标签）在卡片下半部留下大块空白
-              Expanded(child: _buildThumbnail(colorScheme)),
+              Expanded(child: _buildThumbnail(context, colorScheme)),
               _buildInfo(context, colorScheme),
             ],
           ),
@@ -117,7 +118,7 @@ class VideoCard extends StatelessWidget {
     );
   }
 
-  Widget _buildThumbnail(ColorScheme colorScheme) {
+  Widget _buildThumbnail(BuildContext context, ColorScheme colorScheme) {
     // 不再固定 16:9：由父级 Expanded 分配高度，图片裁切填满，避免卡片留白
     return Stack(
       fit: StackFit.expand,
@@ -154,6 +155,30 @@ class VideoCard extends StatelessWidget {
               ),
             ),
           ),
+
+          // 时长角标（元信息就绪后显示）
+          if (video.durationLabel != null)
+            Positioned(
+              right: AppSpacing.spacing1,
+              bottom: AppSpacing.spacing1,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.spacing1,
+                  vertical: AppSpacing.badgeVertical,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                ),
+                child: Text(
+                  video.durationLabel!,
+                  style: Theme.of(context)
+                      .textTheme
+                      .labelSmall
+                      ?.copyWith(color: Colors.white),
+                ),
+              ),
+            ),
       ],
     );
   }

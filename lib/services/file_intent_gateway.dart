@@ -1,5 +1,6 @@
-// lib/services/file_intent_gateway.dart — 原生文件意图网关（openFile/openUrl/openFolder 的唯一 MethodChannel 入口）
+// lib/services/file_intent_gateway.dart — 原生文件意图网关（openFile/openUrl/openFolder/getVideoMetadata 的唯一 MethodChannel 入口）
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// 原生文件意图调用异常（保留原生错误码，供 UI 层映射文案）
@@ -35,6 +36,29 @@ class FileIntentGateway {
   static Future<void> openFolder(String path) =>
       _invoke('openFolder', {'path': path});
 
+  /// 读取视频元信息（原生 MediaMetadataRetriever）
+  ///
+  /// 返回 `{durationMs, width, height}`，宽高已按旋转角归一；
+  /// 解析失败（不支持格式/文件缺失/通道异常）返回 null，由调用方静默降级。
+  static Future<Map<String, dynamic>?> getVideoMetadata(String path) async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'getVideoMetadata',
+        {'path': path},
+      );
+      if (raw is! Map) {
+        return null;
+      }
+      return raw.map((k, v) => MapEntry(k.toString(), v));
+    } on PlatformException catch (e) {
+      debugPrint('[SnPlayer] FileIntentGateway.getVideoMetadata: '
+          'code=${e.code}, msg=${e.message}');
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   static Future<void> _invoke(String method, Map<String, dynamic> args) async {
     try {
       await _channel.invokeMethod<void>(method, args);
@@ -43,3 +67,4 @@ class FileIntentGateway {
     }
   }
 }
+

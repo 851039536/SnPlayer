@@ -159,15 +159,18 @@ offset 64+:    AES-256-CTR 密文
 - **`StorageService`** — 管理加密视频目录（`MewTool/LockVideo/`）和解密导出目录（`MewTool/UnLockVideo/`），扫描 `.enc` 文件，统计存储使用量。支持视频移动/重命名、孤儿缩略图清理。文件夹元数据（`.folders.json` + 物理目录一致性）已拆分到 `FolderMetadataService`。加密文件命名契约（`原始名称_yyyyMMdd` 的生成/解析/重命名、`.enc↔.tenc` 后缀转换）统一在 `utils/encrypted_file_naming.dart`，禁止在业务层另写正则
 - **`PlaybackCacheManager`** — 播放磁盘缓存管理：缓存完整性校验（文件大小比对 + 64 字节文件头非零防御性验证）、命中 touch mtime（真 LRU）、单次目录遍历完成过期清理（3 天）+ LRU 总量淘汰（上限 500MB，支持 exemptPath 豁免）+ 孤儿临时文件回收（1 小时阈值），过滤按 basename 双条件判定
 - **`ThumbnailService`** — 生成缩略图（.tenc 加密格式），提取视频首帧，GIF 格式检测，磁盘缓存管理。后台通过部分解密（前 30MB）从加密视频生成缩略图，避免全量解密开销
+- **视频元信息（时长/分辨率）** — 生成缩略图时复用同一份部分解密临时文件顺带读取元信息（`services/video_metadata_service.dart` → 原生 `getVideoMetadata`），结果由 `services/video_metadata_store.dart` 持久化到应用支持目录的 `video_metadata.json`，扫描时回填到 `VideoItem`（`durationMs`/`videoWidth`/`videoHeight`）。缩略图已缓存但缺元信息的视频由 `ThumbnailLoader` 在缩略图队列之后串行补全；部分解密无法解析（moov 在尾部）的视频在应用内播放时由播放器 `onMetadata` 回调补全。卡片/列表行的时长角标与详情页的时长/分辨率随元信息就绪刷新
 - **`PathProviderService`** — 统一路径管理，提供 LockVideo / UnLockVideo / Cache / ThumbCache 四个目录的路径
 - **`SafeDeleteHelper`** — 安全删除：零覆写（1MB 块，append 模式打开避免 O_TRUNC 截断导致覆写失效）+ 指数退避重试（3s→6s→12s→24s→30s），另有快速删除模式（3 次简单重试）用于播放缓存临时文件
 
 ### Android 原生通信
 
-`MainActivity.kt` 通过 `MethodChannel("com.snplayer.sn_player/file")` 提供两个原生通道：
+`MainActivity.kt` 通过 `MethodChannel("com.snplayer.sn_player/file")` 提供三个原生通道（Dart 侧唯一入口 `services/file_intent_gateway.dart`）：
 
 - **openFile** — 使用第三方播放器打开文件：FileProvider → `Uri.fromFile` fallback，精确 MIME 映射（10 种视频格式），`Intent.createChooser` 弹出播放器选择
+- **openUrl** — 用 `video/*` 意图打开流式解密代理地址
 - **openFolder** — 打开文件管理器到指定目录：三级降级策略（`file://` URI → SAF `content://` URI → `ACTION_OPEN_DOCUMENT_TREE` + `EXTRA_INITIAL_URI`）
+- **getVideoMetadata** — `MediaMetadataRetriever` 读取明文视频的时长/宽高（按旋转角归一竖屏宽高）；失败返回原生错误码，Dart 侧降级为 null
 
 权限模型：声明 `MANAGE_EXTERNAL_STORAGE` 用于完全文件访问，`file_paths.xml` 配置 FileProvider 共享路径。
 

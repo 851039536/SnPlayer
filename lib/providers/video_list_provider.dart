@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/storage_stats.dart';
 import '../models/video_item.dart';
+import '../models/video_metadata.dart';
 import '../models/video_sort.dart';
 import '../services/playback_cache_manager.dart';
 import '../services/playback_position_store.dart';
@@ -14,6 +15,7 @@ import '../services/storage_service.dart';
 import '../services/video_export_service.dart';
 import '../services/video_file_picker.dart';
 import '../services/video_import_service.dart';
+import '../services/video_metadata_store.dart';
 import 'crypto_progress_controller.dart';
 import 'thumbnail_loader.dart';
 
@@ -241,8 +243,9 @@ class VideoListProvider extends ChangeNotifier {
     if (success) {
       // 同步清理磁盘缩略图缓存与在途标记
       await _thumbnails.forgetVideo(video);
-      // 续播记录随视频一起失效
+      // 续播记录与元信息随视频一起失效
       unawaited(PlaybackPositionStore.remove(video.id));
+      unawaited(VideoMetadataStore.remove(video.id));
       _videos.removeWhere((v) => v.id == video.id);
       _invalidateFolderCache();
       notifyListeners();
@@ -273,6 +276,13 @@ class VideoListProvider extends ChangeNotifier {
       notifyListeners();
     }
     return success;
+  }
+
+  /// 应用播放时获取的元信息（写入模型 + 持久化 + 刷新 UI）
+  void applyVideoMetadata(VideoItem video, VideoMetadata metadata) {
+    video.applyMetadata(metadata);
+    unawaited(VideoMetadataStore.save(video.id, metadata));
+    notifyListeners();
   }
 
   /// 分批加载缩略图到磁盘缓存（不阻塞 UI）

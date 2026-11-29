@@ -6,6 +6,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sn_player/models/video_item.dart';
+import 'package:sn_player/models/video_metadata.dart';
 import 'package:sn_player/models/video_sort.dart';
 import 'package:sn_player/providers/video_list_provider.dart';
 
@@ -28,6 +29,10 @@ VideoItem _video(
 }
 
 void main() {
+  // applyVideoMetadata 会触发元信息持久化（path_provider 平台通道），
+  // 需要初始化测试绑定，否则会打印 binding 未初始化的告警
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('getVideosInFolder', () {
     test('根目录返回全量列表且为同一实例', () {
       final provider = VideoListProvider();
@@ -174,6 +179,35 @@ void main() {
 
       expect(provider.searchQuery, 'alpha');
       expect(provider.getVideosInFolder(null).length, 1);
+    });
+  });
+
+  group('视频元信息', () {
+    test('applyVideoMetadata 写入模型、格式化时长并通知', () {
+      final provider = VideoListProvider();
+      final video = _video('a');
+      provider.debugSetVideos([video]);
+      var notified = 0;
+      provider.addListener(() => notified++);
+
+      provider.applyVideoMetadata(
+        video,
+        const VideoMetadata(
+          duration: Duration(seconds: 754),
+          width: 1920,
+          height: 1080,
+        ),
+      );
+
+      expect(video.durationLabel, '12:34');
+      expect(video.resolutionLabel, '1920×1080');
+      expect(notified, 1);
+    });
+
+    test('未提取元信息时显示为 null', () {
+      final video = _video('a');
+      expect(video.durationLabel, isNull);
+      expect(video.resolutionLabel, isNull);
     });
   });
 

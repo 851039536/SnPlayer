@@ -82,6 +82,15 @@ class VideoListTile extends StatelessWidget {
                             ),
                           ),
                         ),
+                        if (video.durationLabel != null) ...[
+                          const SizedBox(width: AppSpacing.spacing2),
+                          Text(
+                            video.durationLabel!,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                         if (folderLabel != null) ...[
                           const SizedBox(width: AppSpacing.spacing2),
                           Flexible(

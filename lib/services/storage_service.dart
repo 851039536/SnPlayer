@@ -9,6 +9,7 @@ import '../models/storage_stats.dart';
 import '../models/video_item.dart';
 import '../utils/encrypted_file_naming.dart';
 import 'path_provider_service.dart';
+import 'video_metadata_store.dart';
 
 /// 文件存储管理服务
 ///
@@ -36,12 +37,18 @@ class StorageService {
     }
 
     final videos = <VideoItem>[];
+    // 已提取过的元信息（时长/分辨率）在扫描时直接回填，避免重启后重新解密
+    final storedMetadata = await VideoMetadataStore.loadAll();
 
     await for (final entity in dir.list(recursive: true)) {
       if (entity is File &&
           entity.path.endsWith(EncryptedFileNaming.encExtension)) {
         final video = await _fileToVideoItem(entity);
         if (video != null) {
+          final metadata = storedMetadata[video.id];
+          if (metadata != null) {
+            video.applyMetadata(metadata);
+          }
           videos.add(video);
         }
       }
