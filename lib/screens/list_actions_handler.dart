@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
+import '../widgets/app_snack_bar.dart';
 import '../widgets/crypto_progress_dialog.dart';
 import '../widgets/folder_manage_sheet.dart';
 import '../widgets/storage_stats_dialog.dart';
@@ -66,14 +67,12 @@ class ListActionsHandler {
     );
 
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result.failed == 0
-              ? '加密完成：成功 ${result.success} 个'
-              : '加密完成：成功 ${result.success} 个，失败 ${result.failed} 个'),
-          backgroundColor:
-              result.failed == 0 ? null : Theme.of(context).colorScheme.error,
-        ),
+      AppSnackBar.show(
+        context,
+        result.failed == 0
+            ? '加密完成：成功 ${result.success} 个'
+            : '加密完成：成功 ${result.success} 个，失败 ${result.failed} 个',
+        isError: result.failed != 0,
       );
     }
   }
@@ -169,16 +168,12 @@ class ListActionsHandler {
     unawaited(videoProvider.loadThumbnails());
 
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            failed
-                ? '清理未完成，请重试'
-                : '清理完成：缓存 $cacheCleaned 个，孤儿缩略图 $orphansCleaned 个',
-          ),
-          backgroundColor:
-              failed ? Theme.of(context).colorScheme.error : null,
-        ),
+      AppSnackBar.show(
+        context,
+        failed
+            ? '清理未完成，请重试'
+            : '清理完成：缓存 $cacheCleaned 个，孤儿缩略图 $orphansCleaned 个',
+        isError: failed,
       );
     }
   }

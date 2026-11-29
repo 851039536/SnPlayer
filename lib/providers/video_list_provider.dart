@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/storage_stats.dart';
 import '../models/video_item.dart';
+import '../models/video_sort.dart';
 import '../services/playback_cache_manager.dart';
 import '../services/safe_delete_helper.dart';
 import '../services/storage_service.dart';
@@ -41,10 +42,39 @@ class VideoListProvider extends ChangeNotifier {
   /// 启动缓存清理是否已触发（仅首次 loadVideos 时执行一次）
   bool _startupCleanupDone = false;
 
+  /// 当前视图模式（网格/列表）
+  VideoViewMode _viewMode = VideoViewMode.grid;
+
+  /// 当前排序规则（默认与扫描顺序一致：加密时间新→旧）
+  VideoSortOption _sortOption = VideoSortOption.encryptedAtDesc;
+
   // --- 公开 getters ---
 
   List<VideoItem> get videos => _videos;
   Map<String, String> get processingState => _processingState;
+  VideoViewMode get viewMode => _viewMode;
+  VideoSortOption get sortOption => _sortOption;
+
+  /// 切换网格/列表视图
+  void toggleViewMode() {
+    _viewMode = _viewMode == VideoViewMode.grid
+        ? VideoViewMode.list
+        : VideoViewMode.grid;
+    notifyListeners();
+  }
+
+  /// 设置排序规则并重排全量列表（筛选缓存随之失效）
+  void setSortOption(VideoSortOption option) {
+    if (_sortOption == option) { return; }
+    _sortOption = option;
+    _applySort();
+    _invalidateFolderCache();
+    notifyListeners();
+  }
+
+  void _applySort() {
+    _videos.sort(_sortOption.compare);
+  }
 
   /// 加载视频列表并扫描文件
   Future<void> loadVideos() async {
@@ -57,6 +87,8 @@ class VideoListProvider extends ChangeNotifier {
     }
 
     _videos = await StorageService.scanEncryptedVideos();
+    // 扫描结果默认已按加密时间倒序，这里再按当前规则兜底一次
+    _applySort();
     _invalidateFolderCache();
     notifyListeners();
   }

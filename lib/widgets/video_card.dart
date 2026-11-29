@@ -7,11 +7,10 @@ import 'package:flutter/material.dart';
 import '../config/grid_layout.dart';
 import '../config/media.dart';
 import '../models/video_item.dart';
-import '../theme/app_colors.dart';
-import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
-import '../utils/color_utils.dart';
+import 'folder_tag.dart';
+import 'processing_badge.dart';
 
 /// 视频卡片组件
 ///
@@ -107,56 +106,17 @@ class VideoCard extends StatelessWidget {
               ),
               if (processingState != null) ...[
                 const SizedBox(width: AppSpacing.spacing1),
-                _ProcessingBadge(state: processingState!),
+                ProcessingBadge(state: processingState!),
               ],
             ],
           ),
           if (folderLabel != null) ...[
             const SizedBox(height: AppSpacing.spacing2),
-            _buildFolderTag(context),
+            FolderTag(label: folderLabel!, colorHex: folderColor),
           ],
         ],
       ),
     );
-  }
-
-  /// 文件夹标签（用文件夹自身颜色，与标签栏色彩语言保持一致）
-  Widget _buildFolderTag(BuildContext context) {
-    final tint = folderTint;
-    return Container(
-      padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.spacing2,
-          vertical: AppSpacing.badgeVertical),
-      decoration: BoxDecoration(
-        color: tint.withValues(alpha: 0.18),
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.folder_rounded, size: AppSizes.iconXxs, color: tint),
-          const SizedBox(width: AppSpacing.spacing1),
-          Flexible(
-            child: Text(
-              folderLabel!,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: tint,
-                    fontWeight: FontWeight.w500,
-                  ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 文件夹标签配色：优先用文件夹自身颜色，缺失时回退品牌色
-  Color get folderTint {
-    final hex = folderColor;
-    if (hex == null) { return AppColors.brand; }
-    return ColorUtils.parseHexColor(hex) ?? AppColors.brand;
   }
 
   Widget _buildThumbnail(ColorScheme colorScheme) {
@@ -220,57 +180,6 @@ class VideoCard extends StatelessWidget {
           size: AppSizes.iconXxl,
           color: colorScheme.onSurface.withValues(alpha: 0.2),
         ),
-      ),
-    );
-  }
-}
-
-/// 处理状态徽章
-class _ProcessingBadge extends StatelessWidget {
-  final String state;
-
-  const _ProcessingBadge({required this.state});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final isError = state.contains('失败');
-
-    return Container(
-      padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.spacing2,
-          vertical: AppSpacing.badgeVertical),
-      decoration: BoxDecoration(
-        color: isError
-            ? colorScheme.errorContainer.withValues(alpha: 0.8)
-            : colorScheme.primaryContainer.withValues(alpha: 0.8),
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!isError)
-            SizedBox(
-              width: AppSizes.badgeIndicator,
-              height: AppSizes.badgeIndicator,
-              child: CircularProgressIndicator(
-                strokeWidth: 1.5,
-                color: colorScheme.onPrimaryContainer,
-              ),
-            )
-          else
-            Icon(Icons.error_outline,
-                size: AppSizes.iconXxs, color: colorScheme.onErrorContainer),
-          const SizedBox(width: AppSpacing.spacing1),
-          Text(
-            state,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: isError
-                      ? colorScheme.onErrorContainer
-                      : colorScheme.onPrimaryContainer,
-                ),
-          ),
-        ],
       ),
     );
   }

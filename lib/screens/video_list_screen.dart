@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/video_sort.dart';
 import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
 import '../services/permission_service.dart';
@@ -13,7 +14,7 @@ import '../theme/app_spacing.dart';
 import '../utils/grid_geometry.dart';
 import '../widgets/folder_tabs.dart';
 import '../widgets/status_view.dart';
-import '../widgets/video_grid.dart';
+import '../widgets/video_collection.dart';
 import '../widgets/video_list_bottom_bar.dart';
 import 'list_actions_handler.dart';
 import 'video_actions_handler.dart';
@@ -41,6 +42,8 @@ class _VideoListScreenState extends State<VideoListScreen> {
   /// 上次已请求的区间与筛选条件，用于跳过重复请求
   int _lastRangeStart = -1;
   int _lastRangeEnd = -1;
+
+  /// 筛选条件 + 视图模式组合键（切换视图必须重新计算可见区）
   String? _lastFolderKey;
   bool _lastFolderKeySet = false;
 
@@ -98,24 +101,33 @@ class _VideoListScreenState extends State<VideoListScreen> {
     final videos = provider.getVideosInFolder(selectedFolder);
     if (videos.isEmpty) { return; }
 
-    final range = GridGeometry.visibleRange(
-      viewportWidth: MediaQuery.of(context).size.width,
-      scrollOffset: _scrollController.offset,
-      viewportHeight: _scrollController.position.viewportDimension,
-      itemCount: videos.length,
-      preloadRows: _preloadRows,
-    );
+    final viewportHeight = _scrollController.position.viewportDimension;
+    final mode = provider.viewMode;
+    final range = mode == VideoViewMode.grid
+        ? GridGeometry.visibleRange(
+            viewportWidth: MediaQuery.of(context).size.width,
+            scrollOffset: _scrollController.offset,
+            viewportHeight: viewportHeight,
+            itemCount: videos.length,
+            preloadRows: _preloadRows,
+          )
+        : GridGeometry.visibleRangeForList(
+            scrollOffset: _scrollController.offset,
+            viewportHeight: viewportHeight,
+            itemCount: videos.length,
+          );
     if (range.first >= range.last) { return; }
 
-    // 区间与筛选条件均未变化：跳过重复请求
+    // 区间、筛选条件与视图模式均未变化：跳过重复请求
+    final rangeKey = '${selectedFolder ?? ''}|${mode.name}';
     if (_lastFolderKeySet &&
-        _lastFolderKey == selectedFolder &&
+        _lastFolderKey == rangeKey &&
         _lastRangeStart == range.first &&
         _lastRangeEnd == range.last) {
       return;
     }
     _lastFolderKeySet = true;
-    _lastFolderKey = selectedFolder;
+    _lastFolderKey = rangeKey;
     _lastRangeStart = range.first;
     _lastRangeEnd = range.last;
 
@@ -210,8 +222,8 @@ class _VideoListScreenState extends State<VideoListScreen> {
           slivers: [
             // 文件夹标签栏
             SliverToBoxAdapter(child: _buildFolderTabs()),
-            // 视频列表
-            _buildVideoGrid(),
+            // 视频列表（网格/列表视图）
+            _buildVideoCollection(),
             // 底部留白（给状态栏本身留呼吸空间，不依赖猜测的高度）
             SliverPadding(
               padding: EdgeInsets.only(
@@ -238,38 +250,112 @@ class _VideoListScreenState extends State<VideoListScreen> {
           tooltip: '导入并加密视频',
           onPressed: () => ListActionsHandler.pickAndEncryptVideos(context),
         ),
+        Selector<VideoListProvider, VideoViewMode>(
+          selector: (_, provider) => provider.viewMode,
+          builder: (context, mode, _) {
+            final isGrid = mode == VideoViewMode.grid;
+            return IconButton(
+              icon: Icon(
+                isGrid ? Icons.view_list_rounded : Icons.grid_view_rounded,
+                size: AppSizes.iconSm,
+              ),
+              tooltip: isGrid ? '切换为列表视图' : '切换为网格视图',
+              onPressed: _toggleViewMode,
+            );
+          },
+        ),
         PopupMenuButton<_ListMenuAction>(
           icon: const Icon(Icons.more_vert_rounded, size: AppSizes.iconSm),
           tooltip: '更多',
           onSelected: _onMenuSelected,
-          itemBuilder: (context) => const [
-            PopupMenuItem(
-              value: _ListMenuAction.cleanupCache,
-              child: Row(
-                children: [
-                  Icon(Icons.cleaning_services_rounded, size: AppSizes.iconSm),
-                  SizedBox(width: AppSpacing.spacing3),
-                  Text('清理缓存'),
-                ],
+          itemBuilder: (context) {
+            final sortOption = context.read<VideoListProvider>().sortOption;
+            return [
+              _buildSortItem(context, _ListMenuAction.sortByEncryptedAt,
+                  VideoSortOption.encryptedAtDesc, sortOption),
+              _buildSortItem(context, _ListMenuAction.sortByName,
+                  VideoSortOption.nameAsc, sortOption),
+              _buildSortItem(context, _ListMenuAction.sortBySize,
+                  VideoSortOption.sizeDesc, sortOption),
+              const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: _ListMenuAction.cleanupCache,
+                child: Row(
+                  children: [
+                    Icon(Icons.cleaning_services_rounded,
+                        size: AppSizes.iconSm),
+                    SizedBox(width: AppSpacing.spacing3),
+                    Text('清理缓存'),
+                  ],
+                ),
               ),
-            ),
-            PopupMenuItem(
-              value: _ListMenuAction.storageStats,
-              child: Row(
-                children: [
-                  Icon(Icons.storage_rounded, size: AppSizes.iconSm),
-                  SizedBox(width: AppSpacing.spacing3),
-                  Text('存储统计'),
-                ],
+              const PopupMenuItem(
+                value: _ListMenuAction.storageStats,
+                child: Row(
+                  children: [
+                    Icon(Icons.storage_rounded, size: AppSizes.iconSm),
+                    SizedBox(width: AppSpacing.spacing3),
+                    Text('存储统计'),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ];
+          },
         ),
       ],
     );
   }
 
+  /// 排序菜单项（当前规则打勾）
+  PopupMenuItem<_ListMenuAction> _buildSortItem(
+    BuildContext context,
+    _ListMenuAction action,
+    VideoSortOption option,
+    VideoSortOption current,
+  ) {
+    final selected = option == current;
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return PopupMenuItem(
+      value: action,
+      child: Row(
+        children: [
+          Icon(
+            selected ? Icons.check_rounded : Icons.sort_rounded,
+            size: AppSizes.iconSm,
+            color: selected ? colorScheme.primary : colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: AppSpacing.spacing3),
+          Text('按${option.label}排序'),
+        ],
+      ),
+    );
+  }
+
+  void _toggleViewMode() {
+    context.read<VideoListProvider>().toggleViewMode();
+    _reloadVisibleThumbnails();
+  }
+
+  void _applySort(VideoSortOption option) {
+    context.read<VideoListProvider>().setSortOption(option);
+    _reloadVisibleThumbnails();
+  }
+
+  /// 视图/排序变化后：重置区间跟踪，下一帧按新布局重新加载可见缩略图
+  void _reloadVisibleThumbnails() {
+    _resetVisibleRangeTracking();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) { _loadThumbnailsForVisibleRange(); }
+    });
+  }
+
   void _onMenuSelected(_ListMenuAction action) {
+    final sort = action.sortOption;
+    if (sort != null) {
+      _applySort(sort);
+      return;
+    }
     switch (action) {
       case _ListMenuAction.cleanupCache:
         ListActionsHandler.cleanupCache(
@@ -279,6 +365,8 @@ class _VideoListScreenState extends State<VideoListScreen> {
         break;
       case _ListMenuAction.storageStats:
         ListActionsHandler.showStorageStats(context);
+        break;
+      default:
         break;
     }
   }
@@ -304,8 +392,8 @@ class _VideoListScreenState extends State<VideoListScreen> {
     );
   }
 
-  Widget _buildVideoGrid() {
-    return VideoGrid(
+  Widget _buildVideoCollection() {
+    return VideoCollection(
       onTap: (video) => _actions.showActions(
         context,
         video,
@@ -316,4 +404,15 @@ class _VideoListScreenState extends State<VideoListScreen> {
 }
 
 /// 列表页 AppBar 溢出菜单动作
-enum _ListMenuAction { cleanupCache, storageStats }
+enum _ListMenuAction {
+  sortByEncryptedAt(VideoSortOption.encryptedAtDesc),
+  sortByName(VideoSortOption.nameAsc),
+  sortBySize(VideoSortOption.sizeDesc),
+  cleanupCache(null),
+  storageStats(null);
+
+  /// 排序动作对应的规则；非排序动作（清理/统计）为 null
+  final VideoSortOption? sortOption;
+
+  const _ListMenuAction(this.sortOption);
+}

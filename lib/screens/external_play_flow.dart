@@ -6,6 +6,7 @@ import '../models/playback_source.dart';
 import '../models/video_item.dart';
 import '../services/file_intent_gateway.dart';
 import '../services/playback_source_resolver.dart';
+import '../widgets/app_snack_bar.dart';
 import '../widgets/crypto_progress_dialog.dart';
 
 /// 第三方播放流程
@@ -41,6 +42,7 @@ class ExternalPlayHandler {
       );
     } catch (e) {
       debugPrint('[SnPlayer] ExternalPlayHandler.play: $e');
+      if (!context.mounted) { return; }
       _showMessage(context, '打开失败，请检查是否安装了播放器');
       return;
     }
@@ -56,6 +58,9 @@ class ExternalPlayHandler {
       await _resolver.discard(source);
       _source = null;
 
+      // discard 为异步操作，之后再用 context 必须先确认页面仍存活
+      if (!context.mounted) { return; }
+
       if (e.code == 'NO_PLAYER' && source.kind == PlaybackSourceKind.proxy) {
         _showMessage(context, _errorMessage(e.code, e.message));
         return;
@@ -65,6 +70,7 @@ class ExternalPlayHandler {
       _source = await _decryptAndOpen(context, video);
     } catch (e) {
       debugPrint('[SnPlayer] ExternalPlayHandler.play: $e');
+      if (!context.mounted) { return; }
       _showMessage(context, '打开失败，请检查是否安装了播放器');
     }
   }
@@ -98,10 +104,12 @@ class ExternalPlayHandler {
     } on FileIntentException catch (e) {
       debugPrint('[SnPlayer] ExternalPlayHandler._decryptAndOpen '
           'FileIntentException: code=${e.code}, msg=${e.message}');
+      if (!context.mounted) { return null; }
       _showMessage(context, _errorMessage(e.code, e.message));
       return null;
     } catch (e) {
       debugPrint('[SnPlayer] ExternalPlayHandler._decryptAndOpen: $e');
+      if (!context.mounted) { return null; }
       _showMessage(context, '打开失败，请检查是否安装了播放器');
       return null;
     }
@@ -119,9 +127,7 @@ class ExternalPlayHandler {
     if (!context.mounted) {
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    AppSnackBar.show(context, message, isError: true);
   }
 
   /// 将原生错误码转为用户可读的错误提示

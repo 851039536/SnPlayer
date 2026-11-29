@@ -67,9 +67,6 @@ class VideoDetailSheet {
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(
                       vertical: AppSpacing.spacing3),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppRadius.lg),
-                    ),
                   ),
                   child: const Text('关闭'),
                 ),

@@ -10,6 +10,7 @@ import '../services/file_intent_gateway.dart';
 import '../theme/app_colors.dart';
 import '../utils/file_utils.dart';
 import '../widgets/action_sheet.dart';
+import '../widgets/app_snack_bar.dart';
 import '../widgets/crypto_progress_dialog.dart';
 import '../widgets/video_detail_sheet.dart';
 import '../widgets/video_dialogs.dart';
@@ -133,12 +134,8 @@ class VideoActionsHandler {
     );
 
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(success ? '导出成功' : '导出失败'),
-          backgroundColor: success ? null : Theme.of(context).colorScheme.error,
-        ),
-      );
+      AppSnackBar.show(context, success ? '导出成功' : '导出失败',
+          isError: !success);
     }
   }
 
@@ -152,9 +149,7 @@ class VideoActionsHandler {
     if (newName != null && FileUtils.isValidFileName(newName)) {
       final success = await provider.renameVideo(video, newName);
       if (context.mounted && !success) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('重命名失败')),
-        );
+        AppSnackBar.show(context, '重命名失败', isError: true);
       }
     }
   }
@@ -200,7 +195,7 @@ class VideoActionsHandler {
           'FOLDER_NOT_FOUND' => '文件夹不存在',
           _ => '打开失败',
         };
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        AppSnackBar.show(context, msg, isError: true);
       }
     } catch (e) {
       debugPrint('[SnPlayer] VideoActionsHandler._openStoragePath: $e');
@@ -217,11 +212,8 @@ class VideoActionsHandler {
     if (confirmed == true) {
       final success = await provider.deleteVideo(video);
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(success ? '已安全删除' : '删除失败'),
-          ),
-        );
+        AppSnackBar.show(context, success ? '已安全删除' : '删除失败',
+            isError: !success);
       }
     }
   }

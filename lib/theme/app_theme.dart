@@ -76,6 +76,15 @@ class AppTheme {
         foregroundColor: colorScheme.onPrimary,
       ),
 
+      // 描边按钮：统一圆角（弹窗底部「取消/关闭」等大按钮）
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+          ),
+        ),
+      ),
+
       // 对话框：统一大圆角 + 无阴影表面色，标题层级与正文色一次定死
       dialogTheme: DialogThemeData(
         elevation: 0,

@@ -38,8 +38,8 @@ class AppSizes {
   /// 32px — 颜色选择色块
   static const double colorSwatch = 32.0;
 
-  /// 48px — 空状态/错误状态大图标
-  static const double emptyStateIcon = 48.0;
+  /// 120px — 文件夹标签最大宽度（超长名省略）
+  static const double folderTabMaxWidth = 120.0;
 
   /// 64px — 空列表大图标
   static const double emptyListIcon = 64.0;

@@ -9,6 +9,7 @@ import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 import '../utils/color_utils.dart';
 import 'app_bottom_sheet.dart';
+import 'app_snack_bar.dart';
 import 'folder_edit_dialogs.dart';
 
 /// 文件夹管理弹窗（BottomSheet）
@@ -100,9 +101,9 @@ class _FolderManageSheetState extends State<FolderManageSheet> {
         child: Text(
           '还没有文件夹，点击右上角创建一个吧',
           textAlign: TextAlign.center,
-          style: TextStyle(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
         ),
       );
     }
@@ -162,7 +163,9 @@ class _FolderManageSheetState extends State<FolderManageSheet> {
             PopupMenuItem(
               value: 'delete',
               child: Text('删除',
-                style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.error,
+                    )),
             ),
           ],
         ),
@@ -260,9 +263,7 @@ class _FolderManageSheetState extends State<FolderManageSheet> {
     if (!mounted) {
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    AppSnackBar.show(context, message, isError: true);
   }
 
   /// 就地替换某文件夹的显示名/颜色并刷新弹窗列表

@@ -133,7 +133,7 @@ class FolderTabs extends StatelessWidget {
         ),
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 120),
+            constraints: const BoxConstraints(maxWidth: AppSizes.folderTabMaxWidth),
             child: Text(
               label,
               maxLines: 1,

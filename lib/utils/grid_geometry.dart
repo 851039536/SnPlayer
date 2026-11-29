@@ -1,7 +1,7 @@
-// lib/utils/grid_geometry.dart — 网格几何纯函数（每项高度/可见索引区间，与 SliverGrid 共用同一套布局参数）
+// lib/utils/grid_geometry.dart — 网格/列表可见区几何纯函数（项高与可见索引区间，与对应 sliver 共用布局参数）
 
 import '../config/grid_layout.dart';
-import '../theme/app_spacing.dart';
+import '../config/list_layout.dart';
 
 /// 网格几何计算
 class GridGeometry {
@@ -25,7 +25,7 @@ class GridGeometry {
   }) {
     // 列数与间距必须与 VideoGrid 的 SliverGrid 完全一致
     final crossAxisCount = GridLayout.columnsForWidth(viewportWidth);
-    const padding = AppSpacing.spacing4 * 2; // grid padding left+right
+    const padding = GridLayout.gridPadding * 2; // grid padding left+right
     final spacing = GridLayout.gridSpacing * (crossAxisCount - 1);
     final itemWidth = (viewportWidth - padding - spacing) / crossAxisCount;
 
@@ -40,6 +40,24 @@ class GridGeometry {
         .toInt()
         .clamp(0, itemCount);
 
+    return (first: first, last: last);
+  }
+
+  /// 列表视图可见索引区间（每行一项，固定行高）
+  static ({int first, int last}) visibleRangeForList({
+    required double scrollOffset,
+    required double viewportHeight,
+    required int itemCount,
+    int preloadItems = 8,
+  }) {
+    final firstVisibleRow = (scrollOffset / ListLayout.itemExtent).floor();
+    final visibleRows = (viewportHeight / ListLayout.itemExtent).ceil() + 1;
+
+    final first =
+        (firstVisibleRow - preloadItems).clamp(0, itemCount).toInt();
+    final last = (firstVisibleRow + visibleRows + preloadItems)
+        .clamp(0, itemCount)
+        .toInt();
     return (first: first, last: last);
   }
 }

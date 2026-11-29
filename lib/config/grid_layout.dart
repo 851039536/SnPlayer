@@ -10,6 +10,9 @@ class GridLayout {
   /// 网格单元横/纵间距（与 AppSpacing.spacing2 对齐；config 层不反向依赖 theme）
   static const double gridSpacing = 6.0;
 
+  /// 网格四周内边距（与 AppSpacing.spacing4 对齐）
+  static const double gridPadding = 12.0;
+
   /// 手机竖屏列数
   static const int compactColumns = 2;
 
