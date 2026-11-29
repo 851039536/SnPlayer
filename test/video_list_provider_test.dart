@@ -6,18 +6,24 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sn_player/models/video_item.dart';
+import 'package:sn_player/models/video_sort.dart';
 import 'package:sn_player/providers/video_list_provider.dart';
 
 /// 构造测试用 VideoItem
-VideoItem _video(String id, {String? folder}) {
+VideoItem _video(
+  String id, {
+  String? folder,
+  int size = 1024,
+  DateTime? date,
+}) {
   return VideoItem(
     id: id,
     encPath: '/tmp/$id.enc',
     thumbPath: '/tmp/$id.tenc',
     displayName: id,
     folderName: folder,
-    fileSize: 1024,
-    encryptedAt: DateTime(2026, 1, 1),
+    fileSize: size,
+    encryptedAt: date ?? DateTime(2026, 1, 1),
   );
 }
 
@@ -68,6 +74,43 @@ void main() {
       ]);
 
       expect(provider.getVideosInFolder('f1').length, 2);
+    });
+  });
+
+  group('排序', () {
+    test('切换规则重排全量列表，根目录仍返回同一实例', () {
+      final provider = VideoListProvider();
+      provider.debugSetVideos([
+        _video('b', size: 300, date: DateTime(2026, 1, 1)),
+        _video('a', size: 100, date: DateTime(2026, 1, 3)),
+        _video('c', size: 200, date: DateTime(2026, 1, 2)),
+      ]);
+      final root = provider.getVideosInFolder(null);
+
+      provider.setSortOption(VideoSortOption.nameAsc);
+      expect(root.map((v) => v.id), ['a', 'b', 'c']);
+
+      provider.setSortOption(VideoSortOption.sizeDesc);
+      expect(root.map((v) => v.id), ['b', 'c', 'a']);
+
+      provider.setSortOption(VideoSortOption.encryptedAtDesc);
+      expect(root.map((v) => v.id), ['a', 'c', 'b']);
+
+      expect(provider.getVideosInFolder(null), same(root),
+          reason: '排序应原地重排，根目录继续复用同一列表实例');
+    });
+
+    test('排序后筛选结果保持排序顺序', () {
+      final provider = VideoListProvider();
+      provider.debugSetVideos([
+        _video('small', folder: 'f1', size: 100),
+        _video('big', folder: 'f1', size: 900),
+        _video('other', folder: 'f2', size: 500),
+      ]);
+
+      provider.setSortOption(VideoSortOption.sizeDesc);
+
+      expect(provider.getVideosInFolder('f1').map((v) => v.id), ['big', 'small']);
     });
   });
 

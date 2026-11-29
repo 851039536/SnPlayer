@@ -14,8 +14,16 @@ import 'status_view.dart';
 import 'video_card.dart';
 import 'video_list_tile.dart';
 
-/// 集合渲染输入：筛选后的列表 + 当前视图模式
-typedef _CollectionData = ({List<VideoItem> videos, VideoViewMode mode});
+/// 集合渲染输入：筛选后的列表 + 视图模式 + 排序规则
+///
+/// 排序是原地重排（根目录复用同一 List 实例），因此必须把排序规则也纳入
+/// 选择器输出，否则 Selector 会判定值未变而跳过重建。
+typedef _CollectionData = ({
+  List<VideoItem> videos,
+  List<VideoFolder> folders,
+  VideoViewMode mode,
+  VideoSortOption sort,
+});
 
 /// 视频集合
 ///
@@ -32,7 +40,10 @@ class VideoCollection extends StatelessWidget {
     return Selector2<VideoListProvider, FolderProvider, _CollectionData>(
       selector: (_, videoProvider, folderProvider) => (
         videos: videoProvider.getVideosInFolder(folderProvider.selectedFolder),
+        // 文件夹改名/改色会替换列表实例，纳入选择器才能刷新卡片标签
+        folders: folderProvider.folders,
         mode: videoProvider.viewMode,
+        sort: videoProvider.sortOption,
       ),
       builder: (context, data, _) {
         if (data.videos.isEmpty) {
@@ -48,7 +59,7 @@ class VideoCollection extends StatelessWidget {
 
         // 物理目录名 -> VideoFolder，供条目渲染文件夹显示名与颜色
         final folderByName = <String, VideoFolder>{
-          for (final f in context.read<FolderProvider>().folders) f.name: f,
+          for (final f in data.folders) f.name: f,
         };
 
         return data.mode == VideoViewMode.grid

@@ -53,4 +53,29 @@ void main() {
 
     expect(range.first >= range.last, isTrue);
   });
+
+  group('列表视图可见区间', () {
+    test('按固定行高（80）计算首屏区间', () {
+      final range = GridGeometry.visibleRangeForList(
+        scrollOffset: 0,
+        viewportHeight: 800,
+        itemCount: 20,
+        preloadItems: 2,
+      );
+
+      expect(range.first, 0);
+      expect(range.last, 13); // (0 + 11 + 2)
+    });
+
+    test('滚动后 last 被 clamp 到总数', () {
+      final range = GridGeometry.visibleRangeForList(
+        scrollOffset: 800,
+        viewportHeight: 800,
+        itemCount: 20,
+      );
+
+      expect(range.first, 2); // 10 - 8
+      expect(range.last, 20);
+    });
+  });
 }

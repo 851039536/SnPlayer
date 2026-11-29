@@ -113,13 +113,11 @@ class VideoListTile extends StatelessWidget {
   }
 
   Widget _buildThumbnail(ColorScheme colorScheme) {
-    final height = ListLayout.thumbnailWidth * 9 / 16;
-
     return ClipRRect(
       borderRadius: BorderRadius.circular(AppRadius.md),
       child: SizedBox(
         width: ListLayout.thumbnailWidth,
-        height: height,
+        height: ListLayout.thumbnailHeight,
         child: Stack(
           fit: StackFit.expand,
           children: [

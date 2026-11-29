@@ -12,6 +12,9 @@ class ListLayout {
   /// 缩略图宽度（16:9，高度约 63）
   static const double thumbnailWidth = 112.0;
 
+  /// 缩略图高度（严格 16:9）
+  static const double thumbnailHeight = thumbnailWidth * 9 / 16;
+
   /// 行左右内边距
   static const double horizontalPadding = 12.0;
 
