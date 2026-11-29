@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
-import '../config/grid_layout.dart';
 import '../config/media.dart';
 import '../models/video_item.dart';
 import '../theme/app_sizes.dart';
@@ -54,11 +53,10 @@ class VideoCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 缩略图区域：固定 16:9，不再用 Expanded 抢占剩余高度
-              // （Expanded + AspectRatio 在正方形网格单元内会互相争夺高度导致布局冲突）
-              _buildThumbnail(colorScheme),
-              // 信息区域：占据剩余高度，超长内容裁切而非溢出报错
-              Expanded(child: _buildInfo(context, colorScheme)),
+              // 缩略图占满信息区之外的剩余高度：信息区按内容收底，
+              // 避免根目录视频（无文件夹标签）在卡片下半部留下大块空白
+              Expanded(child: _buildThumbnail(colorScheme)),
+              _buildInfo(context, colorScheme),
             ],
           ),
         ),
@@ -120,11 +118,10 @@ class VideoCard extends StatelessWidget {
   }
 
   Widget _buildThumbnail(ColorScheme colorScheme) {
-    return AspectRatio(
-      aspectRatio: GridLayout.thumbnailAspectRatio,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
+    // 不再固定 16:9：由父级 Expanded 分配高度，图片裁切填满，避免卡片留白
+    return Stack(
+      fit: StackFit.expand,
+      children: [
           // 磁盘缓存缩略图或占位符
           // 纯内存判断 thumbCachePath != null，避免同步 I/O
           // errorBuilder 兜底：缓存文件被意外清理时回退占位图
@@ -157,8 +154,7 @@ class VideoCard extends StatelessWidget {
               ),
             ),
           ),
-        ],
-      ),
+      ],
     );
   }
 
