@@ -36,13 +36,20 @@ class AppBottomSheet extends StatelessWidget {
   });
 
   /// 统一弹出入口（isScrollControlled 让内容可超过半屏，再由外壳限制高度）
+  ///
+  /// 默认背景与顶部圆角走 [ThemeData.bottomSheetTheme]；播放器深色弹窗等
+  /// 特殊场景可传 [backgroundColor] / [barrierColor] 覆盖。
   static Future<T?> show<T>(
     BuildContext context, {
     required WidgetBuilder builder,
+    Color? backgroundColor,
+    Color? barrierColor,
   }) {
     return showModalBottomSheet<T>(
       context: context,
       isScrollControlled: true,
+      backgroundColor: backgroundColor,
+      barrierColor: barrierColor,
       builder: builder,
     );
   }

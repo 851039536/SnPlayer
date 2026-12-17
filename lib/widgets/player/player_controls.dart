@@ -8,6 +8,7 @@ import 'package:video_player/video_player.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
+import 'player_playback_helpers.dart';
 import 'player_progress_bar.dart';
 import 'speed_selector.dart';
 
@@ -30,18 +31,22 @@ class PlayerControls extends StatefulWidget {
 
 class _PlayerControlsState extends State<PlayerControls> {
   double _currentSpeed = 1.0;
-  Timer? _playAfterSeekTimer;
+  late final PlayAfterSeekScheduler _playAfterSeek;
   Timer? _playRetryTimer;
 
   @override
   void initState() {
     super.initState();
     _currentSpeed = widget.controller.value.playbackSpeed;
+    _playAfterSeek = PlayAfterSeekScheduler(
+      controller: widget.controller,
+      isActive: () => mounted,
+    );
   }
 
   @override
   void dispose() {
-    _playAfterSeekTimer?.cancel();
+    _playAfterSeek.dispose();
     _playRetryTimer?.cancel();
     super.dispose();
   }
@@ -62,22 +67,10 @@ class _PlayerControlsState extends State<PlayerControls> {
   /// 相对当前位置跳转（负值后退、正值快进），结果夹在 [0, duration] 内
   void _skip(Duration delta) {
     final target = widget.controller.value.position + delta;
-    final clampedMs = target.inMilliseconds.clamp(
-      0,
-      widget.controller.value.duration.inMilliseconds,
+    widget.controller.seekTo(
+      clampSeekPosition(target, widget.controller.value.duration),
     );
-    widget.controller.seekTo(Duration(milliseconds: clampedMs));
-    _ensurePlayAfterSeek();
-  }
-
-  /// seek 后确保恢复播放
-  void _ensurePlayAfterSeek() {
-    _playAfterSeekTimer?.cancel();
-    _playAfterSeekTimer = Timer(const Duration(milliseconds: 100), () {
-      if (mounted && !widget.controller.value.isPlaying) {
-        widget.controller.play();
-      }
-    });
+    _playAfterSeek.schedule();
   }
 
   String _speedLabel() {
@@ -88,13 +81,13 @@ class _PlayerControlsState extends State<PlayerControls> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(
+      decoration: const BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.bottomCenter,
           end: Alignment.topCenter,
           colors: [
             AppColors.playerScrim,
-            Colors.black.withValues(alpha: 0.4),
+            AppColors.playerScrimSoft,
             Colors.transparent,
           ],
         ),
@@ -186,7 +179,7 @@ class _PlayerControlsState extends State<PlayerControls> {
                     value.isPlaying
                         ? Icons.pause_rounded
                         : Icons.play_arrow_rounded,
-                    color: Colors.white,
+                    color: AppColors.playerOnAccent,
                     size: AppSizes.iconXl,
                   ),
                 ),

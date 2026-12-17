@@ -18,9 +18,6 @@ class AppColors {
   /// 警告黄（缓存文件）
   static const Color warning = Color(0xFFF59E0B);
 
-  /// 错误红（与 ColorScheme.error 一致，用于直接引用场景）
-  static const Color error = Color(0xFFDC2626);
-
   /// 页面背景色（仅浅色主题使用）
   ///
   /// 深色主题的背景由 `ColorScheme.fromSeed(brightness: dark)` 提供，
@@ -68,6 +65,9 @@ class AppColors {
   // 播放页恒为深色背景（黑底视频），不受主题切换影响，
   // 故使用固定色值，但集中在此处以便统一调整。
 
+  /// 播放器页面纯黑背景（恒为深色，不受主题切换影响）
+  static const Color playerBackground = Color(0xFF000000);
+
   /// 播放器底栏遮罩底（渐变最深处）
   static const Color playerScrim = Color(0xD9000000);
 
@@ -94,4 +94,16 @@ class AppColors {
 
   /// 播放器弹窗内的次级填充（未选中项底色）
   static const Color playerSurfaceVariant = Color(0x14FFFFFF);
+
+  /// 播放器/媒体浮层上的纯白前景（图标、文字、进度滑块）
+  static const Color playerOnAccent = Color(0xFFFFFFFF);
+
+  /// 播放器底栏渐变中间停靠色（黑 40%）
+  static const Color playerScrimSoft = Color(0x66000000);
+
+  /// 媒体/播放器浮层遮罩（黑 54%，提示条、时长角标、播放按钮底）
+  static const Color playerOverlay = Color(0x8A000000);
+
+  /// 播放器浮层强遮罩（黑 75%，拖动预览底）
+  static const Color playerOverlayStrong = Color(0xBF000000);
 }

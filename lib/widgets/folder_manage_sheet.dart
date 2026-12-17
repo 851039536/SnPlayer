@@ -3,12 +3,13 @@
 import 'package:flutter/material.dart';
 
 import '../models/video_folder.dart';
-import '../services/folder_metadata_service.dart';
+import '../theme/app_colors.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 import '../utils/color_utils.dart';
 import 'app_bottom_sheet.dart';
+import 'app_icon_tile.dart';
 import 'app_snack_bar.dart';
 import 'folder_edit_dialogs.dart';
 
@@ -120,7 +121,7 @@ class _FolderManageSheetState extends State<FolderManageSheet> {
 
   Widget _buildFolderRow(BuildContext context, VideoFolder folder) {
     final colorScheme = Theme.of(context).colorScheme;
-    final color = ColorUtils.parseHexColor(folder.color) ?? colorScheme.primary;
+    final color = ColorUtils.parseFolderColor(folder.color, AppColors.brand);
 
     return Container(
       decoration: BoxDecoration(
@@ -128,14 +129,12 @@ class _FolderManageSheetState extends State<FolderManageSheet> {
         borderRadius: BorderRadius.circular(AppRadius.lg),
       ),
       child: ListTile(
-        leading: Container(
-          width: AppSizes.iconButtonSm,
-          height: AppSizes.iconButtonSm,
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.2),
-            borderRadius: BorderRadius.circular(AppRadius.md),
-          ),
-          child: Icon(Icons.folder_rounded, color: color, size: AppSizes.iconMd),
+        leading: AppIconTile(
+          icon: Icons.folder_rounded,
+          color: color,
+          size: AppSizes.iconButtonSm,
+          iconSize: AppSizes.iconMd,
+          alpha: 0.2,
         ),
         title: Text(folder.displayName),
         subtitle: Text('${_countOf(folder)} 个视频',

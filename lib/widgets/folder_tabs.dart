@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../models/video_folder.dart';
+import '../theme/app_colors.dart';
 import '../theme/app_font_size.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_radius.dart';
@@ -54,7 +55,7 @@ class FolderTabs extends StatelessWidget {
                 }
 
                 final folder = folders[index - 1];
-                final color = ColorUtils.parseHexColor(folder.color) ?? colorScheme.primary;
+                final color = ColorUtils.parseFolderColor(folder.color, AppColors.brand);
                 return _buildTab(
                   // key 保证标签在增删/排序变化时保持元素身份
                   key: ValueKey(folder.name),

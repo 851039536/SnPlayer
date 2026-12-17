@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../config/crypto.dart';
 import '../config/playback.dart';
+import '../utils/temp_file_names.dart';
 import 'path_provider_service.dart';
 import 'safe_delete_helper.dart';
 import 'thumbnail_service.dart';
@@ -129,11 +130,7 @@ class PlaybackCacheManager {
 
   /// 判断是否为可回收的临时文件（超龄即孤儿）
   static bool _isTempFile(String path) {
-    final name = p.basename(path);
-    return name.endsWith('.decrypting.tmp') ||
-        RegExp(r'\.chunk_\d+\.tmp$').hasMatch(name) ||
-        name.startsWith('thumbgen_') ||
-        name.startsWith('thumb_partial_');
+    return TempFileNames.isTempName(p.basename(path));
   }
 
   /// 单次遍历缓存目录：收集正式缓存文件信息，可选同步回收孤儿临时文件

@@ -3,11 +3,11 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:path/path.dart' as p;
 import 'package:video_thumbnail/video_thumbnail.dart';
 
 import '../config/media.dart';
 import '../models/video_metadata.dart';
+import '../utils/temp_file_names.dart';
 import 'crypto_service.dart';
 import 'path_provider_service.dart';
 import 'video_metadata_service.dart';
@@ -22,7 +22,7 @@ typedef ThumbnailOutcome = ({String? cachePath, VideoMetadata? metadata});
 class ThumbnailService {
   /// 从视频文件中提取缩略图
   ///
-  /// 返回 JPEG 格式的缩略图字节数据（280x150, 80% 质量）
+  /// 返回 JPEG 格式的缩略图字节数据（尺寸与质量见 config/media.dart）
   static Future<Uint8List?> extractThumbnail(String videoPath) async {
     try {
       final thumbnailBytes = await VideoThumbnail.thumbnailData(
@@ -137,7 +137,7 @@ class ThumbnailService {
       // 后台缩略图生成会截断正在播放的缓存，finally 还会把它删掉
       final playCacheDir = await PathProviderService.getCacheDir();
       await Directory(playCacheDir).create(recursive: true);
-      tempPath = p.join(playCacheDir, 'thumbgen_$videoId.mp4');
+      tempPath = TempFileNames.thumbGen(playCacheDir, videoId);
       await CryptoService.decryptFile(encPath, tempPath);
 
       // 2. 顺带读取元信息（同一个临时文件，零额外解密开销）

@@ -10,24 +10,10 @@ import 'package:uuid/uuid.dart';
 
 import '../config/storage.dart';
 import '../models/video_folder.dart';
+import '../utils/file_utils.dart';
 import 'path_provider_service.dart';
 
-/// 删除文件夹的结果
-///
-/// 区分"非空被拒"与"元数据保存失败"两种失败原因，供 UI 给出准确提示。
-enum DeleteFolderResult {
-  /// 删除成功
-  success,
-
-  /// 文件夹非空，拒绝删除
-  notEmpty,
-
-  /// 文件夹不存在（元数据与磁盘均无）
-  notFound,
-
-  /// 元数据保存失败，未做任何删除
-  saveFailed,
-}
+/// 文件夹元数据服务
 
 /// 文件夹元数据服务
 ///
@@ -86,15 +72,23 @@ class FolderMetadataService {
   ///
   /// 写临时文件后 rename 原子替换，防写入中途崩溃损坏元数据。
   static Future<bool> saveFolders(List<VideoFolder> folders) async {
+    File? tmpFile;
     try {
       final lockDir = await PathProviderService.getLockVideoDir();
       final file = File(p.join(lockDir, foldersJsonFileName));
-      final tmpFile = File('${file.path}.tmp');
+      tmpFile = File(FileUtils.buildTempSiblingPath(file.path));
       final jsonList = folders.map((f) => f.toJson()).toList();
       await tmpFile.writeAsString(json.encode(jsonList), flush: true);
       await tmpFile.rename(file.path);
       return true;
     } catch (e) {
+      try {
+        if (tmpFile != null && await tmpFile.exists()) {
+          await tmpFile.delete();
+        }
+      } catch (_) {
+        // 忽略：临时文件可能未创建，残留由后续写入覆盖/手动清理
+      }
       debugPrint('[SnPlayer] FolderMetadataService.saveFolders: $e');
       return false;
     }

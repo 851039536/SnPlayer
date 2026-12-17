@@ -8,6 +8,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../config/storage.dart';
+import '../models/video_item.dart';
 import '../models/video_metadata.dart';
 
 /// 视频元信息存储
@@ -15,8 +17,6 @@ import '../models/video_metadata.dart';
 /// 记录每个视频的时长/分辨率，避免每次启动都重新解密提取。
 /// 内存缓存 + 串行化写盘；条目随视频删除或重新扫描时由调用方清理。
 class VideoMetadataStore {
-  static const String _fileName = 'video_metadata.json';
-
   /// 内存缓存；null 表示尚未从磁盘加载
   static Map<String, VideoMetadata>? _cache;
 
@@ -27,6 +27,12 @@ class VideoMetadataStore {
   static Future<Map<String, VideoMetadata>> loadAll() async {
     final entries = await _load();
     return Map.unmodifiable(entries);
+  }
+
+  /// 将元信息写入视频模型并持久化（模型字段与存储保持一致）
+  static Future<void> applyTo(VideoItem video, VideoMetadata metadata) async {
+    video.applyMetadata(metadata);
+    await save(video.id, metadata);
   }
 
   /// 保存一条记录（与现有值相同则不写盘）
@@ -126,6 +132,6 @@ class VideoMetadataStore {
 
   static Future<File> _file() async {
     final dir = await getApplicationSupportDirectory();
-    return File(p.join(dir.path, _fileName));
+    return File(p.join(dir.path, videoMetadataJsonFileName));
   }
 }

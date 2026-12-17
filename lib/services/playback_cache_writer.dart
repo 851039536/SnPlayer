@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:io';
 
 import '../config/crypto.dart';
+import '../utils/temp_file_names.dart';
 import 'crypto_service.dart';
 import 'playback_cache_manager.dart';
 
@@ -32,8 +33,7 @@ class PlaybackCacheWriter {
     // PlaybackCacheManager 的缓存校验，半成品会被当作有效缓存播放（TOCTOU）。
     // tmp 名含微秒时间戳：快速退出/重进同一视频时两个解密任务并发，
     // 固定名会导致互写同一 tmp、后完成者 rename 因源文件消失而报错
-    final decryptingPath =
-        '$tempPath.${DateTime.now().microsecondsSinceEpoch}.decrypting.tmp';
+    final decryptingPath = TempFileNames.decrypting(tempPath);
     try {
       await CryptoService.decryptFile(encPath, decryptingPath,
           onProgress: onProgress);

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../config/list_layout.dart';
 import '../config/media.dart';
 import '../models/video_item.dart';
+import '../theme/app_colors.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
@@ -145,12 +146,12 @@ class VideoListTile extends StatelessWidget {
                 width: AppSizes.iconButtonXs,
                 height: AppSizes.iconButtonXs,
                 decoration: const BoxDecoration(
-                  color: Colors.black54,
+                  color: AppColors.playerOverlay,
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(
                   Icons.play_arrow_rounded,
-                  color: Colors.white,
+                  color: AppColors.playerOnAccent,
                   size: AppSizes.iconXs,
                 ),
               ),

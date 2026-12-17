@@ -2,10 +2,9 @@
 
 import 'package:flutter/material.dart';
 
-import '../theme/app_radius.dart';
-import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 import 'app_bottom_sheet.dart';
+import 'app_icon_tile.dart';
 
 /// 操作菜单项
 class ActionSheetItem {
@@ -80,6 +79,7 @@ class ActionSheet extends StatelessWidget {
 
   Widget _buildItem(BuildContext context, ActionSheetItem item) {
     final colorScheme = Theme.of(context).colorScheme;
+    final tint = item.color ?? colorScheme.primary;
 
     return InkWell(
       onTap: () {
@@ -92,19 +92,7 @@ class ActionSheet extends StatelessWidget {
         child: Row(
           children: [
             // 图标底板保留各项语义色，文字统一 onSurface（字体大小颜色一致）
-            Container(
-              width: AppSizes.iconButtonXs,
-              height: AppSizes.iconButtonXs,
-              decoration: BoxDecoration(
-                color: (item.color ?? colorScheme.primary).withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(AppRadius.md),
-              ),
-              child: Icon(
-                item.icon,
-                color: item.color ?? colorScheme.primary,
-                size: AppSizes.iconXs,
-              ),
-            ),
+            AppIconTile(icon: item.icon, color: tint),
             const SizedBox(width: AppSpacing.spacing3),
             Text(
               item.label,

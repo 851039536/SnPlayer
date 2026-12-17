@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
+import 'app_font_size.dart';
 import 'app_radius.dart';
 import 'app_spacing.dart';
 
@@ -178,31 +179,40 @@ class AppTheme {
         height: 1.3,
       ),
       titleLarge: raw.titleLarge?.copyWith(
-        fontSize: 20,
+        fontSize: AppFontSize.xl,
         fontWeight: FontWeight.w600,
         height: 1.3,
         letterSpacing: -0.5,
       ),
       titleMedium: raw.titleMedium?.copyWith(
-        fontSize: 16,
+        fontSize: AppFontSize.base,
         fontWeight: FontWeight.w600,
         height: 1.4,
       ),
       titleSmall: raw.titleSmall?.copyWith(
-        fontSize: 14,
+        fontSize: AppFontSize.sm,
         fontWeight: FontWeight.w500,
         height: 1.4,
       ),
-      bodyLarge: raw.bodyLarge?.copyWith(fontSize: 16, height: 1.6),
-      bodyMedium: raw.bodyMedium?.copyWith(fontSize: 14, height: 1.6),
-      bodySmall: raw.bodySmall?.copyWith(fontSize: 12, height: 1.5),
+      bodyLarge: raw.bodyLarge?.copyWith(
+        fontSize: AppFontSize.base,
+        height: 1.6,
+      ),
+      bodyMedium: raw.bodyMedium?.copyWith(
+        fontSize: AppFontSize.sm,
+        height: 1.6,
+      ),
+      bodySmall: raw.bodySmall?.copyWith(
+        fontSize: AppFontSize.xs,
+        height: 1.5,
+      ),
       labelLarge: raw.labelLarge?.copyWith(
-        fontSize: 14,
+        fontSize: AppFontSize.sm,
         fontWeight: FontWeight.w600,
         height: 1.4,
       ),
       labelMedium: raw.labelMedium?.copyWith(
-        fontSize: 12,
+        fontSize: AppFontSize.xs,
         fontWeight: FontWeight.w500,
         height: 1.4,
       ),

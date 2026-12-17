@@ -11,8 +11,4 @@ class VideoMetadata {
     required this.width,
     required this.height,
   });
-
-  /// 分辨率显示文本（W×H），宽高无效时返回 null
-  String? get resolutionLabel =>
-      (width <= 0 || height <= 0) ? null : '$width×$height';
 }

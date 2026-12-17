@@ -8,6 +8,15 @@ import 'package:permission_handler/permission_handler.dart';
 /// - API < 30：请求 WRITE_EXTERNAL_STORAGE
 /// - API >= 30：请求 MANAGE_EXTERNAL_STORAGE，引导用户跳转设置页
 class PermissionService {
+  /// 是否已授予「管理所有文件」权限（完全访问模式）
+  static Future<bool> hasManageExternalStorage() async {
+    final status = await Permission.manageExternalStorage.status;
+    return status.isGranted;
+  }
+
+  /// 跳转到系统权限设置页
+  static Future<void> openPermissionSettings() => openAppSettings();
+
   /// 请求存储权限
   ///
   /// 返回 true 表示权限已获取，false 表示被拒绝

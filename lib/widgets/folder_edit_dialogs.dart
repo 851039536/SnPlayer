@@ -3,7 +3,6 @@
 import 'package:flutter/material.dart';
 
 import '../models/video_folder.dart';
-import '../services/folder_metadata_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
@@ -27,95 +26,43 @@ class FolderEditDialogs {
     required bool Function(String name) isDuplicate,
     required Future<VideoFolder?> Function(String displayName, String color)
         onCreate,
-  }) async {
-    final controller = TextEditingController();
+  }) {
     String selectedColor = presetColors[0];
-    String? errorText;
-    final colorScheme = Theme.of(context).colorScheme;
 
-    try {
-      return await showDialog<VideoFolder>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setDialogState) => AlertDialog(
-            title: const Text('新建文件夹'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: controller,
-                  maxLength: maxNameLength,
-                  decoration: InputDecoration(
-                    hintText: '输入文件夹名称',
-                    errorText: errorText,
-                  ),
-                  autofocus: true,
-                ),
-                const SizedBox(height: AppSpacing.spacing4),
-                Wrap(
-                  spacing: AppSpacing.spacing3,
-                  children: presetColors.map((color) {
-                    final parsed = ColorUtils.parseHexColor(color);
-                    return GestureDetector(
-                      onTap: () {
-                        setDialogState(() {
-                          selectedColor = color;
-                        });
-                      },
-                      child: Container(
-                        width: AppSizes.colorSwatch,
-                        height: AppSizes.colorSwatch,
-                        decoration: BoxDecoration(
-                          color: parsed,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: selectedColor == color
-                                ? colorScheme.onSurface
-                                : Colors.transparent,
-                            width: 2.5,
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ],
+    return AppDialog.prompt<VideoFolder>(
+      context,
+      title: '新建文件夹',
+      confirmText: '创建',
+      hintText: '输入文件夹名称',
+      maxLength: maxNameLength,
+      extra: (ctx, setDialogState) => Wrap(
+        spacing: AppSpacing.spacing3,
+        children: presetColors.map((color) {
+          return GestureDetector(
+            onTap: () => setDialogState(() => selectedColor = color),
+            child: _Swatch(
+              color: color,
+              isSelected: selectedColor == color,
+              size: AppSizes.colorSwatch,
+              borderWidth: 2.5,
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () async {
-                  final name = controller.text.trim();
-                  if (name.isEmpty) {
-                    setDialogState(() => errorText = '请输入文件夹名称');
-                    return;
-                  }
-                  if (isDuplicate(name)) {
-                    setDialogState(() => errorText = '已存在同名文件夹');
-                    return;
-                  }
-                  final created = await onCreate(name, selectedColor);
-                  if (!ctx.mounted) {
-                    return;
-                  }
-                  if (created != null) {
-                    Navigator.pop(ctx, created);
-                  } else {
-                    setDialogState(() => errorText = '创建失败，请重试');
-                  }
-                },
-                child: const Text('创建'),
-              ),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      controller.dispose();
-    }
+          );
+        }).toList(),
+      ),
+      onSubmit: (name) async {
+        if (name.isEmpty) {
+          return (result: null, error: '请输入文件夹名称');
+        }
+        if (isDuplicate(name)) {
+          return (result: null, error: '已存在同名文件夹');
+        }
+        final created = await onCreate(name, selectedColor);
+        if (created == null) {
+          return (result: null, error: '创建失败，请重试');
+        }
+        return (result: created, error: null);
+      },
+    );
   }
 
   /// 重命名文件夹；返回新显示名，取消或失败返回 null
@@ -124,65 +71,32 @@ class FolderEditDialogs {
     VideoFolder folder, {
     required bool Function(String name, {String? excludeName}) isDuplicate,
     required Future<bool> Function(String folderName, String newName) onRename,
-  }) async {
-    final controller = TextEditingController(text: folder.displayName);
-    String? errorText;
-
-    try {
-      return await showDialog<String>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setDialogState) => AlertDialog(
-            title: const Text('重命名文件夹'),
-            content: TextField(
-              controller: controller,
-              maxLength: maxNameLength,
-              decoration: InputDecoration(
-                hintText: '输入新名称',
-                errorText: errorText,
-              ),
-              autofocus: true,
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () async {
-                  final newName = controller.text.trim();
-                  if (newName.isEmpty) {
-                    setDialogState(() => errorText = '请输入新名称');
-                    return;
-                  }
-                  // 名称未变化：直接关闭，不触发保存
-                  if (newName == folder.displayName) {
-                    Navigator.pop(ctx);
-                    return;
-                  }
-                  if (isDuplicate(newName, excludeName: folder.name)) {
-                    setDialogState(() => errorText = '已存在同名文件夹');
-                    return;
-                  }
-                  final ok = await onRename(folder.name, newName);
-                  if (!ctx.mounted) {
-                    return;
-                  }
-                  if (ok) {
-                    Navigator.pop(ctx, newName);
-                  } else {
-                    setDialogState(() => errorText = '重命名失败，请重试');
-                  }
-                },
-                child: const Text('确定'),
-              ),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      controller.dispose();
-    }
+  }) {
+    return AppDialog.prompt<String>(
+      context,
+      title: '重命名文件夹',
+      confirmText: '确定',
+      initialValue: folder.displayName,
+      hintText: '输入新名称',
+      maxLength: maxNameLength,
+      onSubmit: (newName) async {
+        if (newName.isEmpty) {
+          return (result: null, error: '请输入新名称');
+        }
+        // 名称未变化：直接关闭，不触发保存
+        if (newName == folder.displayName) {
+          return (result: null, error: null);
+        }
+        if (isDuplicate(newName, excludeName: folder.name)) {
+          return (result: null, error: '已存在同名文件夹');
+        }
+        final ok = await onRename(folder.name, newName);
+        if (!ok) {
+          return (result: null, error: '重命名失败，请重试');
+        }
+        return (result: newName, error: null);
+      },
+    );
   }
 
   /// 修改文件夹颜色；返回是否成功与所选颜色，取消返回 null
@@ -191,8 +105,6 @@ class FolderEditDialogs {
     VideoFolder folder, {
     required Future<bool> Function(String folderName, String color) onRecolor,
   }) {
-    final colorScheme = Theme.of(context).colorScheme;
-
     return showDialog<({bool success, String color})>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -201,7 +113,6 @@ class FolderEditDialogs {
           spacing: AppSpacing.spacing4,
           runSpacing: AppSpacing.spacing4,
           children: presetColors.map((color) {
-            final parsed = ColorUtils.parseHexColor(color);
             final isSelected = folder.color == color;
             return GestureDetector(
               onTap: () async {
@@ -211,26 +122,12 @@ class FolderEditDialogs {
                 }
                 Navigator.pop(ctx, (success: ok, color: color));
               },
-              child: Container(
-                width: AppSizes.iconButtonMd,
-                height: AppSizes.iconButtonMd,
-                decoration: BoxDecoration(
-                  color: parsed,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: isSelected
-                        ? colorScheme.onSurface
-                        : Colors.transparent,
-                    width: 3,
-                  ),
-                ),
-                child: isSelected
-                    ? Icon(
-                        Icons.check,
-                        color: colorScheme.onSurface,
-                        size: AppSizes.iconSm,
-                      )
-                    : null,
+              child: _Swatch(
+                color: color,
+                isSelected: isSelected,
+                size: AppSizes.iconButtonMd,
+                borderWidth: 3,
+                showCheck: isSelected,
               ),
             );
           }).toList(),
@@ -244,34 +141,58 @@ class FolderEditDialogs {
     BuildContext context,
     VideoFolder folder, {
     required Future<DeleteFolderResult> Function(String folderName) onDelete,
-  }) {
-    return showDialog<DeleteFolderResult>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除文件夹'),
-        content: Text(
-          '确定要删除「${folder.displayName}」吗？\n（只能删除空文件夹）',
+  }) async {
+    final confirmed = await AppDialog.confirm(
+      context,
+      title: '删除文件夹',
+      message: '确定要删除「${folder.displayName}」吗？\n（只能删除空文件夹）',
+      confirmText: '删除',
+      destructive: true,
+    );
+    if (confirmed != true) {
+      return null;
+    }
+    return onDelete(folder.name);
+  }
+}
+
+/// 文件夹颜色色块（新建与改色弹窗共用）
+class _Swatch extends StatelessWidget {
+  final String color;
+  final bool isSelected;
+  final double size;
+  final double borderWidth;
+  final bool showCheck;
+
+  const _Swatch({
+    required this.color,
+    required this.isSelected,
+    required this.size,
+    required this.borderWidth,
+    this.showCheck = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: ColorUtils.parseHexColor(color),
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: isSelected ? colorScheme.onSurface : Colors.transparent,
+          width: borderWidth,
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: AppDialog.destructiveButtonStyle(
-              Theme.of(context).colorScheme,
-            ),
-            onPressed: () async {
-              final result = await onDelete(folder.name);
-              if (!ctx.mounted) {
-                return;
-              }
-              Navigator.pop(ctx, result);
-            },
-            child: const Text('删除'),
-          ),
-        ],
       ),
+      child: showCheck
+          ? Icon(
+              Icons.check,
+              color: colorScheme.onSurface,
+              size: AppSizes.iconSm,
+            )
+          : null,
     );
   }
 }

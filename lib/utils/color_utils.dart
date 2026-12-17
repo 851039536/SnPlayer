@@ -20,4 +20,9 @@ class ColorUtils {
     }
     return null;
   }
+
+  /// 解析文件夹颜色，解析失败时回退到 [fallback]（统一缺省色口径）
+  static Color parseFolderColor(String hex, Color fallback) {
+    return parseHexColor(hex) ?? fallback;
+  }
 }

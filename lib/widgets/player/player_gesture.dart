@@ -5,12 +5,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../theme/app_colors.dart';
 import '../../theme/app_duration.dart';
 import '../../theme/app_font_size.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 import '../../utils/file_utils.dart';
+import 'player_playback_helpers.dart';
 
 /// 手势检测层
 ///
@@ -58,12 +60,21 @@ class _PlayerGestureState extends State<PlayerGesture> {
   // 拖动 seek 预览（松手才真正 seek，避免加密视频频繁 seek 卡死）
   bool _isDragSeeking = false;
   Duration? _dragTargetPosition;
-  Timer? _playAfterSeekTimer;
+  late final PlayAfterSeekScheduler _playAfterSeek;
+
+  @override
+  void initState() {
+    super.initState();
+    _playAfterSeek = PlayAfterSeekScheduler(
+      controller: widget.controller,
+      isActive: () => mounted,
+    );
+  }
 
   @override
   void dispose() {
     _skipTimer?.cancel();
-    _playAfterSeekTimer?.cancel();
+    _playAfterSeek.dispose();
     super.dispose();
   }
 
@@ -95,34 +106,17 @@ class _PlayerGestureState extends State<PlayerGesture> {
         ? currentPos + seekAmount
         : currentPos - seekAmount;
 
-    final clamped = Duration(
-      milliseconds: newPos.inMilliseconds.clamp(
-        0,
-        widget.controller.value.duration.inMilliseconds,
-      ),
+    final clamped = clampSeekPosition(
+      newPos,
+      widget.controller.value.duration,
     );
     widget.controller.seekTo(clamped);
 
     // 流式代理下 seek 后可能进入 buffering 状态暂停，延迟恢复播放
-    _ensurePlayAfterSeek();
+    _playAfterSeek.schedule();
 
     // 显示跳过提示
     _showSkipFeedback(isRightHalf);
-  }
-
-  /// seek 后确保恢复播放（流式代理下 ExoPlayer seek 后可能进入 buffering 暂停）
-  ///
-  /// 使用 Timer 字段管理，每次调用取消上一次的延迟回调，避免频繁操作时
-  /// 延迟回调堆积反复调用 play()。
-  /// 延迟从 300ms 缩短到 100ms：ExoPlayer seek 后通常自动恢复播放，
-  /// 仅在 buffering 未自动恢复时需要 play() 兜底，100ms 足以判断。
-  void _ensurePlayAfterSeek() {
-    _playAfterSeekTimer?.cancel();
-    _playAfterSeekTimer = Timer(const Duration(milliseconds: 100), () {
-      if (mounted && !widget.controller.value.isPlaying) {
-        widget.controller.play();
-      }
-    });
   }
 
   void _showSkipFeedback(bool isForward) {
@@ -170,7 +164,7 @@ class _PlayerGestureState extends State<PlayerGesture> {
       _isDragSeeking = false;
       _dragTargetPosition = null;
     });
-    _ensurePlayAfterSeek();
+    _playAfterSeek.schedule();
   }
 
   void _onVerticalDragStart(DragStartDetails details) {
@@ -204,7 +198,7 @@ class _PlayerGestureState extends State<PlayerGesture> {
       _isDragSeeking = false;
       _dragTargetPosition = null;
     });
-    _ensurePlayAfterSeek();
+    _playAfterSeek.schedule();
   }
 
   @override
@@ -237,7 +231,7 @@ class _PlayerGestureState extends State<PlayerGesture> {
                   vertical: AppSpacing.spacing4,
                 ),
                 decoration: BoxDecoration(
-                  color: Colors.black54,
+                  color: AppColors.playerOverlay,
                   borderRadius: BorderRadius.circular(AppRadius.xl),
                 ),
                 child: Row(
@@ -247,14 +241,14 @@ class _PlayerGestureState extends State<PlayerGesture> {
                       _skipText.startsWith('+')
                           ? Icons.fast_forward_rounded
                           : Icons.fast_rewind_rounded,
-                      color: Colors.white,
+                      color: AppColors.playerOnAccent,
                       size: AppSizes.iconLg,
                     ),
                     const SizedBox(width: AppSpacing.spacing3),
                     Text(
                       _skipText,
                       style: const TextStyle(
-                        color: Colors.white,
+                        color: AppColors.playerOnAccent,
                         fontSize: AppFontSize.lg,
                         fontWeight: FontWeight.bold,
                       ),
@@ -274,13 +268,13 @@ class _PlayerGestureState extends State<PlayerGesture> {
                 vertical: AppSpacing.spacing3,
               ),
               decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.75),
+                color: AppColors.playerOverlayStrong,
                 borderRadius: BorderRadius.circular(AppRadius.lg),
               ),
               child: Text(
                 FileUtils.formatDuration(_dragTargetPosition!),
                 style: const TextStyle(
-                  color: Colors.white,
+                  color: AppColors.playerOnAccent,
                   fontSize: AppFontSize.xxl,
                   fontWeight: FontWeight.bold,
                 ),

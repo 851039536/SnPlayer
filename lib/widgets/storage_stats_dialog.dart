@@ -4,10 +4,10 @@ import 'package:flutter/material.dart';
 
 import '../models/storage_stats.dart';
 import '../theme/app_colors.dart';
-import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 import '../utils/file_utils.dart';
+import 'app_icon_tile.dart';
 
 /// 存储统计弹窗
 class StorageStatsDialog extends StatelessWidget {
@@ -133,15 +133,7 @@ class StorageStatsDialog extends StatelessWidget {
 
     return Row(
       children: [
-        Container(
-          width: AppSizes.iconButtonXs,
-          height: AppSizes.iconButtonXs,
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(AppRadius.md),
-          ),
-          child: Icon(icon, color: color, size: AppSizes.iconXs),
-        ),
+        AppIconTile(icon: icon, color: color),
         const SizedBox(width: AppSpacing.spacing3),
         Expanded(
           child: Row(

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../config/media.dart';
 import '../models/video_item.dart';
+import '../theme/app_colors.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
@@ -144,12 +145,12 @@ class VideoCard extends StatelessWidget {
                 width: AppSizes.iconButtonMd,
                 height: AppSizes.iconButtonMd,
                 decoration: BoxDecoration(
-                  color: Colors.black54,
+                  color: AppColors.playerOverlay,
                   borderRadius: BorderRadius.circular(AppSizes.iconButtonMd / 2),
                 ),
                 child: const Icon(
                   Icons.play_arrow_rounded,
-                  color: Colors.white,
+                  color: AppColors.playerOnAccent,
                   size: AppSizes.iconXl,
                 ),
               ),
@@ -167,7 +168,7 @@ class VideoCard extends StatelessWidget {
                   vertical: AppSpacing.badgeVertical,
                 ),
                 decoration: BoxDecoration(
-                  color: Colors.black54,
+                  color: AppColors.playerOverlay,
                   borderRadius: BorderRadius.circular(AppRadius.sm),
                 ),
                 child: Text(
@@ -175,7 +176,7 @@ class VideoCard extends StatelessWidget {
                   style: Theme.of(context)
                       .textTheme
                       .labelSmall
-                      ?.copyWith(color: Colors.white),
+                      ?.copyWith(color: AppColors.playerOnAccent),
                 ),
               ),
             ),

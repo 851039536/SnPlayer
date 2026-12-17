@@ -61,4 +61,13 @@ class AppSizes {
 
   /// 40px — 播放器进度条点击/拖动命中高度
   static const double playerControlHitHeight = 40.0;
+
+  /// 4px — 播放器进度条轨道高度（轨道圆角取高度一半）
+  static const double playerTrackHeight = 4.0;
+
+  /// 14px — 播放器进度条滑块静止直径
+  static const double playerThumbIdleSize = 14.0;
+
+  /// 18px — 播放器进度条滑块拖动直径
+  static const double playerThumbActiveSize = 18.0;
 }

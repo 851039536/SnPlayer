@@ -25,37 +25,20 @@ class VideoDialogs {
   static Future<String?> showRenameDialog(
     BuildContext context,
     String currentName,
-  ) async {
-    final controller = TextEditingController(text: currentName);
-    try {
-      return await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('重命名'),
-          content: TextField(
-            controller: controller,
-            decoration: const InputDecoration(hintText: '输入新名称'),
-            autofocus: true,
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (controller.text.trim().isNotEmpty) {
-                  Navigator.pop(ctx, controller.text.trim());
-                }
-              },
-              child: const Text('确定'),
-            ),
-          ],
-        ),
-      );
-    } finally {
-      controller.dispose();
-    }
+  ) {
+    return AppDialog.prompt<String>(
+      context,
+      title: '重命名',
+      confirmText: '确定',
+      initialValue: currentName,
+      hintText: '输入新名称',
+      onSubmit: (newName) async {
+        if (newName.isEmpty) {
+          return (result: null, error: '请输入新名称');
+        }
+        return (result: newName, error: null);
+      },
+    );
   }
 
   /// 删除确认，返回 true = 确认

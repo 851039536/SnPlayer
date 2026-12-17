@@ -128,35 +128,34 @@ class _BufferedSliderState extends State<_BufferedSlider> {
             alignment: Alignment.centerLeft,
             children: [
               // 轨道背景
-              Container(
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AppColors.playerTrack,
-                  borderRadius: BorderRadius.circular(2),
-                ),
+              _track(
+                height: AppSizes.playerTrackHeight,
+                color: AppColors.playerTrack,
               ),
               // 缓冲区域
               ..._buildBufferedRects(constraints.maxWidth),
               // 已播放轨道
               FractionallySizedBox(
                 widthFactor: _displayProgress.clamp(0.0, 1.0),
-                child: Container(
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppColors.brand,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
+                child: _track(
+                  height: AppSizes.playerTrackHeight,
+                  color: AppColors.brand,
                 ),
               ),
               // 滑块
               Positioned(
-                left: (_displayProgress.clamp(0.0, 1.0) * constraints.maxWidth) - 7,
+                left: (_displayProgress.clamp(0.0, 1.0) * constraints.maxWidth) -
+                    AppSizes.playerThumbIdleSize / 2,
                 child: AnimatedContainer(
                   duration: AppDuration.standard,
-                  width: _isDragging ? 18 : 14,
-                  height: _isDragging ? 18 : 14,
+                  width: _isDragging
+                      ? AppSizes.playerThumbActiveSize
+                      : AppSizes.playerThumbIdleSize,
+                  height: _isDragging
+                      ? AppSizes.playerThumbActiveSize
+                      : AppSizes.playerThumbIdleSize,
                   decoration: const BoxDecoration(
-                    color: Colors.white,
+                    color: AppColors.playerOnAccent,
                     shape: BoxShape.circle,
                   ),
                 ),
@@ -188,17 +187,25 @@ class _BufferedSliderState extends State<_BufferedSlider> {
         Positioned(
           left: startFrac * totalWidth,
           width: (endFrac - startFrac) * totalWidth,
-          child: Container(
-            height: 4,
-            decoration: BoxDecoration(
-              color: AppColors.playerBuffered,
-              borderRadius: BorderRadius.circular(2),
-            ),
+          child: _track(
+            height: AppSizes.playerTrackHeight,
+            color: AppColors.playerBuffered,
           ),
         ),
       );
     }
     return rects;
+  }
+
+  /// 进度条轨道（背景/缓冲/已播放共用高度与圆角）
+  Widget _track({required double height, required Color color}) {
+    return Container(
+      height: height,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(height / 2),
+      ),
+    );
   }
 
   void _onTapDown(TapDownDetails details) {

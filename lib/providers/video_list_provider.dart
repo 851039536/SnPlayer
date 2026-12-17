@@ -280,8 +280,7 @@ class VideoListProvider extends ChangeNotifier {
 
   /// 应用播放时获取的元信息（写入模型 + 持久化 + 刷新 UI）
   void applyVideoMetadata(VideoItem video, VideoMetadata metadata) {
-    video.applyMetadata(metadata);
-    unawaited(VideoMetadataStore.save(video.id, metadata));
+    unawaited(VideoMetadataStore.applyTo(video, metadata));
     notifyListeners();
   }
 

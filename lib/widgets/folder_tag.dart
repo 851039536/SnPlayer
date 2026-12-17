@@ -24,8 +24,7 @@ class FolderTag extends StatelessWidget {
 
   Color get _tint {
     final hex = colorHex;
-    if (hex == null) { return AppColors.brand; }
-    return ColorUtils.parseHexColor(hex) ?? AppColors.brand;
+    return ColorUtils.parseFolderColor(hex ?? '', AppColors.brand);
   }
 
   @override

@@ -3,11 +3,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
+import '../services/permission_service.dart';
 import '../widgets/app_snack_bar.dart';
 import '../widgets/crypto_progress_dialog.dart';
 import '../widgets/folder_manage_sheet.dart';
@@ -25,10 +25,10 @@ class ListActionsHandler {
   /// Android scoped storage 下若未授予此权限，FilePicker 会走 SAF 显示"安全访问"，
   /// 仅能看到媒体库中的视频。授予后直接浏览文件系统（"完全访问"）。
   static Future<void> pickAndEncryptVideos(BuildContext context) async {
-    final manageStatus = await Permission.manageExternalStorage.status;
+    final hasFullAccess = await PermissionService.hasManageExternalStorage();
 
     // 已有完全访问权限，直接选文件
-    if (manageStatus.isGranted) {
+    if (hasFullAccess) {
       if (context.mounted) {
         await _importVideos(context);
       }
@@ -41,7 +41,7 @@ class ListActionsHandler {
     }
     final goSettings = await VideoDialogs.showFullAccessGuide(context);
     if (goSettings == true) {
-      await openAppSettings();
+      await PermissionService.openPermissionSettings();
     }
   }
 

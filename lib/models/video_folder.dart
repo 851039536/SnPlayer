@@ -1,4 +1,21 @@
-// lib/models/video_folder.dart — 视频文件夹数据模型（物理名/显示名/颜色 + JSON 序列化）
+// lib/models/video_folder.dart — 视频文件夹数据模型（物理名/显示名/颜色 + JSON 序列化 + 删除结果枚举）
+
+/// 删除文件夹的结果
+///
+/// 区分"非空被拒"与"元数据保存失败"两种失败原因，供 UI 给出准确提示。
+enum DeleteFolderResult {
+  /// 删除成功
+  success,
+
+  /// 文件夹非空，拒绝删除
+  notEmpty,
+
+  /// 文件夹不存在（元数据与磁盘均无）
+  notFound,
+
+  /// 元数据保存失败，未做任何删除
+  saveFailed,
+}
 
 /// 视频文件夹数据模型
 class VideoFolder {

@@ -6,6 +6,7 @@ import '../../theme/app_colors.dart';
 import '../../theme/app_duration.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
+import '../app_bottom_sheet.dart';
 
 /// 倍速选择底部弹窗
 ///
@@ -29,16 +30,16 @@ class SpeedSelector extends StatelessWidget {
     required this.onSpeedSelected,
   });
 
-  /// 显示倍速选择器
+  /// 显示倍速选择器（播放器深色弹窗：背景色覆盖为播放器表面色，外壳仍走统一入口）
   static Future<void> show({
     required BuildContext context,
     required double currentSpeed,
     required ValueChanged<double> onSpeedSelected,
   }) {
-    return showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black38,
+    return AppBottomSheet.show<void>(
+      context,
+      backgroundColor: AppColors.playerSurface,
+      barrierColor: AppColors.playerOverlay,
       builder: (_) => SpeedSelector(
         currentSpeed: currentSpeed,
         onSpeedSelected: onSpeedSelected,
@@ -53,38 +54,34 @@ class SpeedSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.spacing6),
-      decoration: const BoxDecoration(
-        color: AppColors.playerSurface,
-        borderRadius:
-            BorderRadius.vertical(top: Radius.circular(AppRadius.xxl)),
-        border: Border(
-          top: BorderSide(
-            color: AppColors.playerOutline,
-            width: 1,
-          ),
-        ),
-      ),
+    return AppBottomSheet(
       child: SafeArea(
         top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 标题
-            Center(
-              child: Text(
-                '播放速度',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      color: Colors.white,
-                    ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.spacing6,
+            0,
+            AppSpacing.spacing6,
+            AppSpacing.spacing6,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // 标题
+              Center(
+                child: Text(
+                  '播放速度',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        color: AppColors.playerOnAccent,
+                      ),
+                ),
               ),
-            ),
-            const SizedBox(height: AppSpacing.spacing5),
-            _buildSpeedGrid(context),
-            const SizedBox(height: AppSpacing.spacing3),
-          ],
+              const SizedBox(height: AppSpacing.spacing5),
+              _buildSpeedGrid(context),
+              const SizedBox(height: AppSpacing.spacing3),
+            ],
+          ),
         ),
       ),
     );
@@ -133,7 +130,9 @@ class SpeedSelector extends StatelessWidget {
           _speedLabel(speed),
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                color: isSelected ? Colors.white : AppColors.playerOnSurface,
+                color: isSelected
+                    ? AppColors.playerOnAccent
+                    : AppColors.playerOnSurface,
                 fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
               ),
         ),

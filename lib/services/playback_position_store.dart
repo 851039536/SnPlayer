@@ -8,14 +8,14 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../config/storage.dart';
+
 /// 播放位置存储
 ///
 /// 以 videoId 为键记录上次播放位置与总时长，JSON 持久化在应用支持目录。
 /// 位置过于靠近开头（< [resumeMinPosition]）或结尾（剩余 < [resumeEdgeGap]）
 /// 视为无需续播，直接移除条目；条目按 60 天过期 + 最多 [maxEntries] 条修剪。
 class PlaybackPositionStore {
-  static const String _fileName = 'playback_positions.json';
-
   /// 少于该位置视为尚未真正开始观看，不记录
   static const Duration resumeMinPosition = Duration(seconds: 5);
 
@@ -151,7 +151,7 @@ class PlaybackPositionStore {
 
   static Future<File> _file() async {
     final dir = await getApplicationSupportDirectory();
-    return File(p.join(dir.path, _fileName));
+    return File(p.join(dir.path, playbackPositionsJsonFileName));
   }
 }
 

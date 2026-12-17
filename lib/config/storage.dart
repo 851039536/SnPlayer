@@ -15,6 +15,12 @@ const String thumbCacheDirName = 'thumb_cache';
 /// 文件夹元数据文件名
 const String foldersJsonFileName = '.folders.json';
 
+/// 视频元信息持久化文件名（位于应用支持目录）
+const String videoMetadataJsonFileName = 'video_metadata.json';
+
+/// 断点续播位置持久化文件名（位于应用支持目录）
+const String playbackPositionsJsonFileName = 'playback_positions.json';
+
 /// 安全删除零覆写块大小（1MB）
 ///
 /// 过小的块（如 4KB）会使 1GB 文件需要 26 万次异步写往返，耗时数分钟。
