@@ -1,21 +1,18 @@
 // lib/screens/video_player_screen.dart — 视频播放页面（三段式降级播放 + 全量解密百分比进度）
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
-import '../models/playback_source.dart';
 import '../models/video_metadata.dart';
-import '../services/playback_position_store.dart';
-import '../services/playback_source_resolver.dart';
+import '../theme/app_colors.dart';
 import '../theme/app_duration.dart';
-import '../utils/file_utils.dart';
-import '../widgets/player/player_gesture.dart';
 import '../widgets/player/player_controls.dart';
+import '../widgets/player/player_gesture.dart';
 import '../widgets/status_view.dart';
+import 'player_page_actions.dart';
+import 'player_session.dart';
 
 /// 视频播放页面
 ///
@@ -47,15 +44,11 @@ class VideoPlayerScreen extends StatefulWidget {
 }
 
 class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
-  VideoPlayerController? _controller;
+  /// 播放会话（源解析/降级/续播/位置保存由会话承载）
+  late final PlayerPlaybackSession _session;
+
   bool _isLoading = true;
   String? _error;
-
-  /// 当前播放源（代理播放时持有需停止的代理实例）
-  PlaybackSource? _source;
-
-  /// 三段式播放源解析器
-  final PlaybackSourceResolver _resolver = PlaybackSourceResolver();
 
   bool _isFullscreen = false;
 
@@ -69,19 +62,27 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   /// 全量解密回退的进度（0.0~1.0），null = 未进入全量解密阶段
   double? _decryptProgress;
 
-  /// 播放位置定时保存（断点续播用）
-  Timer? _positionSaveTimer;
-  static const Duration _positionSaveInterval = Duration(seconds: 5);
-
   @override
   void initState() {
     super.initState();
+    _session = PlayerPlaybackSession(
+      videoId: widget.videoId,
+      encPath: widget.encPath,
+      onDecryptProgress: _onDecryptProgress,
+      onMetadata: (metadata) => widget.onMetadata?.call(metadata),
+      onControllerChanged: _syncControlsPlaybackState,
+    );
     _initPlayer();
   }
 
   Future<void> _initPlayer() async {
     try {
-      await _openSource(skipCache: false, skipProxy: false);
+      final result = await _session.open();
+      _setLoading(false);
+      final resumedFrom = result.resumedFrom;
+      if (resumedFrom != null && mounted) {
+        showResumeSnackBar(context, resumedFrom, _session.restartFromBeginning);
+      }
     } catch (e) {
       debugPrint('[SnPlayer] VideoPlayerScreen._initPlayer: $e');
       if (mounted) {
@@ -93,66 +94,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     }
   }
 
-  /// 解析并打开播放源
-  ///
-  /// 打开失败时按"跳过缓存 → 跳过代理"逐级降级；全量解密失败则向上抛出。
-  Future<void> _openSource({
-    required bool skipCache,
-    required bool skipProxy,
-  }) async {
-    final source = await _resolver.resolve(
-      widget.encPath,
-      skipCache: skipCache,
-      skipProxy: skipProxy,
-      onProgress: _onDecryptProgress,
-    );
-    _source = source;
-
-    debugPrint('[SnPlayer] VideoPlayerScreen: 播放源 ${source.kind.name}');
-    final controller = _createController(source);
-    _controller = controller;
-
-    try {
-      await controller.initialize();
-      _publishMetadata(controller);
-      await _applyResumePosition(controller);
-      await controller.play();
-      _startPositionAutoSave();
-      _setLoading(false);
-    } catch (e) {
-      // initialize/play 失败时必须 dispose controller，避免 ExoPlayer 原生资源泄露
-      controller.dispose();
-      _controller = null;
-      await _resolver.discard(source);
-      _source = null;
-
-      if (source.kind == PlaybackSourceKind.cache && !skipCache) {
-        // 缓存文件损坏（如磁盘异常/半成品残留），删除并降级到流式代理
-        debugPrint('[SnPlayer] VideoPlayerScreen: 缓存播放失败，跳过缓存重试: $e');
-        await _openSource(skipCache: true, skipProxy: skipProxy);
-        return;
-      }
-      if (source.kind == PlaybackSourceKind.proxy && !skipProxy) {
-        debugPrint('[SnPlayer] VideoPlayerScreen: 代理播放失败，降级全量解密: $e');
-        await _openSource(skipCache: skipCache, skipProxy: true);
-        return;
-      }
-      rethrow;
-    }
-  }
-
-  /// 按播放源类型创建控制器：代理走 HTTP，其余读本地文件
-  VideoPlayerController _createController(PlaybackSource source) {
-    final controller = source.kind == PlaybackSourceKind.proxy
-        ? VideoPlayerController.networkUrl(Uri.parse(source.url!))
-        : VideoPlayerController.file(File(source.filePath!));
-    controller.addListener(_syncControlsPlaybackState);
-    return controller;
-  }
-
   /// 播放状态变化时同步控制栏：暂停常显，播放中 3 秒后自动隐藏
   void _syncControlsPlaybackState() {
-    final controller = _controller;
+    final controller = _session.controller;
     if (controller == null || !controller.value.isInitialized) { return; }
 
     if (!controller.value.isPlaying) {
@@ -172,7 +116,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   /// 立即显示控制栏；播放中则重新开始自动隐藏倒计时
   void _showControlsTemporarily() {
     setState(() => _controlsVisible = true);
-    if (_controller?.value.isPlaying ?? false) {
+    if (_session.controller?.value.isPlaying ?? false) {
       _scheduleControlsHide();
     }
   }
@@ -181,7 +125,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     _hideControlsTimer?.cancel();
     _hideControlsTimer = Timer(_controlsAutoHideDelay, () {
       if (!mounted) { return; }
-      if ((_controller?.value.isPlaying ?? false) && _controlsVisible) {
+      if ((_session.controller?.value.isPlaying ?? false) && _controlsVisible) {
         setState(() => _controlsVisible = false);
       }
     });
@@ -207,86 +151,6 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     }
   }
 
-  // --- 断点续播 ---
-
-  /// 上报初始化后的时长/分辨率（回调丢失或时长无效时跳过）
-  void _publishMetadata(VideoPlayerController controller) {
-    final callback = widget.onMetadata;
-    if (callback == null) {
-      return;
-    }
-    final duration = controller.value.duration;
-    if (duration <= Duration.zero) {
-      return;
-    }
-    final size = controller.value.size;
-    callback(VideoMetadata(
-      duration: duration,
-      width: size.width.round(),
-      height: size.height.round(),
-    ));
-  }
-
-  /// 跳转到上次播放位置（无记录或读取失败时静默跳过）
-  Future<void> _applyResumePosition(VideoPlayerController controller) async {
-    final Duration? saved;
-    try {
-      saved = await PlaybackPositionStore.load(widget.videoId);
-    } catch (e) {
-      debugPrint('[SnPlayer] VideoPlayerScreen: 读取续播位置失败: $e');
-      return;
-    }
-    if (saved == null || !mounted) {
-      return;
-    }
-
-    try {
-      await controller.seekTo(saved);
-    } catch (e) {
-      debugPrint('[SnPlayer] VideoPlayerScreen: 续播跳转失败: $e');
-      return;
-    }
-    if (!mounted) {
-      return;
-    }
-
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text('已从 ${FileUtils.formatDuration(saved)} 继续播放'),
-        duration: const Duration(seconds: 4),
-        action: SnackBarAction(
-          label: '从头开始',
-          onPressed: () {
-            unawaited(controller.seekTo(Duration.zero));
-            unawaited(PlaybackPositionStore.remove(widget.videoId));
-          },
-        ),
-      ),
-    );
-  }
-
-  void _startPositionAutoSave() {
-    _positionSaveTimer ??= Timer.periodic(
-      _positionSaveInterval,
-      (_) => _persistPosition(),
-    );
-  }
-
-  /// 保存当前播放位置（定时与退出时调用；规则过滤在 Store 内部完成）
-  void _persistPosition() {
-    final controller = _controller;
-    if (controller == null || !controller.value.isInitialized) {
-      return;
-    }
-    unawaited(PlaybackPositionStore.save(
-      widget.videoId,
-      controller.value.position,
-      controller.value.duration,
-    ));
-  }
-
   // --- 全屏 ---
 
   /// 切换全屏：隐藏系统栏 + 横屏；退出时恢复系统栏 + 竖屏
@@ -294,37 +158,17 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     final entering = !_isFullscreen;
     setState(() => _isFullscreen = entering);
     _showControlsTemporarily();
-
     if (entering) {
-      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-      await SystemChrome.setPreferredOrientations([
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]);
+      await PlayerSystemUi.enterFullscreen();
     } else {
-      await SystemChrome.setEnabledSystemUIMode(
-        SystemUiMode.edgeToEdge,
-        overlays: SystemUiOverlay.values,
-      );
-      await SystemChrome.setPreferredOrientations([
-        DeviceOrientation.portraitUp,
-      ]);
+      await PlayerSystemUi.exitFullscreen();
     }
-  }
-
-  /// 恢复系统 UI 与方向（dispose 时必须调用，否则退出页面后仍停留在全屏态）
-  Future<void> _restoreSystemUi() async {
-    await SystemChrome.setEnabledSystemUIMode(
-      SystemUiMode.edgeToEdge,
-      overlays: SystemUiOverlay.values,
-    );
-    await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
   }
 
   // --- 手势回调 ---
 
   void _onGestureTap() {
-    final controller = _controller;
+    final controller = _session.controller;
     if (controller == null) { return; }
 
     // 控制栏隐藏时，单击先唤出控制栏，不改变播放状态
@@ -344,27 +188,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   @override
   void dispose() {
     // 退出页面时务必恢复系统栏与方向，否则会残留全屏态影响列表页
-    unawaited(_restoreSystemUi());
+    unawaited(PlayerSystemUi.restore());
 
     _hideControlsTimer?.cancel();
-    // 退出前保存最后位置（须在 controller.dispose 之前读取 value）
-    _positionSaveTimer?.cancel();
-    _persistPosition();
-    _controller?.removeListener(_syncControlsPlaybackState);
-    _controller?.dispose();
-
-    // 停止流式解密代理（如果在用）
-    // stop() 内部首行即设置 _stopped=true 阻止新请求，
-    // 后续异步清理（server close、文件 flush）可以 fire-and-forget
-    final source = _source;
-    if (source != null) {
-      unawaited(_resolver.release(source));
-      _source = null;
-    }
-
-    // 磁盘缓存文件（缓存命中/全量解密产物）均保留供二次播放，
-    // 由 PlaybackCacheManager 的过期/LRU 清理管理生命周期；
-    // 代理播放纯内存解密不落盘，无需清理
+    _session.dispose();
 
     super.dispose();
   }
@@ -372,7 +199,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: AppColors.playerBackground,
       // 全屏时隐藏 AppBar，把整屏交给视频
       appBar: _isFullscreen ? null : _buildAppBar(),
       body: SafeArea(
@@ -387,13 +214,13 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
 
   PreferredSizeWidget? _buildAppBar() {
     return AppBar(
-      backgroundColor: Colors.black,
-      foregroundColor: Colors.white,
+      backgroundColor: AppColors.playerBackground,
+      foregroundColor: AppColors.playerOnAccent,
       elevation: 0,
       title: Text(
         widget.title,
         style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              color: Colors.white,
+              color: AppColors.playerOnAccent,
             ),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
@@ -408,8 +235,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     if (_error != null) {
       return _buildErrorView(_error!);
     }
-    if (_controller != null && _controller!.value.isInitialized) {
-      return _buildPlayer();
+    final controller = _session.controller;
+    if (controller != null && controller.value.isInitialized) {
+      return _buildPlayer(controller);
     }
     return const SizedBox.shrink();
   }
@@ -420,7 +248,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     return StatusView(
       loading: true,
       progress: progress,
-      foregroundColor: Colors.white70,
+      foregroundColor: AppColors.playerOnSurface,
       title: progress == null
           ? '准备播放...'
           : '正在解密 ${(progress * 100).floor()}%',
@@ -431,7 +259,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   Widget _buildErrorView(String message) {
     return StatusView(
       icon: Icons.error_outline,
-      foregroundColor: Colors.white70,
+      foregroundColor: AppColors.playerOnSurface,
       title: message,
       action: FilledButton(
         onPressed: () => Navigator.pop(context),
@@ -440,9 +268,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     );
   }
 
-  Widget _buildPlayer() {
+  Widget _buildPlayer(VideoPlayerController controller) {
     return PlayerGesture(
-      controller: _controller!,
+      controller: controller,
       onTap: _onGestureTap,
       controlsVisible: true,
       child: Stack(
@@ -452,8 +280,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
           // 视频画面
           Center(
             child: AspectRatio(
-              aspectRatio: _controller!.value.aspectRatio,
-              child: VideoPlayer(_controller!),
+              aspectRatio: controller.value.aspectRatio,
+              child: VideoPlayer(controller),
             ),
           ),
 
@@ -468,7 +296,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
                 opacity: _controlsVisible ? 1.0 : 0.0,
                 duration: AppDuration.standard,
                 child: PlayerControls(
-                  controller: _controller!,
+                  controller: controller,
                   onToggleFullscreen: _toggleFullscreen,
                 ),
               ),

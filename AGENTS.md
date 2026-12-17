@@ -50,9 +50,9 @@ utils/            # 纯函数工具（文件工具、加密工具、颜色工具
 `lib/main.dart` 使用 `MultiProvider` 注入两个顶层 Provider：
 
 - **FolderProvider** — 文件夹 CRUD、当前选中文件夹、筛选逻辑
-- **VideoListProvider** — 列表状态门面：列表 CRUD/筛选缓存/处理状态，导入导出与缩略图队列分别委托 `services/video_import_service.dart`、`video_export_service.dart`、`providers/thumbnail_loader.dart`
+- **VideoListProvider** — 列表状态门面：列表 CRUD/筛选缓存/处理状态，导入导出与缩略图队列分别委托 `services/video_import_service.dart`、`video_export_service.dart`、`providers/thumbnail_loader.dart`（元信息后台补全拆至 `providers/metadata_backfill_loader.dart`）
 
-首页为 `VideoListScreen`，支持 Material 3 双主题（light/dark），跟随系统 `ThemeMode.system`。主列表页已按职责拆分：卡片操作分发在 `screens/video_actions_handler.dart`，列表页交互流程在 `screens/list_actions_handler.dart`，视频集合（网格/列表双视图）与底栏在 `widgets/video_collection.dart`、`widgets/video_list_bottom_bar.dart`；视图模式、排序与搜索关键词由 `VideoListProvider` 持有（`models/video_sort.dart` 定义规则；搜索按显示名忽略大小写，与文件夹筛选叠加；切换/排序/搜索后重置可见区并重载缩略图，搜索框在 `widgets/video_list_app_bar.dart` 内自持搜索态并拦截返回键）；三段式播放策略统一在 `services/playback_source_resolver.dart`，第三方播放仅保留 UI 流程 `screens/external_play_flow.dart`，详情弹窗与确认/输入对话框分别在 `widgets/video_detail_sheet.dart`、`widgets/video_dialogs.dart`。
+首页为 `VideoListScreen`，支持 Material 3 双主题（light/dark），跟随系统 `ThemeMode.system`。主列表页已按职责拆分：卡片操作分发在 `screens/video_actions_handler.dart`，列表页交互流程在 `screens/list_actions_handler.dart`，视频集合（网格/列表双视图）与底栏在 `widgets/video_collection.dart`、`widgets/video_list_bottom_bar.dart`；视图模式、排序与搜索关键词由 `VideoListProvider` 持有（`models/video_sort.dart` 定义规则；搜索按显示名忽略大小写，与文件夹筛选叠加；切换/排序/搜索后重置可见区并重载缩略图，搜索框在 `widgets/video_list_app_bar.dart` 内自持搜索态并拦截返回键）；三段式播放策略统一在 `services/playback_source_resolver.dart`，第三方播放仅保留 UI 流程 `screens/external_play_flow.dart`，详情弹窗与确认/输入对话框分别在 `widgets/video_detail_sheet.dart`、`widgets/video_dialogs.dart`。播放页 `screens/video_player_screen.dart` 的播放生命周期拆至 `screens/player_session.dart`（源解析降级/控制器/续播），系统 UI 与续播提示拆至 `screens/player_page_actions.dart`；流式解密代理按 HTTP 层（`streaming_decrypt_proxy.dart`）、协议工具（`services/streaming/proxy_protocol.dart`）、LRU 块缓存（`services/streaming/streaming_block_cache.dart`）、worker 会话（`services/streaming/streaming_worker_session.dart`）分层。通用确认/输入弹窗统一走 `widgets/app_dialog.dart`，语义色图标底板统一走 `widgets/app_icon_tile.dart`，临时文件命名契约统一走 `utils/temp_file_names.dart`。
 
 ### 加密核心（services/crypto_service.dart）
 
@@ -76,7 +76,7 @@ offset 64+:    AES-256-CTR 密文
 - 解密到播放缓存（`PlaybackCacheWriter.decryptToCache`）先写带微秒时间戳唯一名的 `.decrypting.tmp` 再原子 rename 到最终名，防止半成品被 `PlaybackCacheManager` 误判为有效缓存（TOCTOU）及并发解密同名互踩；rename 失败时若目标缓存大小等于期望解密大小则视为并发赢家已就位正常返回；rename 成功后触发写后容量清理（500MB LRU，豁免刚产出的文件）。
 - 加密导入（`encryptVideos`）与解密导出（`decryptAndExport`）先写带微秒时间戳的 `.tmp`，成功后原子 rename，失败/取消时清理，避免留下半成品。
 - 密钥派生结果使用 LRU 缓存（容量 100），避免重复 PBKDF2 计算。
-- `crypto_isolate.dart` 是 Isolate Worker，在独立线程中执行 encrypt/decrypt 命令，采用双缓冲流水线（4MB 缓冲区）。
+- `crypto_isolate.dart` 是 Isolate Worker，在独立线程中执行 encrypt/decrypt 命令；全量/部分解密与并行分块共用同一双缓冲流式内核 `_streamProcess`（4MB 缓冲区，仅参数不同）。一次性命令的 Isolate 启动/握手/进度/超时/销毁脚手架统一在 `services/crypto_isolate_runner.dart`（`crypto_service` 与 `parallel_crypto_scheduler` 共用）。
 - `utils/crypto_utils.dart` 是纯 Dart 的密码学工具函数（含 64 字节文件头的统一解析/构建 `parseEncHeader`/`buildEncHeader`），不依赖 Flutter/Isolate，可跨平台使用。
 
 配置分层：`config/crypto.dart` 只保留跨仓契约常量（头布局 / KDF / 计数器）；缓冲区与并行分块等实现调参见 `config/crypto_tuning.dart`（非契约，改后仍需 16 字节对齐回归）；缩略图、播放链路、存储删除的配置分别在 `config/media.dart`、`config/playback.dart`、`config/storage.dart`。
