@@ -3,17 +3,16 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
-import 'package:path/path.dart' as p;
 import 'package:pointycastle/api.dart';
 
 import '../config/crypto.dart';
 import '../config/crypto_tuning.dart';
 import '../config/media.dart';
 import '../utils/crypto_utils.dart';
-import 'crypto_isolate.dart';
+import '../utils/temp_file_names.dart';
+import 'crypto_isolate_runner.dart';
 import 'parallel_crypto_scheduler.dart';
 
 /// AES-256-CTR 加密/解密核心服务
@@ -109,7 +108,7 @@ class CryptoService {
     String videoId, {
     int maxBytes = partialDecryptMaxBytes,
   }) async {
-    final tempPath = p.join(cacheDir, 'thumb_partial_$videoId.mp4');
+    final tempPath = TempFileNames.thumbPartial(cacheDir, videoId);
 
     // 确保缓存目录存在
     await Directory(cacheDir).create(recursive: true);
@@ -263,69 +262,21 @@ class CryptoService {
     );
   }
 
-  /// Isolate 生命周期管理公共方法
+  /// Isolate 生命周期管理公共方法（委托 [CryptoIsolateRunner]）
   ///
   /// 负责 Isolate 的 spawn/通信/超时/优雅关闭，具体消息内容由调用方组装。
   static Future<void> _spawnAndManageIsolate({
     required Map<String, dynamic> message,
     required Duration timeout,
     void Function(double)? onProgress,
-  }) async {
-    final completer = Completer<void>();
-
-    // 启动 worker
-    final receivePort = ReceivePort();
-    final isolate = await Isolate.spawn(cryptoWorker, receivePort.sendPort);
-
-    // 等待 worker 回传它的 SendPort
-    final workerSendPort = await receivePort.first as SendPort;
-
-    // 创建进度监听端口
-    final progressPort = ReceivePort();
-    progressPort.listen((event) {
-      if (event is Map) {
-        final type = event['type'] as String?;
-        if (type == 'progress') {
-          final value = (event['value'] as num?)?.toDouble();
-          if (value != null) {
-            onProgress?.call(value);
-          }
-        } else if (type == 'done') {
-          if (!completer.isCompleted) {
-            completer.complete();
-          }
-        } else if (type == 'error') {
-          final msg = event['message'] as String? ?? 'Unknown error';
-          if (!completer.isCompleted) {
-            completer.completeError(Exception(msg));
-          }
-        }
-      }
-    });
-
-    try {
-      message['progressPort'] = progressPort.sendPort;
-      workerSendPort.send(message);
-
-      await completer.future.timeout(timeout, onTimeout: () {
-        throw TimeoutException(
-            'Isolate ${message['command']} 操作超时 (${timeout.inSeconds}s): ${message['inputPath']}');
-      });
-    } catch (e) {
-      debugPrint('[SnPlayer] CryptoService._spawnAndManageIsolate: $e');
-      rethrow;
-    } finally {
-      progressPort.close();
-      receivePort.close();
-      // 优雅关闭：先尝试 beforeNextEvent，失败后再 immediate
-      try {
-        isolate.kill(priority: Isolate.beforeNextEvent);
-      } catch (e) {
-        debugPrint(
-            '[SnPlayer] CryptoService._spawnAndManageIsolate: Isolate.kill failed $e');
-        isolate.kill(priority: Isolate.immediate);
-      }
-    }
+  }) {
+    return CryptoIsolateRunner.run(
+      message: message,
+      timeout: timeout,
+      timeoutMessage:
+          'Isolate ${message['command']} 操作超时 (${timeout.inSeconds}s): ${message['inputPath']}',
+      onProgress: onProgress,
+    );
   }
 
   // --- 工具 ---

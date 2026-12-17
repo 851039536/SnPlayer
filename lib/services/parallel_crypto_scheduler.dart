@@ -3,14 +3,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
 import '../config/crypto.dart';
 import '../config/crypto_tuning.dart';
 import '../utils/crypto_utils.dart';
-import 'crypto_isolate.dart';
+import '../utils/temp_file_names.dart';
+import 'crypto_isolate_runner.dart';
 
 /// 并行分块加解密调度器
 ///
@@ -86,7 +86,7 @@ class ParallelCryptoScheduler {
         final adjustedIv =
             CryptoUtils.incrementCounter(iv, startOffset ~/ aesBlockSize);
 
-        final tempPath = '$outputPath.chunk_$i.tmp';
+        final tempPath = TempFileNames.chunk(outputPath, i);
         chunkTempPaths.add(tempPath);
         chunkWriteOffsets.add(outputBase + startOffset);
 
@@ -213,7 +213,7 @@ class ParallelCryptoScheduler {
     }
   }
 
-  /// 启动单个加/解密块 Isolate，等待其完成
+  /// 启动单个加/解密块 Isolate，等待其完成（委托 [CryptoIsolateRunner]）
   static Future<void> _spawnChunkIsolate({
     required String inputPath,
     required String outputPath,
@@ -225,38 +225,12 @@ class ParallelCryptoScheduler {
     required int totalChunks,
     required bool isEncrypt,
     void Function(double)? onProgress,
-  }) async {
-    final completer = Completer<void>();
+  }) {
     final command = isEncrypt ? 'encrypt_chunk' : 'decrypt_chunk';
     final opLabel = isEncrypt ? 'Encrypt' : 'Decrypt';
 
-    final receivePort = ReceivePort();
-    final isolate = await Isolate.spawn(cryptoWorker, receivePort.sendPort);
-    final workerSendPort = await receivePort.first as SendPort;
-
-    final progressPort = ReceivePort();
-    progressPort.listen((event) {
-      if (event is Map) {
-        final type = event['type'] as String?;
-        if (type == 'progress') {
-          final value = (event['value'] as num?)?.toDouble();
-          if (value != null && onProgress != null) {
-            onProgress((chunkIndex + value) / totalChunks);
-          }
-        } else if (type == 'done') {
-          if (!completer.isCompleted) { completer.complete(); }
-        } else if (type == 'error') {
-          final msg = event['message'] as String? ?? 'Unknown error';
-          if (!completer.isCompleted) {
-            completer.completeError(Exception(
-                '$opLabel chunk $chunkIndex/$totalChunks failed: $msg'));
-          }
-        }
-      }
-    });
-
-    try {
-      workerSendPort.send(<String, dynamic>{
+    return CryptoIsolateRunner.run(
+      message: <String, dynamic>{
         'command': command,
         'inputPath': inputPath,
         'outputPath': outputPath,
@@ -266,22 +240,15 @@ class ParallelCryptoScheduler {
         'ivBase64': ivBase64,
         'chunkIndex': chunkIndex,
         'totalChunks': totalChunks,
-        'progressPort': progressPort.sendPort,
-      });
-
-      await completer.future.timeout(_chunkTimeout, onTimeout: () {
-        throw TimeoutException(
-            '$opLabel chunk $chunkIndex/$totalChunks timeout (${_chunkTimeout.inSeconds}s)');
-      });
-    } finally {
-      progressPort.close();
-      receivePort.close();
-      try {
-        isolate.kill(priority: Isolate.beforeNextEvent);
-      } catch (e) {
-        isolate.kill(priority: Isolate.immediate);
-      }
-    }
+      },
+      timeout: _chunkTimeout,
+      timeoutMessage:
+          '$opLabel chunk $chunkIndex/$totalChunks timeout (${_chunkTimeout.inSeconds}s)',
+      onProgress: onProgress,
+      mapProgress: (raw) => (chunkIndex + raw) / totalChunks,
+      mapError: (msg) =>
+          '$opLabel chunk $chunkIndex/$totalChunks failed: $msg',
+    );
   }
 
   /// 确定分块数

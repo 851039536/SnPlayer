@@ -21,9 +21,6 @@ const int versionByte = 0x02;
 /// 版本号在文件头中的偏移量
 const int versionOffset = 32;
 
-/// 保留字段长度（31 字节，全零）
-const int reservedSize = 31;
-
 /// PBKDF2 迭代次数（v2: 10 次）
 ///
 /// 固定密码场景下安全性靠密码本身强度，迭代次数设为 10 以减少派生开销。
@@ -32,9 +29,6 @@ const int pbkdf2Iterations = 10;
 
 /// PBKDF2 Salt 在文件头中的偏移量
 const int saltOffset = 16;
-
-/// 密文数据在文件中的起始偏移量
-const int ciphertextOffset = 64;
 
 /// AES-CTR 块大小（固定 16 字节）
 ///
