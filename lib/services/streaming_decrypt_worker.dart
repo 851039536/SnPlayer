@@ -155,7 +155,8 @@ Future<void> _decryptRangeInWorker(
 
       // 首块小尺寸快速返回，后续块恢复 blockSize
       final currentChunkLimit = isFirstChunk ? firstChunkSize : blockSize;
-      final chunkLen = remaining < currentChunkLimit ? remaining : currentChunkLimit;
+      final chunkLen =
+          remaining < currentChunkLimit ? remaining : currentChunkLimit;
 
       final alignedStart = (currentPos ~/ aesBlockSize) * aesBlockSize;
       final skipBytes = currentPos - alignedStart;
@@ -167,6 +168,7 @@ Future<void> _decryptRangeInWorker(
         cipher = CryptoUtils.createCtrCipher(key, adjustedIv);
       }
 
+      // v3 固定 4096 字节头；明文偏移 N 对应密文文件偏移 4096 + N
       final cipherFileOffset = headerSize + alignedStart;
       if (cipherFileOffset != lastFilePos) {
         await encFile.setPosition(cipherFileOffset);

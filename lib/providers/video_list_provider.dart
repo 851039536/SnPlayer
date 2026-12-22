@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../config/crypto.dart';
 import '../models/storage_stats.dart';
 import '../models/video_item.dart';
 import '../models/video_metadata.dart';
@@ -12,6 +13,8 @@ import '../services/playback_cache_manager.dart';
 import '../services/playback_position_store.dart';
 import '../services/safe_delete_helper.dart';
 import '../services/storage_service.dart';
+import '../services/v3_access_cache.dart';
+import '../services/v3_file_service.dart';
 import '../services/video_export_service.dart';
 import '../services/video_file_picker.dart';
 import '../services/video_import_service.dart';
@@ -88,7 +91,9 @@ class VideoListProvider extends ChangeNotifier {
 
   /// 设置排序规则并重排全量列表（筛选缓存随之失效）
   void setSortOption(VideoSortOption option) {
-    if (_sortOption == option) { return; }
+    if (_sortOption == option) {
+      return;
+    }
     _sortOption = option;
     _applySort();
     _invalidateFolderCache();
@@ -181,11 +186,13 @@ class VideoListProvider extends ChangeNotifier {
   Future<({int success, int failed})> encryptVideos(
     List<String> paths, {
     String? targetFolder,
+    String? password,
     CryptoProgressController? controller,
   }) async {
     final result = await VideoImportService.importVideos(
       paths,
       targetFolder: targetFolder,
+      password: password ?? defaultPassword,
       onFileStart: ({
         required String fileName,
         required int current,
@@ -241,6 +248,7 @@ class VideoListProvider extends ChangeNotifier {
   Future<bool> deleteVideo(VideoItem video) async {
     final success = await SafeDeleteHelper.safeDeleteVideo(video);
     if (success) {
+      V3AccessCache.forget(video.id);
       // 同步清理磁盘缩略图缓存与在途标记
       await _thumbnails.forgetVideo(video);
       // 续播记录与元信息随视频一起失效
@@ -264,6 +272,19 @@ class VideoListProvider extends ChangeNotifier {
       notifyListeners();
     }
     return success;
+  }
+
+  /// 用自定义密码解锁文件名称槽（GCM 校验），成功后在本次运行列表显示真实名称
+  ///
+  /// 返回 null 表示成功；否则返回用户可见的错误文本（如密码错误）。
+  /// 仅内存缓存派生密钥与名称，不持久化。
+  Future<String?> unlockVideo(VideoItem video, String password) async {
+    final error = await V3FileService.unlockVideo(video, password);
+    if (error == null) {
+      _invalidateFolderCache();
+      notifyListeners();
+    }
+    return error;
   }
 
   /// 移动视频到文件夹
@@ -314,7 +335,8 @@ class VideoListProvider extends ChangeNotifier {
     _thumbnails.invalidateAll(_videos);
 
     if (deleted > 0) {
-      debugPrint('[SnPlayer] VideoListProvider.clearAllCache: 清空 $deleted 个缓存文件');
+      debugPrint(
+          '[SnPlayer] VideoListProvider.clearAllCache: 清空 $deleted 个缓存文件');
       notifyListeners();
     }
 

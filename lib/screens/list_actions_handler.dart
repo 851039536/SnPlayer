@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
 import '../services/permission_service.dart';
+import '../widgets/app_dialog.dart';
 import '../widgets/app_snack_bar.dart';
 import '../widgets/crypto_progress_dialog.dart';
 import '../widgets/folder_manage_sheet.dart';
@@ -54,6 +55,23 @@ class ListActionsHandler {
     if (paths.isEmpty || !context.mounted) {
       return;
     }
+    final importPassword = await AppDialog.prompt<String>(
+      context,
+      title: '加密密码',
+      confirmText: '开始加密',
+      hintText: '留空使用默认密钥；输入内容则使用自定义密码',
+      obscureText: true,
+      trimValue: false,
+      onSubmit: (value) async {
+        if (value.isNotEmpty && value.length < 4) {
+          return (result: null, error: '自定义密码至少 4 个字符');
+        }
+        return (result: value, error: null);
+      },
+    );
+    if (importPassword == null || !context.mounted) {
+      return;
+    }
 
     final result = await CryptoProgressDialog.run(
       context,
@@ -62,6 +80,7 @@ class ListActionsHandler {
       action: (controller) => videoProvider.encryptVideos(
         paths,
         targetFolder: targetFolder,
+        password: importPassword.isEmpty ? null : importPassword,
         controller: controller,
       ),
     );

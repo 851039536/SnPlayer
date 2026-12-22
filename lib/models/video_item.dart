@@ -2,22 +2,33 @@
 
 import 'package:path/path.dart' as p;
 
-import '../utils/encrypted_file_naming.dart';
 import '../utils/file_utils.dart';
 import 'video_metadata.dart';
 
 /// 视频数据模型
+///
+/// v3 的显示名称来自文件头名称槽；磁盘文件名只是随机 fileId 短名，
+/// 不再从文件名推导原始名称或加密时间。
 class VideoItem {
-  /// 唯一标识（文件名时间戳前缀，如 encrypted_20260629143000123）
+  /// 新格式文件名前缀（`sn3_<fileIdHex>.enc`）
+  static const String fileIdPrefix = 'sn3_';
+
+  /// 自定义密码文件尚未通过 GCM 解锁名称时的占位显示名
+  static const String lockedDisplayName = '加密视频（需要密码）';
+
+  /// 默认密钥文件的名称槽失效时的占位显示名
+  static const String unnamedDisplayName = '未命名视频';
+
+  /// 视频唯一标识（v3 文件头 fileId 的 hex，移动/改名后保持稳定）
   final String id;
 
   /// 加密视频文件的完整路径
-  final String encPath;
+  String encPath;
 
-  /// 加密缩略图文件的完整路径（.tenc）
-  final String thumbPath;
+  /// 缩略图文件的完整路径（.tenc，明文 JPEG）
+  String thumbPath;
 
-  /// 显示名称（原始视频文件名，不含扩展名）
+  /// 显示名称（头部名称槽记录的原始视频文件名）
   String displayName;
 
   /// 所属文件夹名（物理目录名），null 表示在根目录
@@ -26,8 +37,17 @@ class VideoItem {
   /// 加密文件大小（字节）
   int fileSize;
 
-  /// 加密时间
+  /// 加密时间（名称槽记录的创建时间；缺失时回退文件修改时间）
   DateTime encryptedAt;
+
+  /// 文件头记录的媒体扩展名（小写，如 mp4 / mov）
+  String mediaExtension;
+
+  /// 自定义密码文件未解锁前为 true（名称尚未显示）
+  bool nameLocked;
+
+  /// 名称槽当前 generation（可能为 null：默认密钥或未解锁）
+  int? metadataGeneration;
 
   /// 磁盘缓存缩略图路径（thumb_cache/ 下的 JPEG 文件路径）
   /// null 表示尚未加载
@@ -48,13 +68,11 @@ class VideoItem {
     this.folderName,
     required this.fileSize,
     required this.encryptedAt,
+    this.mediaExtension = '',
+    this.nameLocked = false,
+    this.metadataGeneration,
     this.thumbCachePath,
   });
-
-  /// 从文件名解析加密时间（无法解析时回退当前时间）
-  static DateTime parseEncryptedAt(String fileName) {
-    return EncryptedFileNaming.tryParseEncryptedAt(fileName) ?? DateTime.now();
-  }
 
   /// 加密文件名（含扩展名）
   String get fileName => p.basename(encPath);

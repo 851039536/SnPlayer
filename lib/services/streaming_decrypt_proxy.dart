@@ -39,8 +39,8 @@ class StreamingDecryptProxy {
     final fileInfo = await CryptoService.getEncryptedFileInfo(encPath);
     _decryptedSize = fileInfo.decryptedSize;
 
-    // 2. 推断 Content-Type（根据原始文件名扩展名）
-    _contentType = guessProxyContentType(encPath);
+    // 2. 读取 v3 文件头记录的媒体扩展名来决定 Content-Type（不从磁盘名推断）
+    _contentType = contentTypeForMediaExtension(fileInfo.mediaExtension);
 
     // 3. 启动 HTTP 服务器
     _server = await HttpServer.bind(

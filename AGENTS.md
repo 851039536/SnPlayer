@@ -1,5 +1,7 @@
 # CODEBUDDY.md This file provides guidance to CodeBuddy when working with code in this repository.
 
+> **当前格式已升级为 v3（版本 1.1.0）。** 视频文件不再是 v2 的 64 字节头：现在只有 4096 字节 `SNENC3` 头、两个 AES-256-GCM 名称槽和从偏移 4096 开始的 AES-256-CTR 内容流。默认密钥文件可自动读名称，自定义密码文件必须解锁后显示；修改显示名称只写另一个名称槽，不改变磁盘名或重加密视频。旧 v2 不再读取或写入。下方提及“64 字节头 / v2 保留区 / 原始名称_yyyyMMdd / 加密 .tenc”的段落是旧历史，不应作为当前实现依据；当前字节布局见 `docs/encrypted-file-format.md` 与 `lib/utils/enc_v3_format.dart`。
+
 ## 常用命令
 
 ```bash

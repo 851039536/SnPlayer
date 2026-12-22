@@ -41,6 +41,35 @@ class VideoDialogs {
     );
   }
 
+  /// 自定义密码文件解锁输入框（密码不 trim、遮挡输入）
+  ///
+  /// [onSubmit] 返回 null 表示密码已通过名称槽 GCM 校验；否则返回错误文本，
+  /// 对话框保留并显示在输入框下方，便于重试。返回 true 表示已解锁。
+  static Future<bool> showPasswordDialog(
+    BuildContext context, {
+    required Future<String?> Function(String password) onSubmit,
+  }) async {
+    final result = await AppDialog.prompt<bool>(
+      context,
+      title: '输入文件密码',
+      confirmText: '解锁',
+      hintText: '此文件使用自定义密码',
+      obscureText: true,
+      trimValue: false,
+      onSubmit: (password) async {
+        if (password.isEmpty) {
+          return (result: null, error: '请输入密码');
+        }
+        final error = await onSubmit(password);
+        if (error != null) {
+          return (result: null, error: error);
+        }
+        return (result: true, error: null);
+      },
+    );
+    return result == true;
+  }
+
   /// 删除确认，返回 true = 确认
   static Future<bool?> showDeleteConfirm(
     BuildContext context,

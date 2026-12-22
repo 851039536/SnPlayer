@@ -1,4 +1,4 @@
-// lib/utils/crypto_utils.dart — 纯 Dart 密码学工具（随机数/PBKDF2/CTR/64B 文件头解析与构建）
+// lib/utils/crypto_utils.dart — 纯 Dart 密码学基础工具（随机数/PBKDF2/AES-CTR/128 位大端计数器）
 
 import 'dart:math';
 import 'dart:typed_data';
@@ -13,13 +13,6 @@ import 'package:pointycastle/stream/ctr.dart';
 
 import '../config/crypto.dart';
 
-/// 加密文件头解析结果（IV + Salt 视图，不拷贝）
-class EncHeaderInfo {
-  final Uint8List iv;
-  final Uint8List salt;
-  const EncHeaderInfo(this.iv, this.salt);
-}
-
 /// 加密工具函数（纯 Dart，无 Flutter/Isolate 依赖，可安全被 Isolate 和主线程共用）
 class CryptoUtils {
   static final _secureRandom = Random.secure();
@@ -33,16 +26,22 @@ class CryptoUtils {
     return bytes;
   }
 
-  /// 从密码和盐值派生 32 字节 AES 密钥（PBKDF2-HMAC-SHA256）
-  static Uint8List deriveKeyFromPassword(Uint8List passwordBytes, Uint8List salt) {
+  /// 从密码和盐值派生 [keyLen] 字节密钥（PBKDF2-HMAC-SHA256，10 次迭代）
+  static Uint8List deriveKeyFromPassword(
+    Uint8List passwordBytes,
+    Uint8List salt, {
+    int keyLen = keyLength,
+  }) {
     final hmac = HMac(SHA256Digest(), 64);
     final derivator = PBKDF2KeyDerivator(hmac);
-    derivator.init(Pbkdf2Parameters(salt, pbkdf2Iterations, keyLength));
-
+    derivator.init(Pbkdf2Parameters(salt, pbkdf2Iterations, keyLen));
     return derivator.process(passwordBytes);
   }
 
   /// 创建 AES-256-CTR cipher 并初始化
+  ///
+  /// PointyCastle 将 16 字节 IV 作为 128 位大端计数器，每 16 字节块自增 1；
+  /// 与 Node `aes-256-ctr` 的计数器语义一致（跨语言固定向量测试覆盖）。
   static StreamCipher createCtrCipher(Uint8List key, Uint8List iv) {
     final cipher = CTRStreamCipher(AESEngine())
       ..init(
@@ -52,43 +51,10 @@ class CryptoUtils {
     return cipher;
   }
 
-  /// 解析并校验 64 字节加密文件头，返回 IV/Salt 视图
+  /// 将 16 字节 IV 视为 big-endian 无符号 128 位整数，加上 [increment] 后返回新 IV
   ///
-  /// [bytesRead] 为实际读取的字节数：截断文件的 header 剩余部分是全零，
-  /// 不校验会误报"版本不支持"或使用垃圾 IV/Salt。
-  static EncHeaderInfo parseEncHeader(Uint8List header, int bytesRead) {
-    if (bytesRead != headerSize) {
-      throw const FormatException('加密文件损坏或不完整：文件头不足 64 字节');
-    }
-    final ver = header[versionOffset];
-    if (ver != versionByte) {
-      throw FormatException(
-        '不支持的加密格式版本: 0x${ver.toRadixString(16).padLeft(2, '0')}，'
-        '当前仅支持 v2 (0x02)。请使用最新版 MewTool 重新加密该文件。',
-      );
-    }
-    return EncHeaderInfo(
-      Uint8List.sublistView(header, 0, ivLength),
-      Uint8List.sublistView(header, saltOffset, saltOffset + saltLength),
-    );
-  }
-
-  /// 构建 64 字节加密文件头（IV + Salt + 版本号，保留字段全零）
-  static Uint8List buildEncHeader(Uint8List iv, Uint8List salt) {
-    final header = Uint8List(headerSize);
-    header.setAll(0, iv);
-    header.setAll(ivLength, salt);
-    header[versionOffset] = versionByte; // v2 格式版本号
-    return header;
-  }
-
-  /// 将 16 字节 IV 视为 big-endian 无符号整数，加上 [increment] 后返回新的 IV
-  ///
-  /// CTR 模式下，PointyCastle 将 16 字节 IV 整体作为 big-endian counter，
-  /// 每处理一个 16 字节块 counter 自增 1。
-  /// 因此字节偏移为 S 的数据块，其起始 counter = original_iv + (S / 16)。
-  ///
-  /// [increment] 应为块序号（byteOffset / 16），而非字节偏移量。
+  /// [increment] 为块序号（byteOffset / 16），不是字节偏移量。
+  /// 溢出按 128 位取模（丢弃最高位进位），与 Node `addCounterBe` 一致。
   static Uint8List incrementCounter(Uint8List iv, int increment) {
     if (increment <= 0) {
       return Uint8List.fromList(iv);

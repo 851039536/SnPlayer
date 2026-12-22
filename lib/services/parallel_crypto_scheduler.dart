@@ -19,7 +19,7 @@ import 'crypto_isolate_runner.dart';
 /// 文件大小 < 64MB 不应走此路径（由 CryptoService 分流控制）。
 ///
 /// 加密与解密共用同一调度流程，差异仅三点（由参数表达）：
-/// - 加密写 64 字节文件头（[header] 非空），解密不写
+/// - 加密写 4096 字节 v3 完整文件头（[header] 非空），解密不写
 /// - 输出偏移基址：加密 = headerSize（密文在文件头之后），解密 = 0
 /// - Isolate 命令：encrypt_chunk / decrypt_chunk（[isEncrypt]）
 class ParallelCryptoScheduler {
@@ -29,7 +29,7 @@ class ParallelCryptoScheduler {
   /// 并行分块加/解密调度入口
   ///
   /// [key]/[iv] 为已派生的密钥与原始 IV（各块的 counter 偏移由本函数计算）。
-  /// [header] 加密时传入待写的 64 字节文件头；解密时传 null。
+  /// [header] 加密时传入待写的 4096 字节 v3 完整文件头；解密时传 null。
   /// [dataSize] 待处理数据大小：加密 = 原始文件大小，解密 = 密文大小（不含文件头）。
   static Future<void> run({
     required bool isEncrypt,
@@ -52,7 +52,7 @@ class ParallelCryptoScheduler {
     debugPrint('[SnPlayer] $opLabel: 数据=${dataSize}B, 分$isolateCount块, '
         '每块≈${(chunkSize / 1024 / 1024).toStringAsFixed(1)}MB');
 
-    // 输出偏移基址：加密时密文位于 64 字节文件头之后
+    // 输出偏移基址：加密时密文位于 4096 字节 v3 文件头之后
     final outputBase = isEncrypt ? headerSize : 0;
     final totalSize = outputBase + dataSize;
 
@@ -116,7 +116,8 @@ class ParallelCryptoScheduler {
         // 每批 parallelDecryptMaxConcurrency 个，完成后合并到输出文件
         if (pendingFutures.length >= parallelDecryptMaxConcurrency) {
           await Future.wait(pendingFutures);
-          await _writeBatchToOutput(outputRaf, chunkTempPaths, chunkWriteOffsets);
+          await _writeBatchToOutput(
+              outputRaf, chunkTempPaths, chunkWriteOffsets);
           await _deleteTempFiles(chunkTempPaths);
           pendingFutures.clear();
           chunkTempPaths.clear();
@@ -246,8 +247,7 @@ class ParallelCryptoScheduler {
           '$opLabel chunk $chunkIndex/$totalChunks timeout (${_chunkTimeout.inSeconds}s)',
       onProgress: onProgress,
       mapProgress: (raw) => (chunkIndex + raw) / totalChunks,
-      mapError: (msg) =>
-          '$opLabel chunk $chunkIndex/$totalChunks failed: $msg',
+      mapError: (msg) => '$opLabel chunk $chunkIndex/$totalChunks failed: $msg',
     );
   }
 

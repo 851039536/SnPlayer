@@ -28,18 +28,22 @@ class MetadataBackfillLoader {
 
   /// 逐条补全 [videos] 中缺少时长/分辨率的条目
   Future<void> backfill(List<VideoItem> videos) async {
-    final pending = videos.where((v) => v.durationMs == null).toList();
+    final pending =
+        videos.where((v) => v.durationMs == null && !v.nameLocked).toList();
     if (pending.isEmpty) {
       return;
     }
-    debugPrint('[SnPlayer] MetadataBackfillLoader: 补全 ${pending.length} 个视频的元信息');
+    debugPrint(
+        '[SnPlayer] MetadataBackfillLoader: 补全 ${pending.length} 个视频的元信息');
 
     for (final video in pending) {
       if (_token.isCancelled) {
         break;
       }
       // 元信息已就绪或正在被缩略图队列处理：跳过
-      if (video.durationMs != null || _isInFlight(video.id)) {
+      if (video.nameLocked ||
+          video.durationMs != null ||
+          _isInFlight(video.id)) {
         continue;
       }
       final metadata = await VideoMetadataService.extractFromEncrypted(

@@ -1,4 +1,4 @@
-// lib/services/thumbnail_service.dart — 缩略图服务（提帧/加密 .tenc 存储/磁盘缓存/过期清理）
+// lib/services/thumbnail_service.dart — 缩略图服务（提帧/明文 JPEG .tenc 存储/磁盘缓存/过期清理）
 
 import 'dart:io';
 
@@ -17,12 +17,11 @@ typedef ThumbnailOutcome = ({String? cachePath, VideoMetadata? metadata});
 
 /// 缩略图服务
 ///
-/// 负责从视频中提取帧、缩放、编码为 JPEG，
-/// 并对缩略图进行加密存储（.tenc 格式）
+/// 负责从视频中提取帧、缩放、编码为 JPEG，并把缩略图作为普通 JPEG 保存在
+/// 与 .enc 同 basename 的 `.tenc` 中（不再使用旧 v2 视频密钥加密缩略图）。
+/// 旧 v2 时代遗留的 .tenc 无法作为 JPEG 读取时会被删除并由后台队列重建。
 class ThumbnailService {
-  /// 从视频文件中提取缩略图
-  ///
-  /// 返回 JPEG 格式的缩略图字节数据（尺寸与质量见 config/media.dart）
+  /// 从视频文件中提取缩略图（JPEG 字节）
   static Future<Uint8List?> extractThumbnail(String videoPath) async {
     try {
       final thumbnailBytes = await VideoThumbnail.thumbnailData(
@@ -41,10 +40,8 @@ class ThumbnailService {
     }
   }
 
-  /// 生成并加密缩略图到指定路径
-  ///
-  /// 返回加密缩略图路径，失败返回 null
-  static Future<String?> generateAndEncryptThumbnail(
+  /// 从普通视频生成并保存缩略图 JPEG 到 .tenc（不依赖视频加密格式）
+  static Future<String?> generateAndSaveThumbnail(
     String videoPath,
     String thumbPath,
   ) async {
@@ -53,25 +50,17 @@ class ThumbnailService {
       if (jpegBytes == null) {
         return null;
       }
-
-      // 加密缩略图数据
-      final encrypted = await CryptoService.encryptBytes(jpegBytes);
-
-      // 写入 .tenc 文件
       final thumbFile = File(thumbPath);
       await thumbFile.parent.create(recursive: true);
-      await thumbFile.writeAsBytes(encrypted);
-
+      await thumbFile.writeAsBytes(jpegBytes, flush: true);
       return thumbPath;
     } catch (e) {
-      debugPrint('[SnPlayer] ThumbnailService.generateAndEncryptThumbnail: $e');
+      debugPrint('[SnPlayer] ThumbnailService.generateAndSaveThumbnail: $e');
       return null;
     }
   }
 
-  /// 加载并解密缩略图
-  ///
-  /// 返回 JPEG 字节数据，失败返回 null
+  /// 加载缩略图 JPEG 字节；旧格式/损坏 .tenc 会被删除并返回 null（可重建）
   static Future<Uint8List?> loadThumbnail(String thumbPath) async {
     try {
       final thumbFile = File(thumbPath);
@@ -79,21 +68,29 @@ class ThumbnailService {
         return null;
       }
 
-      final encrypted = await thumbFile.readAsBytes();
-      final decrypted = CryptoService.decryptBytes(encrypted);
-
-      return decrypted;
+      final bytes = await thumbFile.readAsBytes();
+      if (bytes.length < 2 || bytes[0] != 0xFF || bytes[1] != 0xD8) {
+        // 旧 v2 .tenc（旧加密格式）不是 JPEG：按"旧缩略图可重建"约定删除
+        try {
+          await thumbFile.delete();
+        } catch (_) {
+          // 删除失败不阻断返回 null
+        }
+        return null;
+      }
+      return bytes;
     } catch (e) {
       debugPrint('[SnPlayer] ThumbnailService.loadThumbnail: $e');
       return null;
     }
   }
 
-  /// 解密缩略图到磁盘缓存文件
-  ///
-  /// 从 .tenc 解密并写入 thumb_cache/{videoId}.jpg，
-  /// 返回缓存文件路径。若缓存已存在直接返回。
-  static Future<String?> decryptThumbnailToCache(String videoId, String thumbPath, String cacheDir) async {
+  /// 将缩略图源文件（明文 JPEG）复制到磁盘缓存 `thumb_cache/{videoId}.jpg`
+  static Future<String?> materializeThumbnailToCache(
+    String videoId,
+    String thumbPath,
+    String cacheDir,
+  ) async {
     try {
       final cacheFile = File('$cacheDir/$videoId.jpg');
 
@@ -102,26 +99,24 @@ class ThumbnailService {
         return cacheFile.path;
       }
 
-      final decrypted = await loadThumbnail(thumbPath);
-      if (decrypted == null) {
+      final bytes = await loadThumbnail(thumbPath);
+      if (bytes == null) {
         return null;
       }
 
       await cacheFile.parent.create(recursive: true);
-      await cacheFile.writeAsBytes(decrypted);
+      await cacheFile.writeAsBytes(bytes, flush: true);
       return cacheFile.path;
     } catch (e) {
-      debugPrint('[SnPlayer] ThumbnailService.decryptThumbnailToCache: $e');
+      debugPrint('[SnPlayer] ThumbnailService.materializeThumbnailToCache: $e');
       return null;
     }
   }
 
-  /// 从加密视频生成缩略图并保存为 .tenc
+  /// 从 v3 加密视频生成缩略图并保存为明文 JPEG .tenc
   ///
-  /// 用于处理缺少 .tenc 的第三方 .enc 文件。
-  /// 流程：解密到临时文件 → 读取元信息 → 提取帧 → 加密为 .tenc → 解密到缓存 → 清理临时文件
-  ///
-  /// 返回缓存路径与元信息（元信息可能为 null）
+  /// 用于处理缺少 .tenc 的加密文件：解密到临时文件 → 读取元信息 → 提取帧 →
+  /// 保存缩略图 → 清理临时文件。自定义密码文件须已在本次运行中解锁。
   static Future<ThumbnailOutcome> generateThumbnailFromEncrypted(
     String encPath,
     String thumbPath,
@@ -131,51 +126,44 @@ class ThumbnailService {
     String? tempPath;
     VideoMetadata? metadata;
     try {
-      // 1. 解密视频到独立命名的临时文件
-      //
-      // 不能复用 play_{name}.mp4 命名：那是播放缓存路径，
-      // 后台缩略图生成会截断正在播放的缓存，finally 还会把它删掉
       final playCacheDir = await PathProviderService.getCacheDir();
       await Directory(playCacheDir).create(recursive: true);
       tempPath = TempFileNames.thumbGen(playCacheDir, videoId);
       await CryptoService.decryptFile(encPath, tempPath);
 
-      // 2. 顺带读取元信息（同一个临时文件，零额外解密开销）
       metadata = await VideoMetadataService.readFromFile(tempPath);
 
-      // 3. 从临时文件提取缩略帧
       final jpegBytes = await extractThumbnail(tempPath);
       if (jpegBytes == null) {
-        debugPrint('[SnPlayer] ThumbnailService.generateThumbnailFromEncrypted: '
+        debugPrint(
+            '[SnPlayer] ThumbnailService.generateThumbnailFromEncrypted: '
             '提取帧失败 $videoId');
         return (cachePath: null, metadata: metadata);
       }
 
-      // 4. 加密写入 .tenc，再解密到磁盘缓存供 UI 显示
       final cachePath =
           await _saveThumbnailAndCache(jpegBytes, thumbPath, cacheDir, videoId);
       return (cachePath: cachePath, metadata: metadata);
     } catch (e) {
-      debugPrint('[SnPlayer] ThumbnailService.generateThumbnailFromEncrypted: $e');
+      debugPrint(
+          '[SnPlayer] ThumbnailService.generateThumbnailFromEncrypted: $e');
       return (cachePath: null, metadata: metadata);
     } finally {
-      // 5. 删除临时解密文件
       if (tempPath != null) {
         try {
           await File(tempPath).delete();
         } catch (e) {
-          debugPrint('[SnPlayer] ThumbnailService.generateThumbnailFromEncrypted cleanup: $e');
+          debugPrint(
+              '[SnPlayer] ThumbnailService.generateThumbnailFromEncrypted cleanup: $e');
         }
       }
     }
   }
 
-  /// 从加密视频生成缩略图（部分解密优化版）
+  /// 从 v3 加密视频生成缩略图（部分解密优化版）
   ///
-  /// 先尝试部分解密（仅前 [partialDecryptMaxBytes] 30MB）再提取帧。
-  /// 若任一步骤失败（部分解密异常、截断文件无法解析等），自动回退到完整解密。
-  ///
-  /// 返回缓存路径与元信息（元信息可能为 null）
+  /// 先尝试部分解密（仅前 [partialDecryptMaxBytes] 30MB）再提取帧；
+  /// 失败时自动回退到完整解密。
   static Future<ThumbnailOutcome> generateThumbnailFromEncryptedPartial(
     String encPath,
     String thumbPath,
@@ -189,10 +177,11 @@ class ThumbnailService {
     try {
       final playCacheDir = await PathProviderService.getCacheDir();
       tempPath = await CryptoService.decryptToTempPartial(
-        encPath, playCacheDir, videoId,
+        encPath,
+        playCacheDir,
+        videoId,
       );
 
-      // 顺带读取元信息（同一临时文件）
       metadata = await VideoMetadataService.readFromFile(tempPath);
 
       final jpegBytes = await extractThumbnail(tempPath);
@@ -204,15 +193,15 @@ class ThumbnailService {
       // extract 返回 null → 视频可能 moov atom 在尾部，需要完整解密
     } catch (e) {
       debugPrint('[SnPlayer] ThumbnailService: 部分解密异常 $videoId: $e');
-      // 异常也继续走回退路径
     } finally {
-      // 清理临时文件
       if (tempPath != null) {
-        try { await File(tempPath).delete(); } catch (_) {}
+        try {
+          await File(tempPath).delete();
+        } catch (_) {}
       }
     }
 
-    // --- 阶段 2：回退到完整解密（部分解密未产出帧时才会走到这里）---
+    // --- 阶段 2：回退到完整解密 ---
     try {
       final outcome = await generateThumbnailFromEncrypted(
           encPath, thumbPath, cacheDir, videoId);
@@ -226,8 +215,8 @@ class ThumbnailService {
     }
   }
 
-  /// 加密缩略图源文件（.tenc）是否存在
-  static Future<bool> hasEncryptedThumb(String thumbPath) {
+  /// 缩略图源文件（.tenc JPEG）是否存在
+  static Future<bool> hasSavedThumb(String thumbPath) {
     return File(thumbPath).exists();
   }
 
@@ -240,24 +229,24 @@ class ThumbnailService {
     }
   }
 
-  /// 加密 JPEG 写入 .tenc，再解密到磁盘缓存供 UI 显示
+  /// 保存明文 JPEG 缩略图到 .tenc，并复制到磁盘缓存供 UI 显示
   static Future<String?> _saveThumbnailAndCache(
     Uint8List jpegBytes,
     String thumbPath,
     String cacheDir,
     String videoId,
   ) async {
-    final encrypted = await CryptoService.encryptBytes(jpegBytes);
     final thumbFile = File(thumbPath);
     await thumbFile.parent.create(recursive: true);
-    await thumbFile.writeAsBytes(encrypted);
-    return decryptThumbnailToCache(videoId, thumbPath, cacheDir);
+    await thumbFile.writeAsBytes(jpegBytes, flush: true);
+    return materializeThumbnailToCache(videoId, thumbPath, cacheDir);
   }
 
   /// 清理过期的磁盘缓存文件
-  ///
-  /// 删除 thumb_cache/ 中超过 [maxAge] 天未修改的文件
-  static Future<int> cleanupExpiredCache(String cacheDir, {int maxAgeDays = thumbCacheExpireDays}) async {
+  static Future<int> cleanupExpiredCache(
+    String cacheDir, {
+    int maxAgeDays = thumbCacheExpireDays,
+  }) async {
     final dir = Directory(cacheDir);
     if (!await dir.exists()) {
       return 0;

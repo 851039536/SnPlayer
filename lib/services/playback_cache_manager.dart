@@ -266,7 +266,8 @@ class PlaybackCacheManager {
   /// 用户主动清理全部缓存（播放缓存目录 + 缩略图磁盘缓存目录）
   ///
   /// 统一使用 [userClearInFlightGuard] 保护在途文件；删除走快速删除。
-  static Future<({int playDeleted, int thumbDeleted})> clearAllUserCache() async {
+  static Future<({int playDeleted, int thumbDeleted})>
+      clearAllUserCache() async {
     final cacheDir = await PathProviderService.getCacheDir();
     final playDeleted = await _deleteAllWithInFlightGuard(cacheDir);
 
@@ -299,7 +300,8 @@ class PlaybackCacheManager {
         }
       } catch (e) {
         // 单文件异常（如被并发删除）不中断整个清理
-        debugPrint('[SnPlayer] PlaybackCacheManager._deleteAllWithInFlightGuard: $e');
+        debugPrint(
+            '[SnPlayer] PlaybackCacheManager._deleteAllWithInFlightGuard: $e');
       }
     }
     return count;

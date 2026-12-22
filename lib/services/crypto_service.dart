@@ -1,26 +1,27 @@
-// lib/services/crypto_service.dart — AES-256-CTR 加解密核心服务（串行/并行分流、密钥缓存、内存数据加解密）
+// lib/services/crypto_service.dart — SN v3 加解密核心服务（4096 头 + AES-256-CTR 内容流 / 64B KDF / 双名称槽）
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
-import 'package:pointycastle/api.dart';
+import 'package:path/path.dart' as p;
 
 import '../config/crypto.dart';
 import '../config/crypto_tuning.dart';
 import '../config/media.dart';
-import '../utils/crypto_utils.dart';
+import '../utils/enc_v3_format.dart';
 import '../utils/temp_file_names.dart';
 import 'crypto_isolate_runner.dart';
 import 'parallel_crypto_scheduler.dart';
+import 'v3_file_service.dart';
 
-/// AES-256-CTR 加密/解密核心服务
+/// SN v3 加密文件加解密核心服务
 ///
-/// 兼容 MewTool .enc 文件格式（64 字节文件头：IV + Salt + 保留字段）
-/// 采用 PBKDF2-HMAC-SHA256 密钥派生 + AES-256-CTR 流式加密
-/// 4MB 双缓冲流水线，I/O 与 CPU 计算重叠
-/// 大文件（≥64MB）自动启用 2-6 路并行分块加解密（ParallelCryptoScheduler）
+/// 加密导入只写 v3 `.enc`：4096 字节固定头 + 连续 AES-256-CTR 原视频密文。
+/// 名称位于头部两个 AES-256-GCM 名称槽；PBKDF2-SHA256 10 次一次派生 64 字节，
+/// 前 32 字节用于内容流，后 32 字节用于名称槽。
+/// 大文件（≥64MB）自动启用 2-6 路并行分块加解密（ParallelCryptoScheduler）。
 class CryptoService {
   /// Isolate 最大运行时间（5 分钟），超时后强制终止
   static const Duration _isolateTimeout = Duration(minutes: 5);
@@ -28,243 +29,179 @@ class CryptoService {
   /// 部分解密超时（30 秒），30MB 部分解密通常 1-3 秒内完成
   static const Duration _partialTimeout = Duration(seconds: 30);
 
-  /// 从固定密码和指定盐值派生 32 字节 AES 密钥
-  /// 密码固定，以 salt 的 base64 编码作为缓存 key，避免重复的 10 次迭代开销
-  static Uint8List deriveKey(Uint8List passwordBytes, Uint8List salt) {
-    final cacheKey = base64.encode(salt);
-    // 命中时 remove + 重插到末尾，实现真 LRU（仅插入序淘汰是 FIFO）
-    final cached = _keyCache.remove(cacheKey);
-    if (cached != null) {
-      _keyCache[cacheKey] = cached;
-      return cached;
-    }
-
-    final key = CryptoUtils.deriveKeyFromPassword(passwordBytes, salt);
-    _addToCache(cacheKey, key);
-    return key;
-  }
-
-  /// 加密文件（自动根据文件大小选择串行/并行路径）
+  /// 加密文件为 v3：写完整 4096 字节头（含初始名称槽）后写内容密文
   ///
-  /// - 文件 < 64MB：单 Isolate 串行加密，避免 Isolate 启动开销 > 并行收益
-  /// - 文件 >= 64MB：多 Isolate 并行分块加密，2-6 路并行提速
-  ///
-  /// [inputPath] 原始视频文件路径
-  /// [outputPath] 加密输出路径（.enc）
-  /// [onProgress] 进度回调，参数为 0.0 ~ 1.0
+  /// [displayName] 写入名称槽的显示名称（默认源文件名，含扩展名）。
+  /// [password] 默认密钥即 [defaultPassword]；自定义密码时 keyMode=1。
+  /// [fileId]/[salt]/[iv]/[metadataNonce] 可注入，供固定跨语言向量测试使用。
   static Future<void> encryptFile(
     String inputPath,
     String outputPath, {
     void Function(double)? onProgress,
+    String? displayName,
+    String password = defaultPassword,
+    String? mediaExtension,
+    Uint8List? fileId,
+    Uint8List? salt,
+    Uint8List? iv,
+    int? createdAtMs,
+    Uint8List? metadataNonce,
   }) async {
     final fileSize = await File(inputPath).length();
-    if (fileSize >= parallelDecryptMinFileSize) {
-      await _encryptParallel(inputPath, outputPath,
-          fileSize: fileSize, onProgress: onProgress);
-    } else {
-      await _runInIsolate(
-        command: 'encrypt',
-        inputPath: inputPath,
-        outputPath: outputPath,
-        onProgress: onProgress,
+    final header = EncV3Format.build(
+      plaintextSize: fileSize,
+      mediaExtension: mediaExtension ?? _extensionOf(inputPath),
+      password: password,
+      fileId: fileId,
+      salt: salt,
+      iv: iv,
+    );
+    final keys = EncV3Format.deriveKeys(password, header.salt);
+    try {
+      final initial = EncV3Format.initialMetadataSlots(
+        header.bytes,
+        keys.metadataKey,
+        displayName ?? p.basename(inputPath),
+        createdAtMs ?? DateTime.now().millisecondsSinceEpoch,
+        nonce: metadataNonce,
       );
+      final headerBytes = Uint8List.fromList(header.bytes);
+      headerBytes.setRange(
+        headerCoreLength,
+        headerCoreLength + initial.slots.length,
+        initial.slots,
+      );
+
+      if (fileSize >= parallelDecryptMinFileSize) {
+        await ParallelCryptoScheduler.run(
+          isEncrypt: true,
+          inputPath: inputPath,
+          outputPath: outputPath,
+          key: keys.contentKey,
+          iv: header.iv,
+          header: headerBytes,
+          dataSize: fileSize,
+          onProgress: onProgress,
+        );
+      } else {
+        await _spawnAndManageIsolate(
+          message: {
+            'command': 'encrypt',
+            'inputPath': inputPath,
+            'outputPath': outputPath,
+            'keyBase64': base64.encode(keys.contentKey),
+            'ivBase64': base64.encode(header.iv),
+            'headerBase64': base64.encode(headerBytes),
+          },
+          timeout: _isolateTimeout,
+          onProgress: onProgress,
+        );
+      }
+    } finally {
+      keys.clear();
     }
   }
 
-  /// 解密文件（自动根据文件大小选择串行/并行路径）
+  /// 解密 v3 文件（自动根据明文大小选择串行/并行路径）
   ///
-  /// - 文件 < 64MB：单 Isolate 串行解密
-  /// - 文件 >= 64MB：多 Isolate 并行分块解密，2-6 路并行提速
-  ///
-  /// [inputPath] 加密文件路径（.enc）
-  /// [outputPath] 解密输出路径
-  /// [onProgress] 进度回调，参数为 0.0 ~ 1.0
+  /// 自定义密码文件必须已在本次运行中解锁，或通过 [password] 传入正确密码
+  /// （名称槽 GCM 校验失败会抛错）。默认密钥文件无需 password。
   static Future<void> decryptFile(
     String inputPath,
     String outputPath, {
     void Function(double)? onProgress,
+    String? password,
   }) async {
-    final fileSize = await File(inputPath).length();
-    if (fileSize >= parallelDecryptMinFileSize) {
-      await _decryptParallel(inputPath, outputPath, onProgress: onProgress);
-    } else {
-      await _runInIsolate(
-        command: 'decrypt',
+    final info = await getEncryptedFileInfo(inputPath, password: password);
+    if (info.decryptedSize >= parallelDecryptMinFileSize) {
+      await ParallelCryptoScheduler.run(
+        isEncrypt: false,
         inputPath: inputPath,
         outputPath: outputPath,
+        key: info.key,
+        iv: info.iv,
+        header: null,
+        dataSize: info.decryptedSize,
+        onProgress: onProgress,
+      );
+    } else {
+      await _spawnAndManageIsolate(
+        message: {
+          'command': 'decrypt',
+          'inputPath': inputPath,
+          'outputPath': outputPath,
+          'keyBase64': base64.encode(info.key),
+          'ivBase64': base64.encode(info.iv),
+        },
+        timeout: _isolateTimeout,
         onProgress: onProgress,
       );
     }
   }
 
-  /// 部分解密到临时文件（仅解密用于缩略图提取的前 N MB）
+  /// 部分解密到临时文件（仅解密用于缩略图/元信息提取的前 N MB）
   ///
   /// 临时文件命名 `thumb_partial_{videoId}.mp4`，与播放缓存 `play_*.mp4` 隔离。
-  /// [videoId] 用于生成唯一临时文件名。
-  /// [maxBytes] 最大解密字节数，默认 [partialDecryptMaxBytes]（30MB）。
   static Future<String> decryptToTempPartial(
     String encPath,
     String cacheDir,
     String videoId, {
     int maxBytes = partialDecryptMaxBytes,
+    String? password,
   }) async {
+    if (maxBytes <= 0) {
+      throw ArgumentError.value(maxBytes, 'maxBytes', '必须为正数');
+    }
     final tempPath = TempFileNames.thumbPartial(cacheDir, videoId);
-
-    // 确保缓存目录存在
     await Directory(cacheDir).create(recursive: true);
 
+    final info = await getEncryptedFileInfo(encPath, password: password);
+    if (info.decryptedSize == 0) {
+      await File(tempPath).writeAsBytes(const [], flush: true);
+      return tempPath;
+    }
+    final limit = maxBytes < info.decryptedSize ? maxBytes : info.decryptedSize;
     await _spawnAndManageIsolate(
       message: {
         'command': 'decrypt_partial',
         'inputPath': encPath,
         'outputPath': tempPath,
-        'password': defaultPassword,
-        'maxBytes': maxBytes,
+        'keyBase64': base64.encode(info.key),
+        'ivBase64': base64.encode(info.iv),
+        'maxBytes': limit,
       },
       timeout: _partialTimeout,
     );
     return tempPath;
   }
 
-  /// 读取加密文件元信息（IV + 派生密钥 + 解密后大小）
+  /// 读取 v3 文件头并返回内容 IV、密钥与明文长度
   ///
-  /// 供 [StreamingDecryptProxy] 初始化使用，一次性读取文件头并派生密钥。
-  /// 密钥派生走 [deriveKey] 缓存，相同 salt 的重复调用 O(1)。
-  static Future<EncryptedFileInfo> getEncryptedFileInfo(String encPath) async {
-    final raf = await File(encPath).open(mode: FileMode.read);
-    final header = Uint8List(headerSize);
-    int headerBytesRead;
-    int encFileSize;
-    try {
-      headerBytesRead = await raf.readInto(header, 0, headerSize);
-      encFileSize = await raf.length();
-    } finally {
-      await raf.close();
-    }
-
-    // 解析并校验文件头（长度 + 版本），获取 IV/Salt
-    final headerInfo = CryptoUtils.parseEncHeader(header, headerBytesRead);
-
-    final passwordBytes = Uint8List.fromList(utf8.encode(defaultPassword));
-    final key = deriveKey(passwordBytes, headerInfo.salt);
-
+  /// 供 [StreamingDecryptProxy] 初始化使用；自定义密码文件从本次运行内存缓存
+  /// 解锁密钥读取，未解锁时抛 [V3PasswordRequiredException]。
+  static Future<EncryptedFileInfo> getEncryptedFileInfo(
+    String encPath, {
+    String? password,
+  }) async {
+    final header = await V3FileService.readHeaderFromFile(encPath);
+    final keys = V3FileService.resolveKeys(header, password: password);
     return EncryptedFileInfo(
-      iv: Uint8List.fromList(headerInfo.iv),
-      key: key,
-      decryptedSize: encFileSize - headerSize,
+      iv: Uint8List.fromList(header.iv),
+      key: Uint8List.fromList(keys.contentKey),
+      decryptedSize: header.plaintextSize,
+      mediaExtension: header.mediaExtension,
     );
   }
 
-  /// 加密数据块（用于缩略图等内存数据）
-  static Future<Uint8List> encryptBytes(Uint8List data) async {
-    final passwordBytes = Uint8List.fromList(utf8.encode(defaultPassword));
-    final iv = CryptoUtils.generateRandomBytes(ivLength);
-    final salt = CryptoUtils.generateRandomBytes(saltLength);
-
-    final key = deriveKey(passwordBytes, salt);
-    final cipher = CryptoUtils.createCtrCipher(key, iv);
-
-    final encrypted = Uint8List(headerSize + data.length);
-    encrypted.setAll(0, CryptoUtils.buildEncHeader(iv, salt));
-
-    _processCtrBlock(cipher, data, encrypted, data.length,
-        dstOffset: headerSize);
-
-    return encrypted;
-  }
-
-  /// 解密数据块（用于缩略图等内存数据）
-  static Uint8List decryptBytes(Uint8List encrypted) {
-    if (encrypted.length < headerSize) {
-      throw const FormatException('加密数据损坏或不完整：不足 64 字节文件头');
-    }
-
-    // 解析并校验文件头（版本），获取 IV/Salt
-    final headerInfo = CryptoUtils.parseEncHeader(
-        Uint8List.sublistView(encrypted, 0, headerSize), headerSize);
-
-    final passwordBytes = Uint8List.fromList(utf8.encode(defaultPassword));
-    final key = deriveKey(passwordBytes, headerInfo.salt);
-    final cipher = CryptoUtils.createCtrCipher(key, headerInfo.iv);
-
-    final data = encrypted.sublist(headerSize);
-    final decrypted = Uint8List(data.length);
-
-    _processCtrBlock(cipher, data, decrypted, data.length);
-
-    return decrypted;
-  }
-
-  // --- 并行路径（委托 ParallelCryptoScheduler） ---
-
-  /// 并行分块加密：生成 IV/Salt → 派生密钥 → 构建文件头 → 交给调度器
-  static Future<void> _encryptParallel(
-    String inputPath,
-    String outputPath, {
-    required int fileSize,
-    void Function(double)? onProgress,
-  }) async {
-    final passwordBytes = Uint8List.fromList(utf8.encode(defaultPassword));
-    final iv = CryptoUtils.generateRandomBytes(ivLength);
-    final salt = CryptoUtils.generateRandomBytes(saltLength);
-    final key = deriveKey(passwordBytes, salt);
-
-    await ParallelCryptoScheduler.run(
-      isEncrypt: true,
-      inputPath: inputPath,
-      outputPath: outputPath,
-      key: key,
-      iv: iv,
-      header: CryptoUtils.buildEncHeader(iv, salt),
-      dataSize: fileSize,
-      onProgress: onProgress,
-    );
-  }
-
-  /// 并行分块解密：读取文件头派生密钥 → 交给调度器
-  static Future<void> _decryptParallel(
-    String inputPath,
-    String outputPath, {
-    void Function(double)? onProgress,
-  }) async {
-    final info = await getEncryptedFileInfo(inputPath);
-
-    await ParallelCryptoScheduler.run(
-      isEncrypt: false,
-      inputPath: inputPath,
-      outputPath: outputPath,
-      key: info.key,
-      iv: info.iv,
-      header: null,
-      dataSize: info.decryptedSize,
-      onProgress: onProgress,
-    );
-  }
-
-  // --- 单 Isolate 串行路径 ---
-
-  /// 在后台 Isolate 中执行加解密，通过 SendPort 接收进度事件
-  static Future<void> _runInIsolate({
-    required String command,
-    required String inputPath,
-    required String outputPath,
-    void Function(double)? onProgress,
-  }) async {
-    await _spawnAndManageIsolate(
-      message: {
-        'command': command,
-        'inputPath': inputPath,
-        'outputPath': outputPath,
-        'password': defaultPassword,
-      },
-      timeout: _isolateTimeout,
-      onProgress: onProgress,
-    );
+  /// 读取文件扩展名（v3 媒体扩展名只允许 1-16 位小写字母/数字）
+  static String _extensionOf(String path) {
+    final ext = p.extension(path);
+    return ext.startsWith('.')
+        ? ext.substring(1).toLowerCase()
+        : ext.toLowerCase();
   }
 
   /// Isolate 生命周期管理公共方法（委托 [CryptoIsolateRunner]）
-  ///
-  /// 负责 Isolate 的 spawn/通信/超时/优雅关闭，具体消息内容由调用方组装。
   static Future<void> _spawnAndManageIsolate({
     required Map<String, dynamic> message,
     required Duration timeout,
@@ -278,37 +215,6 @@ class CryptoService {
       onProgress: onProgress,
     );
   }
-
-  // --- 工具 ---
-
-  /// 处理一个 CTR 块（原地加解密，因为 CTR 是异或流）
-  static void _processCtrBlock(
-    StreamCipher cipher,
-    Uint8List input,
-    Uint8List output,
-    int length, {
-    int dstOffset = 0,
-  }) {
-    // 使用 PointyCastle 原生批量 API，一次性处理整个缓冲区
-    // 相比逐字节调用 returnByte()，吞吐量提升 100-1000 倍
-    cipher.processBytes(input, 0, length, output, dstOffset);
-  }
-
-  // --- 密钥缓存 ---
-
-  /// PBKDF2 派生密钥缓存，以 salt 的 base64 编码为 key
-  /// 密码固定，相同 salt 的密钥可复用，避免重复的 10 次迭代开销
-  /// LRU 上限 100 条（32B × 100 = 3.2KB，可忽略不计）
-  static final Map<String, Uint8List> _keyCache = {};
-  static const int _maxKeyCacheSize = 100;
-
-  static void _addToCache(String key, Uint8List value) {
-    if (_keyCache.length >= _maxKeyCacheSize) {
-      // 删除最久未访问的条目（get 命中会重插到末尾，头部即最旧）
-      _keyCache.remove(_keyCache.keys.first);
-    }
-    _keyCache[key] = value;
-  }
 }
 
 /// 加密文件元信息（代理初始化时一次性读取）
@@ -317,9 +223,13 @@ class EncryptedFileInfo {
   final Uint8List key;
   final int decryptedSize;
 
+  /// v3 文件头记录的媒体扩展名（不再从文件名推断）
+  final String mediaExtension;
+
   const EncryptedFileInfo({
     required this.iv,
     required this.key,
     required this.decryptedSize,
+    required this.mediaExtension,
   });
 }

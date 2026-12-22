@@ -1,4 +1,4 @@
-// test/streaming_proxy_protocol_test.dart — 流式解密代理协议单测（MIME 推断/Range 解析/块缓存 LRU 上限）
+// test/streaming_proxy_protocol_test.dart — 流式解密代理协议单测（v3 头扩展名 MIME / Range 解析 / 块缓存 LRU 上限）
 
 import 'dart:typed_data';
 
@@ -8,15 +8,14 @@ import 'package:sn_player/services/streaming/proxy_protocol.dart';
 import 'package:sn_player/services/streaming/streaming_block_cache.dart';
 
 void main() {
-  group('guessProxyContentType', () {
-    test('按原始文件名扩展名推断 MIME', () {
-      expect(guessProxyContentType('/x/电影.mp4_20260101.enc'), 'video/mp4');
-      expect(guessProxyContentType('/x/clip_20260101.enc'), 'application/octet-stream');
-    });
-
-    test('识别常见容器格式（保留原始扩展名）', () {
-      expect(guessProxyContentType('/x/a.mkv_20260101.enc'), 'video/x-matroska');
-      expect(guessProxyContentType('/x/a.mov_20260101.enc'), 'video/quicktime');
+  group('contentTypeForMediaExtension', () {
+    test('按 v3 文件头记录的扩展名推断 MIME（不从文件名推断）', () {
+      expect(contentTypeForMediaExtension('mp4'), 'video/mp4');
+      expect(contentTypeForMediaExtension('MKV'), 'video/x-matroska');
+      expect(contentTypeForMediaExtension('mov'), 'video/quicktime');
+      expect(contentTypeForMediaExtension('webm'), 'video/webm');
+      expect(
+          contentTypeForMediaExtension('unknown'), 'application/octet-stream');
     });
   });
 
@@ -66,9 +65,8 @@ void main() {
       final b = Uint8List.fromList([2]);
       cache.put(0, a);
       cache.put(1, b);
-      expect(cache.get(0), a); // 0 变为最近使用
+      expect(cache.get(0), a);
       cache.put(2, Uint8List.fromList([3]));
-      // 达到上限前不应淘汰
       expect(cache.get(1), b);
       expect(cache.get(0), a);
       expect(cache.get(2), isNotNull);
@@ -79,7 +77,6 @@ void main() {
       for (int i = 0; i < streamingMaxCacheBlocks; i++) {
         cache.put(i, Uint8List.fromList([i % 256]));
       }
-      // 访问 0 使其成为最近使用，1 成为最旧
       cache.get(0);
       cache.put(9999, Uint8List.fromList([9]));
       expect(cache.get(0), isNotNull);

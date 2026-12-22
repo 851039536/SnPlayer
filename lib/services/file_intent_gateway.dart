@@ -29,8 +29,7 @@ class FileIntentGateway {
       _invoke('openFile', {'path': path});
 
   /// 用第三方应用打开 URL（流式解密代理地址）
-  static Future<void> openUrl(String url) =>
-      _invoke('openUrl', {'url': url});
+  static Future<void> openUrl(String url) => _invoke('openUrl', {'url': url});
 
   /// 打开文件管理器并定位到目录
   static Future<void> openFolder(String path) =>
@@ -66,5 +65,17 @@ class FileIntentGateway {
       throw FileIntentException(e.code, e.message);
     }
   }
-}
 
+  /// 原地覆写已有的字节范围，不截断、不追加；Android 上通过原生
+  /// RandomAccessFile 避免 Dart append 模式在 POSIX 的 O_APPEND 语义。
+  static Future<void> writeFileRange(
+    String path,
+    int offset,
+    Uint8List bytes,
+  ) =>
+      _invoke('writeFileRange', {
+        'path': path,
+        'offset': offset,
+        'bytes': bytes,
+      });
+}

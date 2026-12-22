@@ -1,112 +1,232 @@
-// test/crypto_utils_test.dart — 加密工具契约测试（64B 文件头布局/PBKDF2/CTR 计数器）
+// test/crypto_utils_test.dart — v3 跨语言固定向量（Node 生成）与密码学基础契约测试
 
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sn_player/config/crypto.dart';
 import 'package:sn_player/utils/crypto_utils.dart';
+import 'package:sn_player/utils/enc_v3_format.dart';
+
+Uint8List _hex(String value) {
+  final out = Uint8List(value.length ~/ 2);
+  for (int i = 0; i < out.length; i++) {
+    out[i] = int.parse(value.substring(i * 2, i * 2 + 2), radix: 16);
+  }
+  return out;
+}
+
+String _toHex(List<int> bytes) =>
+    bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
 void main() {
-  group('文件头契约', () {
-    test('buildEncHeader 生成 64B 头：IV 在前 16B、Salt 在 16~31、偏移 32 为版本 0x02、其余全零', () {
-      final iv = Uint8List.fromList(List.generate(16, (i) => i + 1));
-      final salt = Uint8List.fromList(List.generate(16, (i) => i + 101));
+  late Map<String, dynamic> vectors;
 
-      final header = CryptoUtils.buildEncHeader(iv, salt);
-
-      expect(header.length, 64);
-      expect(header.sublist(0, 16), iv);
-      expect(header.sublist(16, 32), salt);
-      expect(header[32], 0x02);
-      expect(header.sublist(33), everyElement(0));
-    });
-
-    test('parseEncHeader 还原 IV/Salt 且为原头部的视图', () {
-      final iv = Uint8List.fromList(List.generate(16, (i) => i + 1));
-      final salt = Uint8List.fromList(List.generate(16, (i) => i + 21));
-      final header = CryptoUtils.buildEncHeader(iv, salt);
-
-      final info = CryptoUtils.parseEncHeader(header, header.length);
-
-      expect(info.iv, iv);
-      expect(info.salt, salt);
-    });
-
-    test('头长度不足或实际读取不足 64B 时抛 FormatException', () {
-      final short = Uint8List(32);
-      expect(
-        () => CryptoUtils.parseEncHeader(short, 32),
-        throwsFormatException,
-      );
-    });
-
-    test('版本号非 0x02 时抛 FormatException', () {
-      final iv = Uint8List(16);
-      final salt = Uint8List(16);
-      final header = CryptoUtils.buildEncHeader(iv, salt);
-      header[versionOffset] = 0x01;
-
-      expect(
-        () => CryptoUtils.parseEncHeader(header, header.length),
-        throwsFormatException,
-      );
-    });
+  setUpAll(() async {
+    final raw = await File('test/fixtures/v3_vectors.json').readAsString();
+    vectors = jsonDecode(raw) as Map<String, dynamic>;
   });
 
-  group('密钥派生与 CTR 计数器', () {
-    test('PBKDF2-HMAC-SHA256 派生 32B 密钥且确定性可复现', () {
-      final password = Uint8List.fromList('SN-Video-Editor-2026-Default-Key!'.codeUnits);
-      final salt = Uint8List.fromList(List.generate(16, (i) => i));
+  for (final label in ['default', 'custom']) {
+    group('跨语言 v3 向量: $label', () {
+      late Map<String, dynamic> v;
 
-      final key1 = CryptoUtils.deriveKeyFromPassword(password, salt);
-      final key2 = CryptoUtils.deriveKeyFromPassword(password, salt);
+      setUp(() {
+        v = vectors[label] as Map<String, dynamic>;
+      });
 
-      expect(key1.length, 32);
-      expect(key1, key2);
-      expect(pbkdf2Iterations, 10);
+      test('固定头字节与 Node 完全一致（大端字段/UTF-8 扩展名/保留区零）', () {
+        final header = EncV3Format.build(
+          plaintextSize: v['plaintextSize'] as int,
+          mediaExtension: v['mediaExtension'] as String,
+          password: v['password'] as String,
+          fileId: _hex(v['fileIdHex'] as String),
+          salt: _hex(v['saltHex'] as String),
+          iv: _hex(v['ivHex'] as String),
+        );
+        expect(header.bytes, base64Decode(v['headerBase64'] as String));
+        expect(_toHex(header.bytes.sublist(0, 512)), v['headerCoreHex']);
+        expect(
+            header.keyMode,
+            (v['keyMode'] as int) == 0
+                ? V3KeyMode.defaultKey
+                : V3KeyMode.password);
+        expect(header.mediaExtension, v['mediaExtension']);
+        expect(header.fileIdHex, v['fileIdHex']);
+      });
+
+      test('PBKDF2-HMAC-SHA256 10 次派生 64 字节且 UTF-8 密码与 Node 一致', () {
+        final keys = EncV3Format.deriveKeys(
+          v['password'] as String,
+          _hex(v['saltHex'] as String),
+        );
+        expect(_toHex(keys.contentKey), v['contentKeyHex']);
+        expect(_toHex(keys.metadataKey), v['metadataKeyHex']);
+        expect(_toHex([...keys.contentKey, ...keys.metadataKey]),
+            v['derivedKey64Hex']);
+        expect(keyLength, 32);
+        expect(derivedKeyMaterialLength, 64);
+        expect(pbkdf2Iterations, 10);
+
+        final passwordBytes =
+            Uint8List.fromList(utf8.encode(v['password'] as String));
+        expect(
+          _toHex(CryptoUtils.deriveKeyFromPassword(
+            passwordBytes,
+            _hex(v['saltHex'] as String),
+            keyLen: 64,
+          )),
+          v['derivedKey64Hex'],
+        );
+      });
+
+      test('初始名称槽 + 下一槽（generation+1）字节与 Node 完全一致', () {
+        final header = EncV3Format.parse(
+          base64Decode(v['headerBase64'] as String),
+          headerSize + (v['plaintextSize'] as int),
+        );
+        final keys = EncV3Format.deriveKeys(
+          v['password'] as String,
+          header.salt,
+        );
+        final initial = EncV3Format.initialMetadataSlots(
+          header.bytes,
+          keys.metadataKey,
+          v['displayName'] as String,
+          v['createdAtMs'] as int,
+          nonce: _hex(v['slot0NonceHex'] as String),
+        );
+        expect(
+            _toHex(initial.slots.sublist(0, metadataSlotSize)), v['slot0Hex']);
+
+        final update = EncV3Format.nextMetadataUpdate(
+          header.bytes,
+          keys.metadataKey,
+          initial.metadata,
+          v['renamedName'] as String,
+          nonce: _hex(v['slot1NonceHex'] as String),
+        );
+        expect(update.slotIndex, 1);
+        expect(update.generation, 2);
+        expect(update.offset, 2304);
+        expect(_toHex(update.bytes), v['slot1Hex']);
+      });
+
+      test('读取槽选择 generation 最大者；损坏新槽回退旧槽；错误密码 GCM 失败', () {
+        final headerBytes = _hex(v['headerCoreHex']!);
+        // headerCoreHex 只有 512 字节，补上 Node 槽内容组成完整头
+        final full = Uint8List(headerSize);
+        full.setRange(0, 512, headerBytes);
+        full.setRange(
+            512, 512 + metadataSlotSize, _hex(v['slot0Hex'] as String));
+        full.setRange(
+            2304, 2304 + metadataSlotSize, _hex(v['slot1Hex'] as String));
+
+        final keys = EncV3Format.deriveKeys(
+          v['password'] as String,
+          _hex(v['saltHex'] as String),
+        );
+        final latest =
+            EncV3Format.readMetadataFromHeader(full, keys.metadataKey);
+        expect(latest, isNotNull);
+        expect(latest!.displayName, v['renamedName']);
+        expect(latest.generation, 2);
+        expect(latest.createdAtMs, v['createdAtMs']);
+
+        // 篡改最新槽的一个密文字节 → GCM 校验失败，回退 generation 1 的旧槽
+        final damaged = Uint8List.fromList(full);
+        damaged[2304 + 20] ^= 0xFF;
+        final older =
+            EncV3Format.readMetadataFromHeader(damaged, keys.metadataKey);
+        expect(older!.displayName, v['displayName']);
+        expect(older.generation, 1);
+
+        // 错误密码的 32B 名称密钥无法通过 GCM
+        final wrongKeys = EncV3Format.deriveKeys(
+          '${v['password']}-wrong',
+          _hex(v['saltHex'] as String),
+        );
+        expect(EncV3Format.readMetadataFromHeader(full, wrongKeys.metadataKey),
+            isNull);
+      });
+
+      test('AES-256-CTR 密文及范围解密与 Node 一致（含计数器进位）', () {
+        final container = base64Decode(v['containerBase64'] as String);
+        final plain = base64Decode(v['plaintextBase64'] as String);
+        final key = _hex(v['contentKeyHex'] as String);
+        final iv = _hex(v['ivHex'] as String);
+
+        final encrypted = Uint8List(plain.length);
+        CryptoUtils.createCtrCipher(key, iv)
+            .processBytes(plain, 0, plain.length, encrypted, 0);
+        expect(encrypted, container.sublist(headerSize));
+
+        final decrypted = Uint8List(plain.length);
+        CryptoUtils.createCtrCipher(key, iv)
+            .processBytes(encrypted, 0, encrypted.length, decrypted, 0);
+        expect(decrypted, plain);
+
+        // 任意非对齐范围的计数器偏移（IV + floor(N/16)）+ 丢弃块内字节
+        for (final start in [0, 15, 16, 31, plain.length - 33]) {
+          const blockSize = aesBlockSize;
+          final aligned = (start ~/ blockSize) * blockSize;
+          final skip = start - aligned;
+          final counter =
+              CryptoUtils.incrementCounter(iv, aligned ~/ blockSize);
+          final length =
+              (plain.length - start) < 33 ? plain.length - start : 33;
+          final src = Uint8List.fromList(
+            container.sublist(
+                headerSize + aligned, headerSize + aligned + skip + length),
+          );
+          final out = Uint8List(src.length);
+          CryptoUtils.createCtrCipher(key, counter)
+              .processBytes(src, 0, src.length, out, 0);
+          expect(out.sublist(skip), plain.sublist(start, start + length));
+        }
+      });
     });
+  }
 
-    test('不同 Salt 派生不同密钥', () {
-      final password = Uint8List.fromList('password'.codeUnits);
-      final saltA = Uint8List(16);
-      final saltB = Uint8List(16)..[0] = 1;
-
+  group('v3 头校验与计数器', () {
+    test('旧 v2 64B 文件不被识别（magic 不匹配），不修改输入', () {
+      final old = Uint8List(64);
+      old[32] = 0x02;
       expect(
-        CryptoUtils.deriveKeyFromPassword(password, saltA),
-        isNot(CryptoUtils.deriveKeyFromPassword(password, saltB)),
+        () => EncV3Format.parse(Uint8List(4096)..setAll(0, old), 4096),
+        throwsA(isA<V3FormatException>()
+            .having((e) => e.code, 'code', 'UNSUPPORTED_FORMAT')),
+      );
+      expect(old[32], 0x02);
+      expect(
+        () => EncV3Format.parse(Uint8List(100), 100),
+        throwsA(isA<V3FormatException>()
+            .having((e) => e.code, 'code', 'FILE_TOO_SHORT')),
       );
     });
 
-    test('incrementCounter 按块序号对大端计数器做加法并进位', () {
-      final iv = Uint8List(16);
-      iv[15] = 0xFF;
-
-      final next = CryptoUtils.incrementCounter(iv, 1);
-      expect(next[14], 1);
-      expect(next[15], 0);
-
-      // 0 或负增量返回 IV 副本
-      final copy = CryptoUtils.incrementCounter(iv, 0);
-      expect(copy, iv);
-      expect(identical(copy, iv), isFalse);
+    test('128 位大端计数器进位与溢出回绕', () {
+      final iv = _hex('00112233445566778899aabbfffffffe');
+      expect(_toHex(CryptoUtils.incrementCounter(iv, 1)),
+          '00112233445566778899aabbffffffff');
+      expect(_toHex(CryptoUtils.incrementCounter(iv, 2)),
+          '00112233445566778899aabc00000000');
+      final allOnes = _hex('ffffffffffffffffffffffffffffffff');
+      expect(_toHex(CryptoUtils.incrementCounter(allOnes, 1)),
+          '00000000000000000000000000000000');
+      expect(CryptoUtils.incrementCounter(iv, 0), iv);
     });
 
-    test('CTR 加解密同一密钥/IV 可往返还原', () {
-      final key = CryptoUtils.deriveKeyFromPassword(
-        Uint8List.fromList('secret'.codeUnits),
-        Uint8List(16),
-      );
-      final iv = Uint8List(16)..[0] = 7;
-      final plain = Uint8List.fromList(List.generate(1000, (i) => i % 251));
-
-      final encrypted = Uint8List(plain.length);
-      CryptoUtils.createCtrCipher(key, iv)
-          .processBytes(plain, 0, plain.length, encrypted, 0);
-      final decrypted = Uint8List(plain.length);
-      CryptoUtils.createCtrCipher(key, iv)
-          .processBytes(encrypted, 0, encrypted.length, decrypted, 0);
-
-      expect(decrypted, plain);
+    test('显示名称校验：NUL/空/UTF-8 超过 1720 字节拒绝', () {
+      expect(() => EncV3Format.validateDisplayName(''),
+          throwsA(isA<V3FormatException>()));
+      expect(() => EncV3Format.validateDisplayName('a\u0000b'),
+          throwsA(isA<V3FormatException>()));
+      final maxName = List.filled(1720, 'a').join();
+      expect(EncV3Format.validateDisplayName(maxName), maxName);
+      expect(() => EncV3Format.validateDisplayName('${maxName}a'),
+          throwsA(isA<V3FormatException>()));
     });
   });
 }

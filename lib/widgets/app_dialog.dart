@@ -33,6 +33,8 @@ class AppDialog {
     String? initialValue,
     String hintText = '',
     int? maxLength,
+    bool obscureText = false,
+    bool trimValue = true,
     Widget Function(BuildContext context, StateSetter setDialogState)? extra,
     required Future<({T? result, String? error})> Function(String value)
         onSubmit,
@@ -53,6 +55,9 @@ class AppDialog {
                   controller: controller,
                   maxLength: maxLength,
                   autofocus: true,
+                  obscureText: obscureText,
+                  enableSuggestions: !obscureText,
+                  autocorrect: !obscureText,
                   decoration: InputDecoration(
                     hintText: hintText,
                     errorText: errorText,
@@ -71,12 +76,13 @@ class AppDialog {
               ),
               FilledButton(
                 onPressed: () async {
-                  final outcome = await onSubmit(controller.text.trim());
+                  final value =
+                      trimValue ? controller.text.trim() : controller.text;
+                  final outcome = await onSubmit(value);
                   if (!ctx.mounted) {
                     return;
                   }
                   if (outcome.error != null) {
-
                     setDialogState(() => errorText = outcome.error);
                     return;
                   }

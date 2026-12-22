@@ -59,7 +59,7 @@ class VideoActionsHandler {
         icon: Icons.open_in_new_rounded,
         label: '第三方播放',
         color: AppColors.warningOf(context),
-        onTap: () => _externalPlay.play(context, video),
+        onTap: () => _externalPlayVideo(context, video, videoProvider),
       ),
       // 解密导出
       ActionSheetItem(
@@ -103,11 +103,37 @@ class VideoActionsHandler {
     ];
   }
 
-  void _playVideo(
+  /// 自定义密码文件在播放/导出/重命名前先输入密码；正确密码通过名称槽 GCM 校验后
+  /// 名称写入本次运行内存缓存并刷新列表显示。
+  Future<bool> _ensureUnlocked(
     BuildContext context,
     VideoItem video,
     VideoListProvider provider,
-  ) {
+  ) async {
+    if (!video.nameLocked) {
+      return true;
+    }
+    final unlocked = await VideoDialogs.showPasswordDialog(
+      context,
+      onSubmit: (password) => provider.unlockVideo(video, password),
+    );
+    if (!unlocked || !context.mounted) {
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _playVideo(
+    BuildContext context,
+    VideoItem video,
+    VideoListProvider provider,
+  ) async {
+    if (!await _ensureUnlocked(context, video, provider)) {
+      return;
+    }
+    if (!context.mounted) {
+      return;
+    }
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -123,14 +149,37 @@ class VideoActionsHandler {
     );
   }
 
+  Future<void> _externalPlayVideo(
+    BuildContext context,
+    VideoItem video,
+    VideoListProvider provider,
+  ) async {
+    if (!await _ensureUnlocked(context, video, provider)) {
+      return;
+    }
+    if (!context.mounted) {
+      return;
+    }
+    await _externalPlay.play(context, video);
+  }
+
   /// 解密导出（确认 → 模态进度对话框 → 结果 SnackBar）
   Future<void> _decryptVideo(
     BuildContext context,
     VideoItem video,
     VideoListProvider provider,
   ) async {
-    final confirmed = await VideoDialogs.showDecryptConfirm(context, video.displayName);
-    if (confirmed != true || !context.mounted) { return; }
+    if (!await _ensureUnlocked(context, video, provider)) {
+      return;
+    }
+    if (!context.mounted) {
+      return;
+    }
+    final confirmed =
+        await VideoDialogs.showDecryptConfirm(context, video.displayName);
+    if (confirmed != true || !context.mounted) {
+      return;
+    }
 
     final success = await CryptoProgressDialog.run(
       context,
@@ -142,8 +191,7 @@ class VideoActionsHandler {
     );
 
     if (context.mounted) {
-      AppSnackBar.show(context, success ? '导出成功' : '导出失败',
-          isError: !success);
+      AppSnackBar.show(context, success ? '导出成功' : '导出失败', isError: !success);
     }
   }
 
@@ -152,7 +200,14 @@ class VideoActionsHandler {
     VideoItem video,
     VideoListProvider provider,
   ) async {
-    final newName = await VideoDialogs.showRenameDialog(context, video.displayName);
+    if (!await _ensureUnlocked(context, video, provider)) {
+      return;
+    }
+    if (!context.mounted) {
+      return;
+    }
+    final newName =
+        await VideoDialogs.showRenameDialog(context, video.displayName);
 
     if (newName != null && FileUtils.isValidFileName(newName)) {
       final success = await provider.renameVideo(video, newName);
@@ -196,7 +251,8 @@ class VideoActionsHandler {
     try {
       await FileIntentGateway.openFolder(video.parentPath);
     } on FileIntentException catch (e) {
-      debugPrint('[SnPlayer] VideoActionsHandler._openStoragePath: code=${e.code}, msg=${e.message}');
+      debugPrint(
+          '[SnPlayer] VideoActionsHandler._openStoragePath: code=${e.code}, msg=${e.message}');
       if (context.mounted) {
         final msg = switch (e.code) {
           'NO_FILE_MANAGER' => '未找到文件管理器',
@@ -215,7 +271,8 @@ class VideoActionsHandler {
     VideoItem video,
     VideoListProvider provider,
   ) async {
-    final confirmed = await VideoDialogs.showDeleteConfirm(context, video.displayName);
+    final confirmed =
+        await VideoDialogs.showDeleteConfirm(context, video.displayName);
 
     if (confirmed == true) {
       final success = await provider.deleteVideo(video);

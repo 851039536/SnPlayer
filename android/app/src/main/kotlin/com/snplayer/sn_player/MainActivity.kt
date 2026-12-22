@@ -14,6 +14,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.Result
 import java.io.File
+import java.io.RandomAccessFile
 
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.snplayer.sn_player/file"
@@ -104,6 +105,27 @@ class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 getVideoMetadata(path, result)
+            } else if (call.method == "writeFileRange") {
+                val path = call.argument<String>("path")
+                val offset = call.argument<Number>("offset")?.toLong()
+                val bytes = call.argument<ByteArray>("bytes")
+                if (path == null || offset == null || bytes == null) {
+                    result.error("INVALID_ARGS", "path/offset/bytes required", null)
+                    return@setMethodCallHandler
+                }
+                try {
+                    RandomAccessFile(path, "rw").use { raf ->
+                        if (offset < 0 || offset + bytes.size > raf.length()) {
+                            throw IllegalArgumentException("write range outside file")
+                        }
+                        raf.seek(offset)
+                        raf.write(bytes)
+                        raf.fd.sync()
+                    }
+                    result.success(null)
+                } catch (e: Exception) {
+                    result.error("WRITE_FAILED", e.message, null)
+                }
             } else {
                 result.notImplemented()
             }

@@ -60,7 +60,7 @@ class ThumbnailLoader extends ChangeNotifier {
 
     final cacheDir = await PathProviderService.getThumbCacheDir();
     final videosWithoutCache =
-        videos.where((v) => v.thumbCachePath == null).toList();
+        videos.where((v) => v.thumbCachePath == null && !v.nameLocked).toList();
 
     for (int i = 0; i < videosWithoutCache.length; i += thumbnailBatchSize) {
       if (_token.isCancelled) {
@@ -77,7 +77,7 @@ class ThumbnailLoader extends ChangeNotifier {
 
             // 收集缺失 .tenc 的视频，稍后后台逐条生成
             if (video.thumbCachePath == null &&
-                !await ThumbnailService.hasEncryptedThumb(video.thumbPath)) {
+                !await ThumbnailService.hasSavedThumb(video.thumbPath)) {
               _missing.add(video);
             }
           } catch (e) {
@@ -149,7 +149,7 @@ class ThumbnailLoader extends ChangeNotifier {
         break;
       }
       final video = visibleVideos[i];
-      if (video.thumbCachePath != null) {
+      if (video.thumbCachePath != null || video.nameLocked) {
         continue;
       }
 
@@ -203,6 +203,9 @@ class ThumbnailLoader extends ChangeNotifier {
     VideoItem video,
     String cacheDir,
   ) {
+    if (video.nameLocked) {
+      return Future.value(null);
+    }
     // 已就绪：直接返回
     if (video.thumbCachePath != null) {
       return Future.value(video.thumbCachePath);
@@ -213,7 +216,7 @@ class ThumbnailLoader extends ChangeNotifier {
     }
 
     return Future.any([
-      ThumbnailService.decryptThumbnailToCache(
+      ThumbnailService.materializeThumbnailToCache(
         video.id,
         video.thumbPath,
         cacheDir,
@@ -249,7 +252,9 @@ class ThumbnailLoader extends ChangeNotifier {
         }
 
         // 可见区加载可能已就绪或正在解密同一视频：跳过，避免重复重解密
-        if (video.thumbCachePath != null || !_inFlight.add(video.id)) {
+        if (video.nameLocked ||
+            video.thumbCachePath != null ||
+            !_inFlight.add(video.id)) {
           completedCount++;
           continue;
         }
@@ -281,7 +286,8 @@ class ThumbnailLoader extends ChangeNotifier {
     } finally {
       _missing.clear();
       _isBackgroundGenRunning = false;
-      debugPrint('[SnPlayer] ThumbnailLoader: 后台缩略图生成队列完成（共 $completedCount 张）');
+      debugPrint(
+          '[SnPlayer] ThumbnailLoader: 后台缩略图生成队列完成（共 $completedCount 张）');
       _notify();
     }
   }

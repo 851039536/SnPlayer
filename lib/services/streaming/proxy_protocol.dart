@@ -1,10 +1,6 @@
-// lib/services/streaming/proxy_protocol.dart — 流式解密代理协议工具（Content-Type 推断 / Range 解析 / 公共响应头）
+// lib/services/streaming/proxy_protocol.dart — 流式解密代理协议工具（v3 媒体扩展名 → MIME / Range 解析 / 公共响应头）
 
 import 'dart:io';
-
-import 'package:path/path.dart' as p;
-
-import '../../utils/encrypted_file_naming.dart';
 
 /// HTTP Range 解析结果（闭区间 `[start, end]`）
 class HttpByteRange {
@@ -14,24 +10,28 @@ class HttpByteRange {
   const HttpByteRange(this.start, this.end);
 }
 
-/// 根据加密文件名推断 MIME 类型
+/// 根据 v3 文件头记录的媒体扩展名推断 MIME 类型
 ///
-/// 加密文件名格式：原始名称_yyyyMMdd.enc，从原始名称的扩展名推断视频格式。
-String guessProxyContentType(String encPath) {
-  final originalName = EncryptedFileNaming.originalNameOf(p.basename(encPath));
-  final ext = p.extension(originalName).toLowerCase();
+/// 不再从磁盘文件名推断：磁盘名是随机 `sn3_<hex>.enc`，承载扩展名的是文件头。
+String contentTypeForMediaExtension(String mediaExtension) {
+  final ext = mediaExtension.toLowerCase();
 
   const mimeMap = {
-    '.mp4': 'video/mp4',
-    '.m4v': 'video/x-m4v',
-    '.mkv': 'video/x-matroska',
-    '.avi': 'video/x-msvideo',
-    '.mov': 'video/quicktime',
-    '.flv': 'video/x-flv',
-    '.wmv': 'video/x-ms-wmv',
-    '.webm': 'video/webm',
-    '.3gp': 'video/3gpp',
-    '.ts': 'video/mp2t',
+    'mp4': 'video/mp4',
+    'm4v': 'video/x-m4v',
+    'mkv': 'video/x-matroska',
+    'avi': 'video/x-msvideo',
+    'mov': 'video/quicktime',
+    'flv': 'video/x-flv',
+    'wmv': 'video/x-ms-wmv',
+    'webm': 'video/webm',
+    '3gp': 'video/3gpp',
+    'ts': 'video/mp2t',
+    'm2ts': 'video/mp2t',
+    'mts': 'video/mp2t',
+    'mpg': 'video/mpeg',
+    'mpeg': 'video/mpeg',
+    'ogv': 'video/ogg',
   };
 
   return mimeMap[ext] ?? 'application/octet-stream';
