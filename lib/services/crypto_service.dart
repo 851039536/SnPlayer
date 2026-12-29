@@ -3,8 +3,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../config/crypto.dart';
@@ -15,7 +15,16 @@ import '../utils/temp_file_names.dart';
 import 'crypto_isolate_runner.dart';
 import 'parallel_crypto_scheduler.dart';
 import 'path_provider_service.dart';
+import 'temp_file_sweeper.dart';
 import 'v3_header_reader.dart';
+
+/// 一次性 Worker 执行器签名（默认 [CryptoIsolateRunner.run]）
+typedef CryptoWorkerRunner = Future<void> Function({
+  required Map<String, dynamic> message,
+  required Duration timeout,
+  required String timeoutMessage,
+  void Function(double value)? onProgress,
+});
 
 /// SN v3 加密文件加解密核心服务
 ///
@@ -29,6 +38,12 @@ class CryptoService {
 
   /// 部分解密超时（30 秒），30MB 部分解密通常 1-3 秒内完成
   static const Duration _partialTimeout = Duration(seconds: 30);
+
+  /// 仅测试用：替换 Worker 执行器，便于确定性注入失败/超时/错误产物
+  ///
+  /// 生产代码保持 null；测试结束后应恢复为 null。
+  @visibleForTesting
+  static CryptoWorkerRunner? debugWorkerRunner;
 
   /// 加密文件为 v3：写完整 4096 字节头（含初始名称槽）后写内容密文
   ///
@@ -48,7 +63,9 @@ class CryptoService {
     int? createdAtMs,
     Uint8List? metadataNonce,
   }) async {
-    final fileSize = await File(inputPath).length();
+    // 以开始时的源文件快照为唯一长度依据；处理后再校验源未变化、产物长度精确
+    final sourceStat = await _snapshotSource(inputPath);
+    final fileSize = sourceStat.size;
     final header = EncV3Format.build(
       plaintextSize: fileSize,
       mediaExtension: mediaExtension ?? _extensionOf(inputPath),
@@ -58,6 +75,7 @@ class CryptoService {
       iv: iv,
     );
     final keys = EncV3Format.deriveKeys(password, header.salt);
+    var started = false;
     try {
       final initial = EncV3Format.initialMetadataSlots(
         header.bytes,
@@ -74,6 +92,7 @@ class CryptoService {
         initial.slots,
       );
 
+      started = true;
       if (fileSize >= parallelDecryptMinFileSize) {
         await ParallelCryptoScheduler.run(
           isEncrypt: true,
@@ -94,11 +113,23 @@ class CryptoService {
             'keyBase64': base64.encode(keys.contentKey),
             'ivBase64': base64.encode(header.iv),
             'headerBase64': base64.encode(headerBytes),
+            'plaintextSize': fileSize,
           },
           timeout: _isolateTimeout,
           onProgress: onProgress,
         );
       }
+      await _verifyProducedFile(
+        outputPath,
+        expectedSize: headerSize + fileSize,
+        label: '加密',
+      );
+      await _verifySourceUnchanged(inputPath, sourceStat);
+    } catch (e) {
+      if (started) {
+        await _deleteQuietly(outputPath);
+      }
+      rethrow;
     } finally {
       keys.clear();
     }
@@ -114,30 +145,54 @@ class CryptoService {
     void Function(double)? onProgress,
     String? password,
   }) async {
+    final sourceStat = await _snapshotSource(inputPath);
     final info = await getEncryptedFileInfo(inputPath, password: password);
-    if (info.decryptedSize >= parallelDecryptMinFileSize) {
-      await ParallelCryptoScheduler.run(
-        isEncrypt: false,
-        inputPath: inputPath,
-        outputPath: outputPath,
-        key: info.key,
-        iv: info.iv,
-        header: null,
-        dataSize: info.decryptedSize,
-        onProgress: onProgress,
+    final expectedEncryptedSize = headerSize + info.decryptedSize;
+    if (sourceStat.size != expectedEncryptedSize) {
+      throw StateError(
+        '加密文件长度与头部不一致：期望 $expectedEncryptedSize 字节，'
+        '实际 ${sourceStat.size} 字节',
       );
-    } else {
-      await _spawnAndManageIsolate(
-        message: {
-          'command': 'decrypt',
-          'inputPath': inputPath,
-          'outputPath': outputPath,
-          'keyBase64': base64.encode(info.key),
-          'ivBase64': base64.encode(info.iv),
-        },
-        timeout: _isolateTimeout,
-        onProgress: onProgress,
+    }
+    var started = false;
+    try {
+      started = true;
+      if (info.decryptedSize >= parallelDecryptMinFileSize) {
+        await ParallelCryptoScheduler.run(
+          isEncrypt: false,
+          inputPath: inputPath,
+          outputPath: outputPath,
+          key: info.key,
+          iv: info.iv,
+          header: null,
+          dataSize: info.decryptedSize,
+          onProgress: onProgress,
+        );
+      } else {
+        await _spawnAndManageIsolate(
+          message: {
+            'command': 'decrypt',
+            'inputPath': inputPath,
+            'outputPath': outputPath,
+            'keyBase64': base64.encode(info.key),
+            'ivBase64': base64.encode(info.iv),
+            'plaintextSize': info.decryptedSize,
+          },
+          timeout: _isolateTimeout,
+          onProgress: onProgress,
+        );
+      }
+      await _verifyProducedFile(
+        outputPath,
+        expectedSize: info.decryptedSize,
+        label: '解密',
       );
+      await _verifySourceUnchanged(inputPath, sourceStat);
+    } catch (e) {
+      if (started) {
+        await _deleteQuietly(outputPath);
+      }
+      rethrow;
     }
   }
 
@@ -155,26 +210,24 @@ class CryptoService {
       throw ArgumentError.value(maxBytes, 'maxBytes', '必须为正数');
     }
     final tempPath = TempFileNames.thumbPartial(cacheDir, videoId);
-    await Directory(cacheDir).create(recursive: true);
-
-    final info = await getEncryptedFileInfo(encPath, password: password);
-    if (info.decryptedSize == 0) {
-      await File(tempPath).writeAsBytes(const [], flush: true);
+    ActiveTempRegistry.markActive(tempPath);
+    try {
+      await _writePartialPlaintext(
+        encPath,
+        cacheDir,
+        tempPath,
+        maxBytes: maxBytes,
+        password: password,
+      );
       return tempPath;
+    } catch (e) {
+      // 任何失败/超时/异常都不留下半成品临时文件
+      await _deleteQuietly(tempPath);
+      rethrow;
+    } finally {
+      // 返回值交给调用方后不再由本方法管理；托管式 API 会持有到 action 结束。
+      ActiveTempRegistry.unmarkActive(tempPath);
     }
-    final limit = maxBytes < info.decryptedSize ? maxBytes : info.decryptedSize;
-    await _spawnAndManageIsolate(
-      message: {
-        'command': 'decrypt_partial',
-        'inputPath': encPath,
-        'outputPath': tempPath,
-        'keyBase64': base64.encode(info.key),
-        'ivBase64': base64.encode(info.iv),
-        'maxBytes': limit,
-      },
-      timeout: _partialTimeout,
-    );
-    return tempPath;
   }
 
   /// 部分解密到临时文件并托管其生命周期：回调结束后自动删除临时文件
@@ -188,25 +241,71 @@ class CryptoService {
     String? password,
   }) async {
     final cacheDir = await PathProviderService.getCacheDir();
-    String? tempPath;
+    final tempPath = TempFileNames.thumbPartial(cacheDir, videoId);
+    // 从写入开始到 action 结束删除前都持有在途标记：用户清缓存或启动清扫
+    // 都不得删除回调仍在读取的明文片段。
+    ActiveTempRegistry.markActive(tempPath);
     try {
-      tempPath = await decryptToTempPartial(
+      await _writePartialPlaintext(
         encPath,
         cacheDir,
-        videoId,
+        tempPath,
         maxBytes: maxBytes,
         password: password,
       );
       return await action(tempPath);
     } finally {
-      if (tempPath != null) {
-        try {
-          await File(tempPath).delete();
-        } catch (_) {
-          // 临时文件可能已被并发流程清理，忽略
-        }
+      try {
+        await File(tempPath).delete();
+      } catch (_) {
+        // 临时文件可能已被删除，忽略
       }
+      ActiveTempRegistry.unmarkActive(tempPath);
     }
+  }
+
+  /// 把前 N MB 明文写入指定临时路径；成功返回后文件由调用方清理
+  static Future<void> _writePartialPlaintext(
+    String encPath,
+    String cacheDir,
+    String tempPath, {
+    required int maxBytes,
+    String? password,
+  }) async {
+    if (maxBytes <= 0) {
+      throw ArgumentError.value(maxBytes, 'maxBytes', '必须为正数');
+    }
+    await Directory(cacheDir).create(recursive: true);
+    final sourceStat = await _snapshotSource(encPath);
+    final info = await getEncryptedFileInfo(encPath, password: password);
+    final expectedEncryptedSize = headerSize + info.decryptedSize;
+    if (sourceStat.size != expectedEncryptedSize) {
+      throw StateError(
+        '加密文件长度与头部不一致：期望 $expectedEncryptedSize 字节，'
+        '实际 ${sourceStat.size} 字节',
+      );
+    }
+    if (info.decryptedSize == 0) {
+      await File(tempPath).writeAsBytes(const [], flush: true);
+      await _verifySourceUnchanged(encPath, sourceStat);
+      return;
+    }
+    final limit =
+        maxBytes < info.decryptedSize ? maxBytes : info.decryptedSize;
+    await _spawnAndManageIsolate(
+      message: {
+        'command': 'decrypt_partial',
+        'inputPath': encPath,
+        'outputPath': tempPath,
+        'keyBase64': base64.encode(info.key),
+        'ivBase64': base64.encode(info.iv),
+        'maxBytes': limit,
+        'plaintextSize': info.decryptedSize,
+      },
+      timeout: _partialTimeout,
+    );
+    await _verifyProducedFile(tempPath, expectedSize: limit, label: '部分解密');
+    await _verifySourceUnchanged(encPath, sourceStat);
   }
 
   /// 读取 v3 文件头并返回内容 IV、密钥与明文长度
@@ -241,13 +340,72 @@ class CryptoService {
     required Duration timeout,
     void Function(double)? onProgress,
   }) {
-    return CryptoIsolateRunner.run(
+    final runner = debugWorkerRunner ?? CryptoIsolateRunner.run;
+    return runner(
       message: message,
       timeout: timeout,
       timeoutMessage:
           'Isolate ${message['command']} 操作超时 (${timeout.inSeconds}s): ${message['inputPath']}',
       onProgress: onProgress,
     );
+  }
+
+  /// 读取源文件快照（存在且为普通文件），缺失/非文件保持抛错
+  static Future<FileStat> _snapshotSource(String path) async {
+    final stat = await File(path).stat();
+    if (stat.type == FileSystemEntityType.notFound) {
+      throw FileSystemException('源文件不存在', path);
+    }
+    if (stat.type != FileSystemEntityType.file) {
+      throw FileSystemException('源路径不是普通文件', path);
+    }
+    return stat;
+  }
+
+  /// 校验源文件在处理期间未被修改（大小与修改时间均须一致）
+  static Future<void> _verifySourceUnchanged(
+    String path,
+    FileStat before,
+  ) async {
+    final FileStat after;
+    try {
+      after = await File(path).stat();
+    } catch (e) {
+      throw StateError('无法校验源文件状态：$e');
+    }
+    if (after.type != before.type ||
+        after.size != before.size ||
+        after.modified != before.modified) {
+      throw StateError(
+        '源文件在加解密期间发生变化（大小或修改时间不一致），已中止并清理产物',
+      );
+    }
+  }
+
+  /// 校验产物存在且字节数精确等于预期
+  static Future<void> _verifyProducedFile(
+    String path, {
+    required int expectedSize,
+    required String label,
+  }) async {
+    final stat = await File(path).stat();
+    if (stat.type != FileSystemEntityType.file) {
+      throw StateError('$label 产物不存在：$path');
+    }
+    if (stat.size != expectedSize) {
+      throw StateError(
+        '$label 产物大小异常：期望 $expectedSize 字节，实际 ${stat.size} 字节',
+      );
+    }
+  }
+
+  /// 静默删除失败产物
+  static Future<void> _deleteQuietly(String path) async {
+    try {
+      await File(path).delete();
+    } catch (_) {
+      // 产物可能尚未创建或已被清理
+    }
   }
 }
 

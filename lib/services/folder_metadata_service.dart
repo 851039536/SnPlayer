@@ -1,4 +1,4 @@
-// lib/services/folder_metadata_service.dart — 文件夹元数据服务（.folders.json 读写/事务队列/创建删除，物理目录与元数据保持一致）
+// lib/services/folder_metadata_service.dart — 文件夹元数据服务（.folders.json 事务队列/严格一致的创建与删除，物理目录与元数据保持一致）
 
 import 'dart:async';
 import 'dart:convert';
@@ -12,15 +12,38 @@ import '../config/storage.dart';
 import '../models/video_folder.dart';
 import '../utils/file_utils.dart';
 import 'atomic_file_writer.dart';
+import 'folder_coordinator.dart';
 import 'path_provider_service.dart';
 
-/// 文件夹元数据服务
+/// 文件夹元数据瞬态读取失败（IO 错误或损坏后备份失败）
+///
+/// 与「文件不存在」（返回空表）和「内容损坏但已成功备份」（返回空表）区分：
+/// 抛出该异常时调用方不得继续执行「读-改-写」，避免用空表覆盖磁盘上的原始数据。
+class FolderMetadataReadException implements Exception {
+  final String message;
+  final Object? cause;
+
+  const FolderMetadataReadException(this.message, [this.cause]);
+
+  @override
+  String toString() => cause == null ? message : '$message: $cause';
+}
 
 /// 文件夹元数据服务
 ///
 /// 负责 .folders.json 的读写、串行事务队列，以及"物理目录 + 元数据"一致性。
+/// 删除文件夹先向 [FolderCoordinator] 取得独占删除租约（存在活动写入租约时立即
+/// 返回 notEmpty），并在租约内完成「元数据保存 → 物理目录复检 → 删除 → 失败回滚」。
 class FolderMetadataService {
   FolderMetadataService._();
+
+  /// 测试钩子：元数据已保存、物理复检前调用（模拟并发写入/删除失败）
+  @visibleForTesting
+  static Future<void> Function(Directory folderDir)? debugBeforePhysicalRecheck;
+
+  /// 测试钩子：物理复检通过、真正删除目录前调用
+  @visibleForTesting
+  static Future<void> Function(Directory folderDir)? debugBeforeFolderDelete;
 
   /// 元数据变更串行队列（互斥锁）
   ///
@@ -43,30 +66,108 @@ class FolderMetadataService {
 
   /// 读取 .folders.json
   ///
-  /// 文件不存在返回空列表；解析失败（损坏）时先备份为 .folders.json.bak
-  /// 再返回空列表，避免后续 load-改-存流程用空数据覆盖掉可恢复的原始内容。
+  /// - 文件不存在：返回空列表（可安全写入新文件）
+  /// - 内容损坏（非 UTF-8 / JSON 解析失败 / 顶层非数组 / 记录解析抛错）：
+  ///   先把原文件原子改名为唯一 `.corrupt.bak` 备份，再以空表继续
+  /// - 瞬态 IO 失败或损坏备份失败：抛 [FolderMetadataReadException]，不返回可写空表，
+  ///   下一次读取可重试；调用方（事务队列）不会用空表覆盖磁盘数据
   static Future<List<VideoFolder>> loadFolders() async {
     final lockDir = await PathProviderService.getLockVideoDir();
     final file = File(p.join(lockDir, foldersJsonFileName));
 
-    if (!await file.exists()) {
+    // 元数据路径必须是普通文件：不存在 → 空表；被同名目录/其它实体占据 → 视为
+    // 读取失败（绝不能当成"缺失"返回可写空表并覆盖/绕过原数据）
+    final FileSystemEntityType type;
+    try {
+      type = await FileSystemEntity.type(file.path);
+    } catch (e) {
+      throw FolderMetadataReadException('无法检查文件夹元数据路径', e);
+    }
+    if (type == FileSystemEntityType.notFound) {
       return [];
+    }
+    if (type != FileSystemEntityType.file) {
+      throw const FolderMetadataReadException('文件夹元数据路径不是普通文件');
     }
 
+    final List<int> bytes;
     try {
-      final content = await file.readAsString();
-      final List<dynamic> jsonList = json.decode(content);
-      return jsonList.map((j) => VideoFolder.fromJson(j)).toList();
-    } catch (e) {
-      debugPrint('[SnPlayer] FolderMetadataService.loadFolders: 元数据损坏，备份后重置: $e');
-      // 备份损坏文件供人工恢复，避免被后续保存静默覆盖
+      bytes = await file.readAsBytes();
+    } on FileSystemException catch (e) {
+      FileSystemEntityType after;
       try {
-        await file.rename('${file.path}.bak');
+        after = await FileSystemEntity.type(file.path);
       } catch (e2) {
-        debugPrint('[SnPlayer] FolderMetadataService.loadFolders: 备份失败: $e2');
+        throw FolderMetadataReadException('读取文件夹元数据失败', e2);
       }
-      return [];
+      if (after == FileSystemEntityType.notFound) {
+        return [];
+      }
+      throw FolderMetadataReadException('读取文件夹元数据失败', e);
+    } catch (e) {
+      throw FolderMetadataReadException('读取文件夹元数据失败', e);
     }
+
+    final String content;
+    try {
+      content = utf8.decode(bytes);
+    } on FormatException catch (e) {
+      return _recoverCorrupt(file, '不是有效 UTF-8: $e');
+    }
+
+    final dynamic decoded;
+    try {
+      decoded = json.decode(content);
+    } catch (e) {
+      return _recoverCorrupt(file, 'JSON 解析失败: $e');
+    }
+    if (decoded is! List) {
+      return _recoverCorrupt(file, '顶层不是 JSON 数组');
+    }
+    try {
+      return decoded
+          .map<VideoFolder>(
+            (j) => VideoFolder.fromJson(j as Map<String, dynamic>),
+          )
+          .toList();
+    } catch (e) {
+      return _recoverCorrupt(file, '记录解析失败: $e');
+    }
+  }
+
+  /// 损坏文件先改名为唯一备份再返回空表；备份失败则拒绝继续（不覆盖原文件）
+  static Future<List<VideoFolder>> _recoverCorrupt(
+    File file,
+    String reason,
+  ) async {
+    final backupPath = await _backupCorruptFile(file, reason);
+    debugPrint('[SnPlayer] FolderMetadataService.loadFolders: '
+        '元数据损坏（$reason），已备份为 $backupPath');
+    return [];
+  }
+
+  static Future<String> _backupCorruptFile(File file, String reason) async {
+    final micros = DateTime.now().microsecondsSinceEpoch;
+    final backupPath = '${file.path}.$micros.corrupt.bak';
+    try {
+      await file.rename(backupPath);
+    } on FileSystemException catch (e) {
+      bool exists;
+      try {
+        exists = await file.exists();
+      } catch (_) {
+        exists = true;
+      }
+      if (!exists) {
+        // 读取后、备份前文件被外部删除：无需备份，空表可写
+        return backupPath;
+      }
+      throw FolderMetadataReadException(
+        '文件夹元数据损坏（$reason）且备份失败，拒绝覆盖原文件',
+        e,
+      );
+    }
+    return backupPath;
   }
 
   /// 保存 .folders.json
@@ -100,7 +201,9 @@ class FolderMetadataService {
       try {
         final folders = await loadFolders();
         final shouldSave = await mutator(folders);
-        if (!shouldSave) { return false; }
+        if (!shouldSave) {
+          return false;
+        }
         return await saveFolders(folders);
       } catch (e) {
         debugPrint('[SnPlayer] FolderMetadataService.mutateFolders: $e');
@@ -110,20 +213,23 @@ class FolderMetadataService {
   }
 
   /// 创建文件夹（物理目录 + 元数据）
+  ///
+  /// 物理目录创建后任一步失败（含元数据读取瞬态失败、保存失败）都会回滚删除刚创建
+  /// 的空目录，避免重启后出现"元数据里没有、磁盘上残留"的孤儿文件夹。
   static Future<VideoFolder?> createFolder(
     String displayName,
     String color,
-  ) async {
+  ) {
     return _runExclusive(() async {
+      Directory? folderDir;
       try {
         final now = DateTime.now();
         final timestamp = FileUtils.formatCompactDateTime(now);
         final uuid = _generateShortUuid();
         final folderName = 'folder_${timestamp}_$uuid';
 
-        // 创建物理目录
         final lockDir = await PathProviderService.getLockVideoDir();
-        final folderDir = Directory(p.join(lockDir, folderName));
+        folderDir = Directory(p.join(lockDir, folderName));
         await folderDir.create();
 
         final folder = VideoFolder(
@@ -131,24 +237,19 @@ class FolderMetadataService {
           displayName: displayName,
           color: color,
         );
-
-        // 更新元数据；保存失败则回滚刚创建的物理目录，避免磁盘元数据与
-        // 内存状态分叉（否则重启后该文件夹会"消失"但空目录残留）
         final folders = await loadFolders();
         folders.add(folder);
         final saved = await saveFolders(folders);
         if (!saved) {
-          try {
-            await folderDir.delete();
-          } catch (_) {
-            // 回滚删除失败：留下空目录，无元数据不显示为标签，不影响正确性
-          }
+          await _deleteEmptyDirectoryQuietly(folderDir);
           return null;
         }
-
         return folder;
       } catch (e) {
         debugPrint('[SnPlayer] FolderMetadataService.createFolder: $e');
+        if (folderDir != null) {
+          await _deleteEmptyDirectoryQuietly(folderDir);
+        }
         return null;
       }
     });
@@ -156,66 +257,128 @@ class FolderMetadataService {
 
   /// 删除文件夹（物理目录 + 元数据）
   ///
-  /// 返回具体结果而非 bool，便于 UI 区分"非空拒删"与"保存失败"。
+  /// 返回具体结果而非 bool，便于 UI 区分"非空拒删"与"失败"。
+  /// - 有活动写入租约（导入/工具/移动进行中）：立即返回 [DeleteFolderResult.notEmpty]，
+  ///   不等待分钟级加密/转码
+  /// - 删除租约内完成元数据保存与物理目录确认；物理删除或复检失败时回滚元数据并
+  ///   返回失败（[DeleteFolderResult.saveFailed] / [DeleteFolderResult.notEmpty]），
+  ///   绝不把失败报告为成功
   static Future<DeleteFolderResult> deleteFolder(String folderName) async {
-    return _runExclusive(() async {
-      try {
-        final lockDir = await PathProviderService.getLockVideoDir();
-        final folderDir = Directory(p.join(lockDir, folderName));
+    final FolderDeleteLease? lease;
+    try {
+      lease = await FolderCoordinator.tryAcquireDeleteLease(folderName);
+    } catch (e) {
+      debugPrint('[SnPlayer] FolderMetadataService.deleteFolder: $e');
+      return DeleteFolderResult.saveFailed;
+    }
+    if (lease == null) {
+      return DeleteFolderResult.notEmpty;
+    }
+    try {
+      return await _runExclusive(() => _deleteFolderLocked(folderName));
+    } catch (e) {
+      debugPrint('[SnPlayer] FolderMetadataService.deleteFolder: $e');
+      return DeleteFolderResult.saveFailed;
+    } finally {
+      lease.release();
+    }
+  }
 
-        final exists = await folderDir.exists();
-        if (exists) {
-          // 检查文件夹是否为空（非空拒绝，防止误删其中的视频）
-          final contents = await folderDir.list().toList();
-          if (contents.isNotEmpty) {
-            return DeleteFolderResult.notEmpty;
-          }
-        }
+  /// 在删除租约 + 元数据事务队列内执行的删除流程
+  static Future<DeleteFolderResult> _deleteFolderLocked(
+    String folderName,
+  ) async {
+    final lockDir = await PathProviderService.getLockVideoDir();
+    final folderDir = Directory(p.join(lockDir, folderName));
 
-        // 先持久化元数据：保存失败则不删物理目录，保持内存与磁盘一致
-        final folders = await loadFolders();
-        final removed = folders.indexWhere((f) => f.name == folderName);
+    final exists = await folderDir.exists();
+    if (exists) {
+      final initialContents = await folderDir.list().toList();
+      if (initialContents.isNotEmpty) {
+        return DeleteFolderResult.notEmpty;
+      }
+    }
 
-        // 元数据与磁盘均无此文件夹
-        if (!exists && removed == -1) {
-          return DeleteFolderResult.notFound;
-        }
-
-        // 保留原条目以便复检失败时原样回滚（不丢失显示名与颜色）
-        final removedFolder = removed == -1 ? null : folders[removed];
-        folders.removeWhere((f) => f.name == folderName);
-
-        final saved = await saveFolders(folders);
-        if (!saved) {
-          return DeleteFolderResult.saveFailed;
-        }
-
-        // 元数据已落盘，再删空物理目录（失败仅残留空目录，无碍正确性）
-        if (exists) {
-          // 删除前复检：若期间有视频被移入，则回滚元数据并报非空，
-          // 避免标签消失却留下无法访问的孤儿视频
-          final recheck = await folderDir.list().toList();
-          if (recheck.isNotEmpty) {
-            if (removedFolder != null) {
-              folders.add(removedFolder);
-              await saveFolders(folders);
-            }
-            return DeleteFolderResult.notEmpty;
-          }
-          try {
-            await folderDir.delete();
-          } catch (e) {
-            debugPrint(
-                '[SnPlayer] FolderMetadataService.deleteFolder: 删除物理目录失败: $e');
-          }
-        }
-
-        return DeleteFolderResult.success;
-      } catch (e) {
-        debugPrint('[SnPlayer] FolderMetadataService.deleteFolder: $e');
+    final folders = await loadFolders();
+    final removedIndex = folders.indexWhere((f) => f.name == folderName);
+    // 元数据与磁盘均无此文件夹
+    if (!exists && removedIndex == -1) {
+      return DeleteFolderResult.notFound;
+    }
+    // 保留原始元数据顺序，物理删除/复检失败时原样回滚（不丢显示名与颜色）
+    final originalFolders = List<VideoFolder>.of(folders);
+    final hadMetadata = removedIndex != -1;
+    if (hadMetadata) {
+      folders.removeAt(removedIndex);
+      // 先持久化元数据：保存失败则不动物理目录
+      final saved = await saveFolders(folders);
+      if (!saved) {
         return DeleteFolderResult.saveFailed;
       }
-    });
+    }
+
+    // 仅元数据条目（物理目录已不存在）：元数据保存成功即完成
+    if (!exists) {
+      return DeleteFolderResult.success;
+    }
+
+    try {
+      final beforeRecheck = debugBeforePhysicalRecheck;
+      if (beforeRecheck != null) {
+        await beforeRecheck(folderDir);
+      }
+      // 删除前复检：若期间有文件被移入/写入，回滚元数据并报非空
+      final recheck = await folderDir.list().toList();
+      if (recheck.isNotEmpty) {
+        if (hadMetadata) {
+          final restored = await _restoreFolders(originalFolders);
+          if (!restored) {
+            debugPrint('[SnPlayer] FolderMetadataService.deleteFolder: '
+                '文件夹非空且元数据回滚失败 $folderName');
+            return DeleteFolderResult.saveFailed;
+          }
+        }
+        return DeleteFolderResult.notEmpty;
+      }
+      final beforeDelete = debugBeforeFolderDelete;
+      if (beforeDelete != null) {
+        await beforeDelete(folderDir);
+      }
+      await folderDir.delete();
+      if (await folderDir.exists()) {
+        throw FileSystemException('物理目录删除后仍存在', folderDir.path);
+      }
+      return DeleteFolderResult.success;
+    } catch (e) {
+      debugPrint('[SnPlayer] FolderMetadataService.deleteFolder: '
+          '删除物理目录失败 $folderName: $e');
+      if (hadMetadata) {
+        final restored = await _restoreFolders(originalFolders);
+        if (!restored) {
+          debugPrint('[SnPlayer] FolderMetadataService.deleteFolder: '
+              '物理删除失败且元数据回滚失败 $folderName');
+        }
+      }
+      return DeleteFolderResult.saveFailed;
+    }
+  }
+
+  /// 回滚文件夹元数据到删除前快照；返回是否成功落盘
+  static Future<bool> _restoreFolders(List<VideoFolder> originalFolders) async {
+    try {
+      return await saveFolders(originalFolders);
+    } catch (e) {
+      debugPrint('[SnPlayer] FolderMetadataService: 回滚元数据异常: $e');
+      return false;
+    }
+  }
+
+  static Future<void> _deleteEmptyDirectoryQuietly(Directory dir) async {
+    try {
+      await dir.delete();
+    } catch (_) {
+      // 回滚删除失败：留下空目录，无元数据不显示为标签，不影响正确性
+    }
   }
 
   static String _generateShortUuid() {

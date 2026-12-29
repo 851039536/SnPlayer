@@ -1,5 +1,7 @@
 // lib/screens/video_actions_handler.dart — 视频卡片操作分发（动作面板/播放/导出/重命名/移动/详情/删除）
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -221,18 +223,40 @@ class VideoActionsHandler {
         ActionSheetItem(
           icon: Icons.folder_open_rounded,
           label: '根目录（不在文件夹中）',
-          onTap: () => videoProvider.moveVideo(video, null),
+          onTap: () => unawaited(
+            _moveVideoTo(context, video, videoProvider, null),
+          ),
         ),
         // 各文件夹
         ...folderProvider.folders.map((folder) {
           return ActionSheetItem(
             icon: Icons.folder_rounded,
             label: folder.displayName,
-            onTap: () => videoProvider.moveVideo(video, folder.name),
+            onTap: () => unawaited(
+              _moveVideoTo(context, video, videoProvider, folder.name),
+            ),
           );
         }),
       ],
     );
+  }
+
+  /// 执行移动并等待结果：失败时向用户提示（含目标文件夹已不存在/目标已存在等）
+  Future<void> _moveVideoTo(
+    BuildContext context,
+    VideoItem video,
+    VideoListProvider provider,
+    String? targetFolder,
+  ) async {
+    bool success = false;
+    try {
+      success = await provider.moveVideo(video, targetFolder);
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoActionsHandler._moveVideoTo: $e');
+    }
+    if (!success && context.mounted) {
+      AppSnackBar.show(context, '移动失败，请重试', isError: true);
+    }
   }
 
   /// 打开加密视频所在文件夹

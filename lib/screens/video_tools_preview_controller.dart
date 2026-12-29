@@ -1,4 +1,4 @@
-// lib/screens/video_tools_preview_controller.dart — 视频工具预览控制（常驻播放器/定位合并/切换/释放）
+// lib/screens/video_tools_preview_controller.dart — 视频工具预览控制（常驻播放器/切换暂停旧源/按控制器身份世代绑定 seek/延迟安全释放）
 
 import 'dart:async';
 
@@ -9,15 +9,43 @@ import '../models/video_item.dart';
 import '../utils/percent.dart';
 import 'tool_preview_session.dart';
 
+/// 创建预览会话的工厂（测试注入假 resolver/假控制器）
+typedef ToolPreviewSessionFactory = ToolPreviewSession Function(
+  String encPath,
+  void Function(double progress)? onDecryptProgress,
+);
+
 /// 视频工具预览控制
 ///
-/// 保持一个当前预览会话；切换来源时先建立新会话再替换旧会话，失败保留旧预览。
-/// 定位采用单飞合并 seek，只保留最新目标，不因快速拖动创建新会话。
+/// - 切换来源：先暂停旧控制器再异步建立新会话；新会话失败时保留旧会话可用，
+///   并复位 seek 在途/待处理状态；成功后才释放旧会话；
+/// - 世代守卫：open/clear/dispose 递增 [_openGen]，迟到的 open 结果立即释放资源；
+/// - seek 世代绑定控制器身份（[_controllerEpoch]）：旧控制器的在途 seek 完成后
+///   不会清除新会话的 `_seeking`，也不会把旧 pending 目标带入新会话；
+/// - 监听回调绑定具体控制器，旧控制器的 tick 不会污染当前状态。
 class VideoToolsPreviewController extends ChangeNotifier {
+  VideoToolsPreviewController({
+    ToolPreviewSessionFactory? sessionFactory,
+  }) : _sessionFactory = sessionFactory ?? _defaultSessionFactory;
+
+  static ToolPreviewSession _defaultSessionFactory(
+    String encPath,
+    void Function(double progress)? onDecryptProgress,
+  ) {
+    return ToolPreviewSession(
+      encPath: encPath,
+      onDecryptProgress: onDecryptProgress,
+    );
+  }
+
+  final ToolPreviewSessionFactory _sessionFactory;
+
   bool _disposed = false;
   ToolPreviewSession? _session;
   VideoPlayerController? _controller;
+  VoidCallback? _tickListener;
   int _openGen = 0;
+  int _controllerEpoch = 0;
   bool _loading = false;
   String? _error;
   String? _switchError;
@@ -44,6 +72,9 @@ class VideoToolsPreviewController extends ChangeNotifier {
   String? get switchError => _switchError;
   bool get isPlaying => _isPlaying;
 
+  /// 快捷键是否可消费（加载/切换中一律忽略，避免把旧播放器的定位指令带进新会话）
+  bool get acceptsShortcuts => !_loading && hasSource;
+
   void setExternalError(String message) {
     _error = message;
     notifyListeners();
@@ -51,39 +82,57 @@ class VideoToolsPreviewController extends ChangeNotifier {
 
   Future<void> open(VideoItem video) async {
     final gen = ++_openGen;
+    // 切换开始时暂停旧源（失败保留旧会话，但保持暂停可用状态）
+    final oldController = _controller;
+    if (oldController != null && oldController.value.isPlaying) {
+      unawaited(() async {
+        try {
+          await oldController.pause();
+        } catch (_) {
+          // 旧控制器可能已被释放/源不可用
+        }
+      }());
+    }
+    // 旧控制器的在途 seek 一律作废；复位在途/待处理状态
+    _controllerEpoch++;
+    _seeking = false;
+    _pendingSeekMs = null;
     _loading = true;
     _error = null;
     _switchError = null;
     _decryptProgress = null;
     _lastReportedProgress = null;
     notifyListeners();
-    final session = ToolPreviewSession(
-      encPath: video.encPath,
-      onDecryptProgress: (value) => _reportProgress(gen, value),
+    final session = _sessionFactory(
+      video.encPath,
+      (value) => _reportProgress(gen, value),
     );
     try {
       await session.open();
-      if (gen != _openGen) {
+      if (gen != _openGen || _disposed) {
         await session.dispose();
         return;
       }
-      final controller = session.controller;
-      if (controller == null) {
+      final newController = session.controller;
+      if (newController == null) {
         throw StateError('预览控制器未就绪');
       }
-      final durationMs = controller.value.duration.inMilliseconds;
+      final durationMs = newController.value.duration.inMilliseconds;
       if (durationMs <= 0) {
         throw StateError('无法读取视频时长');
       }
-      controller.addListener(_onTick);
+      _detachTickListener();
       final oldSession = _session;
-      _controller?.removeListener(_onTick);
       _session = session;
-      _controller = controller;
+      _controller = newController;
+      _tickListener = () => _onTick(newController);
+      newController.addListener(_tickListener!);
+      _controllerEpoch++;
       _video = video;
       _durationMs = durationMs;
-      _positionMs = 0;
-      _isPlaying = false;
+      _positionMs =
+          newController.value.position.inMilliseconds.clamp(0, durationMs);
+      _isPlaying = newController.value.isPlaying;
       _seeking = false;
       _pendingSeekMs = null;
       _loading = false;
@@ -97,11 +146,16 @@ class VideoToolsPreviewController extends ChangeNotifier {
       }
     } catch (e) {
       await session.dispose();
-      if (gen != _openGen) {
+      if (gen != _openGen || _disposed) {
         return;
       }
       _loading = false;
       _decryptProgress = null;
+      _lastReportedProgress = null;
+      _seeking = false;
+      _pendingSeekMs = null;
+      _controllerEpoch++;
+      _isPlaying = _controller?.value.isPlaying ?? false;
       if (_session != null) {
         _switchError = '已选择《${video.displayName}》，但新的预览没有建立成功：$e';
       } else {
@@ -112,7 +166,7 @@ class VideoToolsPreviewController extends ChangeNotifier {
   }
 
   void _reportProgress(int gen, double value) {
-    if (gen != _openGen) {
+    if (_disposed || gen != _openGen || !_loading) {
       return;
     }
     if (!PercentFormat.changedAtIntegerPercent(_lastReportedProgress, value)) {
@@ -123,9 +177,17 @@ class VideoToolsPreviewController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _onTick() {
+  void _detachTickListener() {
+    final listener = _tickListener;
     final controller = _controller;
-    if (controller == null) {
+    _tickListener = null;
+    if (listener != null && controller != null) {
+      controller.removeListener(listener);
+    }
+  }
+
+  void _onTick(VideoPlayerController controller) {
+    if (_disposed || !identical(controller, _controller)) {
       return;
     }
     final value = controller.value;
@@ -146,6 +208,9 @@ class VideoToolsPreviewController extends ChangeNotifier {
   }
 
   void seekTo(int ms) {
+    if (_disposed || _loading) {
+      return;
+    }
     final target = ms.clamp(0, _durationMs < 0 ? 0 : _durationMs);
     if (target != _positionMs) {
       _positionMs = target;
@@ -160,14 +225,15 @@ class VideoToolsPreviewController extends ChangeNotifier {
       return;
     }
     _seeking = true;
-    final gen = _openGen;
+    _pendingSeekMs = null;
+    final epoch = _controllerEpoch;
     unawaited(() async {
       try {
         await controller.seekTo(Duration(milliseconds: target));
       } catch (_) {
         // 控制器已释放或源不可用时忽略
       }
-      if (gen != _openGen) {
+      if (_disposed || epoch != _controllerEpoch) {
         return;
       }
       _seeking = false;
@@ -180,6 +246,9 @@ class VideoToolsPreviewController extends ChangeNotifier {
   }
 
   void togglePlay() {
+    if (_disposed || _loading) {
+      return;
+    }
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) {
       return;
@@ -199,9 +268,10 @@ class VideoToolsPreviewController extends ChangeNotifier {
   }
 
   void clear() {
-    final oldSession = _session;
     _openGen++;
-    _controller?.removeListener(_onTick);
+    _controllerEpoch++;
+    _detachTickListener();
+    final oldSession = _session;
     _session = null;
     _controller = null;
     _video = null;
@@ -214,12 +284,12 @@ class VideoToolsPreviewController extends ChangeNotifier {
     _error = null;
     _switchError = null;
     _decryptProgress = null;
+    _lastReportedProgress = null;
     notifyListeners();
     if (oldSession != null) {
       unawaited(oldSession.dispose());
     }
   }
-
 
   @override
   void notifyListeners() {
@@ -232,11 +302,15 @@ class VideoToolsPreviewController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _openGen++;
-    _controller?.removeListener(_onTick);
+    _controllerEpoch++;
+    _detachTickListener();
     final session = _session;
     _session = null;
     _controller = null;
+    _seeking = false;
+    _pendingSeekMs = null;
     if (session != null) {
+      // ToolPreviewSession.dispose 内部 try/finally 释放控制器与播放源，不会再抛
       unawaited(session.dispose());
     }
     super.dispose();

@@ -82,7 +82,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   Future<void> _initPlayer() async {
     try {
       final result = await _session.open();
-      if (!mounted) {
+      if (!mounted || _session.isDisposed) {
         return;
       }
       setState(() {
@@ -91,8 +91,13 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       });
       final resumedFrom = result.resumedFrom;
       if (resumedFrom != null) {
-        showResumeSnackBar(context, resumedFrom, _session.restartFromBeginning);
+        showResumeSnackBar(context, resumedFrom, () {
+          unawaited(_session.restartFromBeginning());
+        });
       }
+    } on PlayerSessionCancelledException {
+      // 页面在打开完成前退出：会话已销毁并释放资源，无需展示错误
+      return;
     } catch (e) {
       debugPrint('[SnPlayer] VideoPlayerScreen._initPlayer: $e');
       if (mounted) {
@@ -121,13 +126,15 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     });
     try {
       await _session.reload();
-      if (!mounted) {
+      if (!mounted || _session.isDisposed) {
         return;
       }
       setState(() {
         _isLoading = false;
         _isDefaultKey = _session.isDefaultKey;
       });
+    } on PlayerSessionCancelledException {
+      return;
     } catch (e) {
       debugPrint('[SnPlayer] VideoPlayerScreen._changePassword: $e');
       if (mounted) {
@@ -187,7 +194,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     FileIntentGateway.setPipModeListener(null);
     // 退出页面时务必恢复系统栏与方向，否则会残留全屏态影响列表页
     unawaited(PlayerSystemUi.restore());
-    _session.dispose();
+    // 会话销毁：持久化目标位置、await 控制器 dispose、finally 停代理/释放租约
+    unawaited(_session.dispose());
     super.dispose();
   }
 
@@ -201,10 +209,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     }
 
     final controller = _session.controller;
+    final seekCoordinator = _session.seekCoordinator;
     final showControls = !_isLoading &&
         _error == null &&
         controller != null &&
-        controller.value.isInitialized;
+        controller.value.isInitialized &&
+        seekCoordinator != null;
     final canChangePassword =
         !_isDefaultKey && !_isLoading && _error == null;
 
@@ -234,6 +244,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
                 PlayerControls(
                   key: ValueKey(controller),
                   controller: controller,
+                  seekCoordinator: seekCoordinator,
                   isFullscreen: _isFullscreen,
                   onToggleFullscreen: _toggleFullscreen,
                   onEnterPip: _enterPip,
@@ -263,6 +274,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     return PlayerGesture(
       key: ValueKey(controller),
       controller: controller,
+      seekCoordinator: _session.seekCoordinator,
       child: Stack(
         fit: StackFit.expand,
         children: [

@@ -1,4 +1,4 @@
-// lib/providers/video_list_provider.dart — 视频列表状态门面（列表/筛选/处理状态，加密操作与缩略图委托协作对象）
+// lib/providers/video_list_provider.dart — 视频列表状态门面（代际守卫扫描/提交后刷新/缩略图与元信息恢复委托协作对象）
 
 import 'dart:async';
 
@@ -23,39 +23,77 @@ import 'thumbnail_loader.dart';
 import 'video_list_query.dart';
 import 'video_tool_operations.dart';
 
+/// 列表扫描函数（测试可注入 fake）
+typedef VideoListScan = Future<List<VideoItem>> Function();
+
+/// 列表扫描后孤儿缓存清理函数（测试可注入 fake）
+typedef VideoListOrphanCleanup = Future<void> Function(
+  Set<String> liveVideoIds,
+  bool Function() isCurrent,
+);
+
 /// 视频列表状态门面
 ///
 /// 保留列表状态、筛选缓存与处理状态；加密导入/解密导出委托
 /// [CryptoOperations]，查询/筛选/排序缓存委托 [VideoListQuery]，缩略图队列
 /// 委托 [ThumbnailLoader]，对外公开 API 保持不变。
 class VideoListProvider extends ChangeNotifier {
-  VideoListProvider() {
+  VideoListProvider({
+    VideoListScan? scanVideos,
+    Future<void> Function()? initDirectories,
+    VideoListOrphanCleanup? cleanupOrphanCaches,
+    ThumbnailLoader? thumbnails,
+  })  : _scanVideos = scanVideos ?? StorageService.scanEncryptedVideos,
+        _initDirectories = initDirectories ?? StorageService.initDirectories,
+        _cleanupOrphanCaches =
+            cleanupOrphanCaches ?? _defaultCleanupOrphanCaches,
+        _thumbnails = thumbnails ?? ThumbnailLoader() {
     _thumbnails.addListener(notifyListeners);
   }
 
+  static Future<void> _defaultCleanupOrphanCaches(
+    Set<String> liveVideoIds,
+    bool Function() isCurrent,
+  ) async {
+    try {
+      await StorageService.cleanupOrphanCaches(
+        liveVideoIds,
+        shouldContinue: isCurrent,
+      );
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoListProvider: 清理孤儿缓存失败: $e');
+    }
+  }
+
+  final VideoListScan _scanVideos;
+  final Future<void> Function() _initDirectories;
+  final VideoListOrphanCleanup _cleanupOrphanCaches;
+  final ThumbnailLoader _thumbnails;
+
   List<VideoItem> _videos = [];
   final Map<String, String> _processingState = {}; // id -> status text
-  final ThumbnailLoader _thumbnails = ThumbnailLoader();
   final VideoListQuery _query = VideoListQuery();
+
+  /// 扫描代际：每次 [loadVideos] 递增；过期扫描结果/错误一律丢弃
+  int _loadGeneration = 0;
+  bool _disposed = false;
 
   late final CryptoOperations _cryptoOperations = CryptoOperations(
     setProcessingState: _setProcessingState,
     removeProcessingState: _removeProcessingState,
     reloadVideos: loadVideos,
-    reloadThumbnails: loadThumbnails,
   );
 
   late final VideoToolOperations _videoTools = VideoToolOperations(
     setProcessingState: _setProcessingState,
     removeProcessingState: _removeProcessingState,
     reloadVideos: loadVideos,
-    reloadThumbnails: loadThumbnails,
   );
 
   /// 视频工具（裁剪/合并/压缩）操作门面
   VideoToolOperations get videoTools => _videoTools;
 
-  /// 启动缓存清理是否已触发（仅首次 loadVideos 时执行一次）
+  /// 启动缓存清理是否已触发（仅首次成功初始化目录后执行一次）
   bool _startupCleanupDone = false;
 
   /// 当前视图模式（网格/列表）
@@ -106,21 +144,79 @@ class VideoListProvider extends ChangeNotifier {
     _videos.sort(_sortOption.compare);
   }
 
+  bool _isCurrentLoad(int generation) =>
+      !_disposed && generation == _loadGeneration;
+
   /// 加载视频列表并扫描文件
+  ///
+  /// - 代际守卫：并发/重叠的多次扫描只有最后一次结果会提交；过期扫描的成功或失败
+  ///   都不会覆盖新列表或抛给调用方
+  /// - 扫描提交后自动触发全量缩略图 + 元信息恢复（[ThumbnailLoader.loadAll]），
+  ///   因此刷新/导入/工具提交后的刷新都能恢复缺失缩略图与元信息
+  /// - 提交后按存活 id 清理孤儿缩略图/元信息（best-effort，不阻断列表）
   Future<void> loadVideos() async {
-    await StorageService.initDirectories();
-
-    // 启动时后台清理缓存（播放过期/LRU + 缩略图过期），不阻塞首屏
-    if (!_startupCleanupDone) {
-      _startupCleanupDone = true;
-      unawaited(_runStartupCacheCleanup());
+    if (_disposed) {
+      return;
     }
+    final generation = ++_loadGeneration;
+    try {
+      await _initDirectories();
+      if (!_isCurrentLoad(generation)) {
+        return;
+      }
 
-    _videos = await StorageService.scanEncryptedVideos();
-    // 扫描结果默认已按加密时间倒序，这里再按当前规则兜底一次
-    _applySort();
-    _query.invalidate();
-    notifyListeners();
+      // 启动时后台清理缓存（播放过期/LRU + 缩略图过期），不阻塞首屏
+      if (!_startupCleanupDone) {
+        _startupCleanupDone = true;
+        unawaited(_runStartupCacheCleanup());
+      }
+
+      final scanned = await _scanVideos();
+      if (!_isCurrentLoad(generation)) {
+        return;
+      }
+      _videos = scanned;
+      // 扫描结果默认已按加密时间倒序，这里再按当前规则兜底一次
+      _applySort();
+      _query.invalidate();
+      notifyListeners();
+
+      final liveIds = _videos.map((v) => v.id).toSet();
+      // 全量恢复：缩略图队列 + 元信息补全（与缺失缩略图数量无关）
+      unawaited(_restoreThumbnailsSafely(generation, List<VideoItem>.of(_videos)));
+      await _runOrphanCleanup(liveIds, generation);
+    } catch (e) {
+      if (!_isCurrentLoad(generation)) {
+        debugPrint('[SnPlayer] VideoListProvider.loadVideos: 过期扫描失败已忽略: $e');
+        return;
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _restoreThumbnailsSafely(
+    int generation,
+    List<VideoItem> videos,
+  ) async {
+    try {
+      if (!_isCurrentLoad(generation)) {
+        return;
+      }
+      await _thumbnails.loadAll(videos);
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoListProvider: 恢复缩略图队列失败: $e');
+    }
+  }
+
+  Future<void> _runOrphanCleanup(Set<String> liveIds, int generation) async {
+    try {
+      await _cleanupOrphanCaches(
+        liveIds,
+        () => _isCurrentLoad(generation),
+      );
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoListProvider: 清理孤儿缓存失败: $e');
+    }
   }
 
   /// 启动时的缓存清理（失败不影响主流程）
@@ -189,9 +285,9 @@ class VideoListProvider extends ChangeNotifier {
       V3AccessCache.forget(video.id);
       // 同步清理磁盘缩略图缓存与在途标记
       await _thumbnails.forgetVideo(video);
-      // 续播记录与元信息随视频一起失效
-      unawaited(PlaybackPositionStore.remove(video.id));
-      unawaited(VideoMetadataStore.remove(video.id));
+      // 续播记录与元信息随视频一起失效（JSON 瞬态错误不影响删除结果）
+      _runGuarded('删除视频时清理续播记录', () => PlaybackPositionStore.remove(video.id));
+      _runGuarded('删除视频时清理元信息', () => VideoMetadataStore.remove(video.id));
       _videos.removeWhere((v) => v.id == video.id);
       _query.invalidate();
       notifyListeners();
@@ -227,9 +323,14 @@ class VideoListProvider extends ChangeNotifier {
 
   /// 移动视频到文件夹
   Future<bool> moveVideo(VideoItem video, String? targetFolder) async {
-    final success = await StorageService.moveVideo(video, targetFolder);
+    bool success;
+    try {
+      success = await StorageService.moveVideo(video, targetFolder);
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoListProvider.moveVideo: $e');
+      return false;
+    }
     if (success) {
-      video.folderName = targetFolder;
       // 归属变化影响筛选结果
       _query.invalidate();
       notifyListeners();
@@ -238,13 +339,32 @@ class VideoListProvider extends ChangeNotifier {
   }
 
   /// 应用播放时获取的元信息（写入模型 + 持久化 + 刷新 UI）
+  ///
+  /// 无效元信息（时长 <= 0 或宽高 0×0 等）直接忽略，保持缺失状态以便后台重试；
+  /// 持久化失败（如 JSON 瞬态读取错误）只记录日志，不影响内存显示，也不会产生
+  /// 未处理的异步异常。
   void applyVideoMetadata(VideoItem video, VideoMetadata metadata) {
-    unawaited(VideoMetadataStore.applyTo(video, metadata));
+    if (!metadata.isValid) {
+      debugPrint('[SnPlayer] VideoListProvider.applyVideoMetadata: '
+          '忽略无效元信息 ${video.id}');
+      return;
+    }
+    video.applyMetadata(metadata);
     notifyListeners();
+    _runGuarded(
+      '元信息持久化',
+      () => VideoMetadataStore.applyTo(video, metadata),
+    );
   }
 
   /// 分批加载缩略图到磁盘缓存（不阻塞 UI）
-  Future<void> loadThumbnails() => _thumbnails.loadAll(_videos);
+  Future<void> loadThumbnails() async {
+    try {
+      await _thumbnails.loadAll(_videos);
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoListProvider.loadThumbnails: $e');
+    }
+  }
 
   /// 取消缩略图加载（含后台生成队列）
   void cancelThumbnailLoading() => _thumbnails.cancel();
@@ -254,8 +374,13 @@ class VideoListProvider extends ChangeNotifier {
     List<VideoItem> visibleVideos,
     int startIndex,
     int endIndex,
-  ) =>
-      _thumbnails.loadVisible(visibleVideos, startIndex, endIndex);
+  ) async {
+    try {
+      await _thumbnails.loadVisible(visibleVideos, startIndex, endIndex);
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoListProvider.loadVisibleThumbnails: $e');
+    }
+  }
 
   // --- 存储统计 ---
 
@@ -283,6 +408,22 @@ class VideoListProvider extends ChangeNotifier {
 
   // --- 内部方法 ---
 
+  /// 异步任务静默执行：失败只记录日志，避免未处理异步异常
+  void _runGuarded(String label, Future<void> Function() task) {
+    unawaited(_runGuardedAsync(label, task));
+  }
+
+  Future<void> _runGuardedAsync(
+    String label,
+    Future<void> Function() task,
+  ) async {
+    try {
+      await task();
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoListProvider.$label: $e');
+    }
+  }
+
   void _setProcessingState(String videoId, String state) {
     _processingState[videoId] = state;
     notifyListeners();
@@ -295,6 +436,8 @@ class VideoListProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _loadGeneration++;
     _thumbnails.removeListener(notifyListeners);
     _thumbnails.dispose();
     super.dispose();

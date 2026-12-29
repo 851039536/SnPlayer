@@ -14,21 +14,25 @@ import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 import '../../utils/file_utils.dart';
 import '../../utils/player_gesture_model.dart';
+import '../../services/playback_seek_coordinator.dart';
 import 'player_playback_helpers.dart';
 
 /// 播放器手势层（对齐 fnEncryptedPlayer 核心手势）
 ///
 /// - 长按 1 秒进入 3x 快进，松手/取消/转拖动时恢复原倍速
 /// - 单指横滑 seek：拖动中仅显示目标时间预览，松手才真正 seek
+/// - 松手提交统一走 [seekCoordinator]（原先播放中才自动恢复；暂停中保持暂停）
 /// - 单击画面不切播放/暂停，双击不切全屏（显式按钮负责操作）
 class PlayerGesture extends StatefulWidget {
   final Widget child;
   final VideoPlayerController controller;
+  final PlaybackSeekCoordinator? seekCoordinator;
 
   const PlayerGesture({
     super.key,
     required this.child,
     required this.controller,
+    this.seekCoordinator,
   });
 
   @override
@@ -44,6 +48,7 @@ class _PlayerGestureState extends State<PlayerGesture> {
   bool _dragging = false;
   bool _ignoringPointer = false;
   bool _fastForwarding = false;
+  bool _resumeAfterDrag = false;
   double _previousSpeed = 1.0;
   double _viewportWidth = 1;
 
@@ -138,6 +143,7 @@ class _PlayerGestureState extends State<PlayerGesture> {
         return;
       }
       _dragging = true;
+      _resumeAfterDrag = widget.controller.value.isPlaying;
       _dragStartPosition = widget.controller.value.position;
       _dragTargetPosition = _dragStartPosition;
     }
@@ -177,9 +183,18 @@ class _PlayerGestureState extends State<PlayerGesture> {
     final target = _dragTargetPosition;
     final didDrag = _dragging;
     if (didDrag && commit && target != null) {
-      widget.controller.seekTo(target);
-      _playAfterSeek.schedule();
+      final coordinator = widget.seekCoordinator;
+      if (coordinator != null) {
+        unawaited(coordinator.seekTo(target));
+      } else {
+        widget.controller.seekTo(target);
+        // 仅原先播放中才自动恢复；暂停中拖动跳转保持暂停
+        if (_resumeAfterDrag) {
+          _playAfterSeek.schedule();
+        }
+      }
     }
+    _resumeAfterDrag = false;
     if (wasFastForwarding || didDrag) {
       setState(() {
         _dragging = false;

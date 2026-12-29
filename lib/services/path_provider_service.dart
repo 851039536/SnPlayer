@@ -2,6 +2,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -11,12 +12,29 @@ import '../config/storage.dart';
 ///
 /// 提供统一的目录路径获取和文件路径构建能力
 class PathProviderService {
+  /// 仅测试用：直接覆盖下载目录（宿主 VM 不支持 getExternalStorageDirectory）
+  @visibleForTesting
+  static String? debugDownloadDirOverride;
+
   static String? _downloadDir;
   static String? _cacheDir;
   static String? _thumbCacheDir;
 
+  /// 仅测试用：清空路径缓存与下载目录覆盖
+  @visibleForTesting
+  static void debugResetForTesting() {
+    debugDownloadDirOverride = null;
+    _downloadDir = null;
+    _cacheDir = null;
+    _thumbCacheDir = null;
+  }
+
   /// 获取 /sdcard/Download/ 目录路径
   static Future<String> getDownloadDir() async {
+    final override = debugDownloadDirOverride;
+    if (override != null) {
+      return override;
+    }
     if (_downloadDir != null) {
       return _downloadDir!;
     }

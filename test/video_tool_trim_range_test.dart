@@ -173,4 +173,29 @@ void main() {
       expect(VideoToolsConfig.defaultTrimStepSeconds, 5);
     });
   });
+
+  group('起止输入解析与格式化', () {
+    test('毫秒格式化为 0.1 秒文本', () {
+      expect(formatTrimSecondsText(0), '0.0');
+      expect(formatTrimSecondsText(1000), '1.0');
+      expect(formatTrimSecondsText(1500), '1.5');
+    });
+
+    test('解析秒数支持小数点/逗号/空白/整数', () {
+      expect(parseTrimSecondsText('1.5').valueMs, 1500);
+      expect(parseTrimSecondsText('1,5').valueMs, 1500);
+      expect(parseTrimSecondsText('  2 ').valueMs, 2000);
+      expect(parseTrimSecondsText('0').valueMs, 0);
+      expect(parseTrimSecondsText('0.05').valueMs, 50);
+      expect(parseTrimSecondsText('2.345').valueMs, 2345);
+    });
+
+    test('非法/负数/空文本给出固定错误且无值', () {
+      for (final raw in ['', 'abc', '-1', '1.2.3', 'NaN', 'Infinity']) {
+        final result = parseTrimSecondsText(raw);
+        expect(result.valueMs, isNull, reason: raw);
+        expect(result.error, '请输入有效的秒数。', reason: raw);
+      }
+    });
+  });
 }

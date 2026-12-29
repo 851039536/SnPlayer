@@ -29,9 +29,19 @@ class StreamingDecryptProxy {
   late String _contentType;
 
   int? _port;
+  bool _stopped = false;
+  Future<void>? _stopFuture;
 
   /// 长驻解密 worker 会话（Isolate 生命周期 + 流控 + LRU 块缓存）
   final StreamingWorkerSession _session = StreamingWorkerSession();
+
+  /// 供测试检查 worker 会话（块缓存 / ack 计数）
+  @visibleForTesting
+  StreamingWorkerSession get workerSession => _session;
+
+  /// 实际监听端口（启动后非空）
+  @visibleForTesting
+  int? get port => _port;
 
   /// 启动代理服务器（端口通过 [proxyUrl] 获取）。
   Future<void> start(String encPath) async {
@@ -43,24 +53,39 @@ class StreamingDecryptProxy {
     _contentType = contentTypeForMediaExtension(fileInfo.mediaExtension);
 
     // 3. 启动 HTTP 服务器
-    _server = await HttpServer.bind(
+    final server = await HttpServer.bind(
       InternetAddress.loopbackIPv4,
       0, // 系统分配端口
     );
-    _server!.autoCompress = false; // 本地回环不需要压缩，减少 CPU 开销
-    _port = _server!.port;
+    server.autoCompress = false; // 本地回环不需要压缩，减少 CPU 开销
+
+    // 4. spawn 长驻解密 worker Isolate 并初始化（key/iv/encPath 只传一次）
+    //    失败时关闭服务器并释放会话，不留半启动代理
+    try {
+      await _session.start(
+        key: fileInfo.key,
+        iv: fileInfo.iv,
+        encPath: encPath,
+      );
+    } catch (e) {
+      _session.release();
+      try {
+        await server.close(force: true);
+      } catch (_) {
+        // 服务器可能绑定后立即失败，忽略关闭异常
+      }
+      rethrow;
+    }
+    _server = server;
+    _port = server.port;
+    _stopped = false;
+    _stopFuture = null;
 
     debugPrint('[SnPlayer] StreamingDecryptProxy: 启动于 '
         'http://127.0.0.1:$_port, 解密大小=${_decryptedSize}B '
         '(${(_decryptedSize / 1024 / 1024).toStringAsFixed(1)}MB), '
         'Content-Type=$_contentType');
 
-    // 4. spawn 长驻解密 worker Isolate 并初始化（key/iv/encPath 只传一次）
-    await _session.start(
-      key: fileInfo.key,
-      iv: fileInfo.iv,
-      encPath: encPath,
-    );
     debugPrint('[SnPlayer] StreamingDecryptProxy: 解密 worker Isolate 已启动');
 
     // 5. 开始监听请求
@@ -71,19 +96,30 @@ class StreamingDecryptProxy {
   String get proxyUrl => 'http://127.0.0.1:$_port$streamingProxyPath';
 
   /// 停止代理，释放所有资源
-  Future<void> stop() async {
-    if (_session.isStopped) {
-      return;
+  ///
+  /// 幂等：重复调用共享同一次停止过程；即使服务器关闭异常也必定释放 worker。
+  Future<void> stop() {
+    final existing = _stopFuture;
+    if (existing != null) {
+      return existing;
     }
     _session.markStopped();
+    final future = _doStop();
+    _stopFuture = future;
+    return future;
+  }
 
+  Future<void> _doStop() async {
+    _stopped = true;
     debugPrint('[SnPlayer] StreamingDecryptProxy: 停止中...');
-
-    await _server?.close(force: true);
-    _server = null;
-
-    _session.release();
-
+    try {
+      await _server?.close(force: true);
+    } catch (e) {
+      debugPrint('[SnPlayer] StreamingDecryptProxy: 关闭服务器异常: $e');
+    } finally {
+      _server = null;
+      _session.release();
+    }
     debugPrint('[SnPlayer] StreamingDecryptProxy: 已停止');
   }
 
@@ -92,7 +128,11 @@ class StreamingDecryptProxy {
   // ═══════════════════════════════════════════════════════════
 
   void _serveRequests() {
-    _server!.listen((request) {
+    final server = _server;
+    if (server == null) {
+      return;
+    }
+    server.listen((request) {
       _handleRequest(request).catchError((e) async {
         debugPrint('[SnPlayer] StreamingDecryptProxy: 请求处理异常: $e');
         try {
@@ -104,7 +144,7 @@ class StreamingDecryptProxy {
   }
 
   Future<void> _handleRequest(HttpRequest request) async {
-    if (_session.isStopped) {
+    if (_stopped || _session.isStopped) {
       request.response.statusCode = HttpStatus.serviceUnavailable;
       await closeResponseQuietly(request.response);
       return;

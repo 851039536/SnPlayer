@@ -9,6 +9,7 @@ import '../models/video_metadata.dart';
 import '../utils/temp_file_names.dart';
 import 'crypto_service.dart';
 import 'path_provider_service.dart';
+import 'temp_file_sweeper.dart';
 import 'thumbnail_service.dart';
 import 'video_metadata_service.dart';
 
@@ -38,6 +39,9 @@ class ThumbnailGenerator {
       final playCacheDir = await PathProviderService.getCacheDir();
       await Directory(playCacheDir).create(recursive: true);
       tempPath = TempFileNames.thumbGen(playCacheDir, videoId);
+      // 全量回退解密直接写临时件（非 AtomicFileWriter 托管）：登记在途标记，
+      // 任何并发清扫都不会删除它；finally 删除后再解除标记。
+      ActiveTempRegistry.markActive(tempPath);
       await CryptoService.decryptFile(encPath, tempPath);
 
       metadata = await VideoMetadataService.readFromFile(tempPath);
@@ -65,6 +69,8 @@ class ThumbnailGenerator {
         } catch (e) {
           debugPrint(
               '[SnPlayer] ThumbnailGenerator.generateThumbnailFromEncrypted cleanup: $e');
+        } finally {
+          ActiveTempRegistry.unmarkActive(tempPath);
         }
       }
     }

@@ -4,9 +4,11 @@ import '../models/video_item.dart';
 import '../models/video_tool_probe.dart';
 import '../models/video_transform_spec.dart';
 import 'atomic_file_writer.dart';
+import 'cache_activity_registry.dart';
 import 'crypto_service.dart';
 import 'path_provider_service.dart';
 import 'thumbnail_service.dart';
+import 'v3_credential_verifier.dart';
 import 'video_metadata_service.dart';
 import 'video_tool_output.dart';
 import 'video_tool_password_service.dart';
@@ -61,6 +63,17 @@ class VideoToolPipelineDeps {
   final Future<String> Function() cacheDir;
   final Future<String> Function() thumbCacheDir;
   final Future<VideoToolOutput> Function(VideoItem source) pickOutput;
+
+  /// 释放输出路径预留与文件夹写入租约（幂等；成功/失败/取消都必须调用）
+  final void Function(VideoToolOutput output) releaseOutput;
+
+  /// 读取已认证的显示名称（不写 V3AccessCache；自定义密码源必须带 password）
+  final Future<String> Function(String encPath, {String? password})
+      readDisplayName;
+
+  /// 为工具临时件加缓存活动租约（清理方跳过在途文件，finally 中释放）
+  final CacheLease Function(String path) pinTemp;
+
   final Future<void> Function(String path) deleteFile;
   final DateTime Function() now;
 
@@ -82,6 +95,10 @@ class VideoToolPipelineDeps {
     Future<String> Function()? cacheDir,
     Future<String> Function()? thumbCacheDir,
     Future<VideoToolOutput> Function(VideoItem source)? pickOutput,
+    void Function(VideoToolOutput output)? releaseOutput,
+    Future<String> Function(String encPath, {String? password})?
+        readDisplayName,
+    CacheLease Function(String path)? pinTemp,
     Future<void> Function(String path)? deleteFile,
     DateTime Function()? now,
   })  : decrypt = decrypt ?? _defaultDecrypt,
@@ -96,6 +113,9 @@ class VideoToolPipelineDeps {
         cacheDir = cacheDir ?? PathProviderService.getCacheDir,
         thumbCacheDir = thumbCacheDir ?? PathProviderService.getThumbCacheDir,
         pickOutput = pickOutput ?? VideoToolOutputService.pickOutput,
+        releaseOutput = releaseOutput ?? VideoToolOutputService.releaseOutput,
+        readDisplayName = readDisplayName ?? _defaultReadDisplayName,
+        pinTemp = pinTemp ?? _defaultPinTemp,
         deleteFile = deleteFile ?? AtomicFileWriter.deleteQuietly,
         now = now ?? DateTime.now;
 
@@ -128,4 +148,18 @@ class VideoToolPipelineDeps {
       onProgress: onProgress,
     );
   }
+
+  static Future<String> _defaultReadDisplayName(
+    String encPath, {
+    String? password,
+  }) async {
+    final metadata = await V3CredentialVerifier.readAuthenticatedMetadata(
+      encPath,
+      password: password,
+    );
+    return metadata.displayName;
+  }
+
+  static CacheLease _defaultPinTemp(String path) =>
+      CacheActivityRegistry.pin(path, owner: 'vtool');
 }

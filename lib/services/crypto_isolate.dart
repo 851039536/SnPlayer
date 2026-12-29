@@ -114,18 +114,25 @@ Future<void> _encryptFileInIsolate(
       header.length != headerSize) {
     throw ArgumentError('v3 加密参数不完整');
   }
+  final plaintextSize = _expectedPlaintextSize(message);
   final cipher = CryptoUtils.createCtrCipher(key, iv);
   await _streamProcess(
     inputPath,
     outputPath,
     cipher,
     startOffset: 0,
+    length: plaintextSize,
     header: header,
+    progressTotal: plaintextSize,
+    requireExactLength: plaintextSize != null,
+    expectedSourceSize: plaintextSize,
     onProgress: _progressCallback(progressPort),
   );
 }
 
 /// 解密文件；[maxBytes] 非空时仅解密前 maxBytes 字节（用于快速提取缩略图/元信息）
+///
+/// 消息带 `plaintextSize` 时按 v3 头声明的明文总长度精确校验源大小与输出长度。
 Future<void> _decryptFileInIsolate(
   Map message,
   String inputPath,
@@ -138,17 +145,39 @@ Future<void> _decryptFileInIsolate(
   if (key.length != keyLength || iv.length != ivLength) {
     throw ArgumentError('v3 解密参数不完整');
   }
+  final plaintextSize = _expectedPlaintextSize(message);
+  final isPartial = maxBytes != null;
+  final int? length = isPartial ? maxBytes : plaintextSize;
+  final int? progressTotal = isPartial ? maxBytes : plaintextSize;
+  final int? expectedSourceSize =
+      plaintextSize == null ? null : headerSize + plaintextSize;
   final cipher = CryptoUtils.createCtrCipher(key, iv);
   await _streamProcess(
     inputPath,
     outputPath,
     cipher,
     startOffset: headerSize,
-    length: maxBytes,
-    progressTotal: maxBytes,
-    requireExactLength: false,
+    length: length,
+    progressTotal: progressTotal,
+    requireExactLength: length != null,
+    expectedSourceSize: expectedSourceSize,
     onProgress: _progressCallback(progressPort),
   );
+}
+
+/// 可选的全量长度断言：主线程从 v3 头读取的明文总长度
+///
+/// 未提供时保持旧的「读到 EOF 为止」行为；提供后全量加/解密会校验源文件
+/// 字节数恰好等于预期，并在读取不足时抛错，避免截断/超长源静默产出半成品。
+int? _expectedPlaintextSize(Map message) {
+  final value = message['plaintextSize'];
+  if (value == null) {
+    return null;
+  }
+  if (value is! int || value < 0) {
+    throw ArgumentError('plaintextSize 无效');
+  }
+  return value;
 }
 
 void Function(int processed, int total)? _progressCallback(
@@ -214,6 +243,7 @@ Future<void> _processChunkInIsolate({
 /// - [header]：非空时先写入输出（加密写 4096B 完整 v3 头）
 /// - [progressTotal]：进度分母；null 时取 `fileSize - startOffset`
 /// - [requireExactLength]：为 true 时要求实际处理长度达到 [length]
+/// - [expectedSourceSize]：非空时要求输入文件字节数精确等于该值，否则在创建输出前抛错
 Future<void> _streamProcess(
   String inputPath,
   String outputPath,
@@ -223,18 +253,27 @@ Future<void> _streamProcess(
   Uint8List? header,
   int? progressTotal,
   bool requireExactLength = false,
+  int? expectedSourceSize,
   void Function(int processed, int total)? onProgress,
 }) async {
   final inputFile = File(inputPath);
   final raf = inputFile.openSync(mode: FileMode.read);
-  final output = File(outputPath).openWrite(mode: FileMode.writeOnly);
+  IOSink? output;
 
   try {
     final fileSize = raf.lengthSync();
+    if (expectedSourceSize != null && fileSize != expectedSourceSize) {
+      throw StateError(
+        '输入文件大小与预期不一致：期望 $expectedSourceSize 字节，'
+        '实际 $fileSize 字节（源文件可能已损坏或被修改）',
+      );
+    }
+    final sink = File(outputPath).openWrite(mode: FileMode.writeOnly);
+    output = sink;
 
     // 写入 v3 头（仅加密时；包含固定头 + 初始名称槽）
     if (header != null) {
-      output.add(header);
+      sink.add(header);
     }
 
     // 跳过已读取的 v3 文件头（解密时）
@@ -288,12 +327,12 @@ Future<void> _streamProcess(
 
       // CTR 批量加解密
       cipher.processBytes(readBuf, 0, processLen, procBuf, 0);
-      output.add(procBuf.sublist(0, processLen));
+      sink.add(procBuf.sublist(0, processLen));
       totalProcessed += processLen;
 
       unflushedBytes += processLen;
       if (unflushedBytes >= isolateFlushIntervalBytes) {
-        await output.flush();
+        await sink.flush();
         unflushedBytes = 0;
       }
 
@@ -320,17 +359,20 @@ Future<void> _streamProcess(
       );
     }
 
-    await output.flush();
+    await sink.flush();
   } finally {
     try {
       raf.closeSync();
     } catch (_) {
       // 忽略：释放阶段的失败不应覆盖 try 中的原始异常
     }
-    try {
-      await output.close();
-    } catch (_) {
-      // 忽略：同上
+    final opened = output;
+    if (opened != null) {
+      try {
+        await opened.close();
+      } catch (_) {
+        // 忽略：同上
+      }
     }
   }
 }

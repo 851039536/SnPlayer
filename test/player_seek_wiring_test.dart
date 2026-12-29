@@ -1,0 +1,170 @@
+// test/player_seek_wiring_test.dart — 三个 seek 操作面（进度条 / ±10s 与播放暂停 / 横滑手势）统一接入 PlaybackSeekCoordinator 的组件接线测试
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sn_player/services/playback_seek_coordinator.dart';
+import 'package:sn_player/widgets/player/player_controls.dart';
+import 'package:sn_player/widgets/player/player_gesture.dart';
+import 'package:sn_player/widgets/player/player_progress_bar.dart';
+
+import 'support/fake_video_player_controller.dart';
+
+/// 只记录调用、不真正操作控制器的协调器子类，用于验证组件接线
+class _RecordingCoordinator extends PlaybackSeekCoordinator {
+  _RecordingCoordinator(FakeVideoPlayerController controller)
+      : super(
+          controller: controller,
+          savePosition: (_, __) async {},
+          removePosition: () async {},
+        );
+
+  final List<Duration> seekToCalls = <Duration>[];
+  final List<Duration> seekByCalls = <Duration>[];
+  int toggleCalls = 0;
+
+  @override
+  Future<void> seekTo(Duration target, {bool? autoResume}) async {
+    seekToCalls.add(target);
+  }
+
+  @override
+  Future<void> seekBy(Duration delta) async {
+    seekByCalls.add(delta);
+  }
+
+  @override
+  Future<void> togglePlayback() async {
+    toggleCalls++;
+  }
+}
+
+void main() {
+  testWidgets('进度条点击、±10s、播放暂停按钮统一走协调器（PlayerControls）', (tester) async {
+    final controller = FakeVideoPlayerController(
+      duration: const Duration(minutes: 10),
+    );
+    await controller.initialize();
+    controller.setPlaying(true);
+    final coordinator = _RecordingCoordinator(controller);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 480,
+              height: 140,
+              child: PlayerControls(
+                controller: controller,
+                seekCoordinator: coordinator,
+                isFullscreen: false,
+                onToggleFullscreen: () {},
+                onEnterPip: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // 进度条点击：中点 → duration 的 50%
+    final bar = find.byType(PlayerProgressBar);
+    expect(bar, findsOneWidget);
+    await tester.tapAt(tester.getCenter(bar));
+    await tester.pump();
+    expect(coordinator.seekToCalls, hasLength(1));
+    expect(coordinator.seekToCalls.single, const Duration(minutes: 5));
+
+    // +10s 跳转走协调器 seekBy
+    await tester.tap(find.text('+10s'));
+    await tester.pump();
+    expect(coordinator.seekByCalls, <Duration>[const Duration(seconds: 10)]);
+
+    // 播放/暂停按钮走协调器 togglePlayback
+    final pauseIcon = find.byIcon(Icons.pause_rounded);
+    expect(pauseIcon, findsOneWidget);
+    await tester.tap(pauseIcon);
+    await tester.pump();
+    expect(coordinator.toggleCalls, 1);
+
+    // 组件自身不得绕过协调器直接调用 controller.seekTo
+    expect(controller.seekCalls, isEmpty);
+    expect(controller.pauseCalls, 0);
+    await coordinator.dispose();
+  });
+
+  testWidgets('横滑手势松手提交走协调器 seekTo（PlayerGesture）', (tester) async {
+    final controller = FakeVideoPlayerController(
+      duration: const Duration(seconds: 100),
+    );
+    await controller.initialize();
+    controller.setPosition(const Duration(seconds: 50));
+    final coordinator = _RecordingCoordinator(controller);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 400,
+              height: 200,
+              child: PlayerGesture(
+                controller: controller,
+                seekCoordinator: coordinator,
+                child: const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final rect = tester.getRect(find.byType(PlayerGesture));
+    final gesture = await tester.startGesture(rect.center);
+    await gesture.moveBy(const Offset(100, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pump();
+
+    // 起始 50s + 滑过 100/400 宽度 × 100s × 0.5 = 62.5s
+    expect(coordinator.seekToCalls, hasLength(1));
+    expect(
+      coordinator.seekToCalls.single,
+      const Duration(milliseconds: 62500),
+    );
+    expect(controller.seekCalls, isEmpty, reason: '手势层不得绕过协调器直接 seek');
+    await coordinator.dispose();
+  });
+
+  testWidgets('独立进度条通过 onSeek 回调提交（供控制栏注入协调器）', (tester) async {
+    final controller = FakeVideoPlayerController(
+      duration: const Duration(minutes: 4),
+    );
+    await controller.initialize();
+    final targets = <Duration>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 304,
+            child: PlayerProgressBar(
+              controller: controller,
+              onSeek: targets.add,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final bar = find.byType(PlayerProgressBar);
+    await tester.tapAt(tester.getCenter(bar));
+    await tester.pump();
+    expect(targets, <Duration>[const Duration(minutes: 2)]);
+    expect(controller.seekCalls, isEmpty);
+  });
+}

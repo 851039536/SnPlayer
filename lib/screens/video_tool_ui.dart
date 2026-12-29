@@ -1,14 +1,42 @@
-// lib/screens/video_tool_ui.dart — 视频工具共用 UI 辅助（错误弹窗/密码收集/解锁预览）
+// lib/screens/video_tool_ui.dart — 视频工具共用 UI 辅助（错误弹窗/密码收集/解锁预览/进度与提示回调）
 
 import 'package:flutter/material.dart';
 
 import '../models/video_item.dart';
 import '../providers/video_list_provider.dart';
+import '../providers/video_tool_progress_controller.dart';
+import '../services/video_tool_pipeline.dart';
 import '../services/video_tool_password_service.dart';
 import '../utils/video_tool_errors.dart';
 import '../widgets/app_dialog.dart';
 import '../widgets/app_snack_bar.dart';
+import '../widgets/video_tools/video_tool_progress_dialog.dart';
 import '../widgets/video_dialogs.dart';
+
+/// 带模态进度弹窗地执行视频工具任务（测试可注入不弹窗版本）
+typedef VideoToolProgressInvoker = Future<VideoToolOutcome> Function(
+  BuildContext context, {
+  required String label,
+  required String fileName,
+  required Future<VideoToolOutcome> Function(
+    VideoToolProgressController controller,
+  ) action,
+});
+
+/// 执行前逐文件收集自定义密码（仅局部返回）
+typedef VideoToolPasswordCollector = Future<Map<String, String>> Function(
+  BuildContext context,
+  List<VideoItem> videos,
+);
+
+/// 展示完成/汇总提示
+typedef VideoToolNoticePresenter = void Function(
+  BuildContext context,
+  String message,
+);
+
+/// 展示已取消提示
+typedef VideoToolCancelledPresenter = void Function(BuildContext context);
 
 /// 视频工具 UI 辅助
 class VideoToolUi {
@@ -37,6 +65,28 @@ class VideoToolUi {
   /// 提示已取消
   static void showCancelled(BuildContext context) {
     AppSnackBar.show(context, '已取消');
+  }
+
+  /// 展示完成/汇总提示
+  static void showNotice(BuildContext context, String message) {
+    AppSnackBar.show(context, message);
+  }
+
+  /// 弹模态进度窗执行任务（默认实现，测试可替换为不弹窗回调）
+  static Future<VideoToolOutcome> runProgress(
+    BuildContext context, {
+    required String label,
+    required String fileName,
+    required Future<VideoToolOutcome> Function(
+      VideoToolProgressController controller,
+    ) action,
+  }) {
+    return VideoToolProgressDialog.run<VideoToolOutcome>(
+      context,
+      label: label,
+      fileName: fileName,
+      action: action,
+    );
   }
 
   /// 裁剪预览前确保自定义密码文件已解锁（写入本次运行内存缓存）

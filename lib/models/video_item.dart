@@ -90,7 +90,23 @@ class VideoItem {
 
   /// 时长（未提取返回 null）
   Duration? get duration =>
-      durationMs == null ? null : Duration(milliseconds: durationMs!);
+      hasValidDuration ? Duration(milliseconds: durationMs!) : null;
+
+  /// 时长是否有效（存在且 > 0）
+  bool get hasValidDuration => durationMs != null && durationMs! > 0;
+
+  /// 宽高是否有效（均存在且 > 0；0×0 等历史无效值视为缺失）
+  bool get hasValidResolution =>
+      videoWidth != null &&
+      videoHeight != null &&
+      videoWidth! > 0 &&
+      videoHeight! > 0;
+
+  /// 元信息是否完整有效（时长与分辨率都可用）
+  bool get hasValidMetadata => hasValidDuration && hasValidResolution;
+
+  /// 是否需要后台补全元信息（缺失或分辨率 0×0 等无效值都算缺失）
+  bool get needsMetadata => !hasValidMetadata;
 
   /// 时长显示文本（mm:ss / h:mm:ss），未提取返回 null
   String? get durationLabel {
@@ -102,11 +118,14 @@ class VideoItem {
   String? get resolutionLabel {
     final w = videoWidth;
     final h = videoHeight;
-    return (w == null || h == null) ? null : '$w×$h';
+    return (w == null || h == null || w <= 0 || h <= 0) ? null : '$w×$h';
   }
 
-  /// 应用提取到的元信息
+  /// 应用提取到的元信息（无效元信息不写入，保持缺失状态以便重试）
   void applyMetadata(VideoMetadata metadata) {
+    if (!metadata.isValid) {
+      return;
+    }
     durationMs = metadata.duration.inMilliseconds;
     videoWidth = metadata.width;
     videoHeight = metadata.height;

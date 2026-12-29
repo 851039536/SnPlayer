@@ -1,36 +1,41 @@
-// lib/widgets/video_tools/trim_range_editor.dart — 裁剪起止时间输入与当前/选中读数
+// lib/widgets/video_tools/trim_range_editor.dart — 裁剪起止时间输入（草稿文本受控；失焦/回车提交，外部变更覆盖陈旧草稿）
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../models/video_crop_range.dart';
 import '../../theme/app_font_size.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 import '../../utils/video_tool_time.dart';
-import '../../utils/video_tool_trim_range.dart';
 
 /// 裁剪起止时间输入面板
 ///
-/// 起止按秒输入（0.1 步进），直接输入只改选区不定位；非法输入提示并恢复原值。
+/// 输入框显示工作流持有的草稿文本（[startText]/[endText]）；每次按键只回传
+/// [onDraftChanged]，不直接提交选区。失焦或回车回传 [onCommitField] 由工作流校验并
+/// 提交。外部变更会递增 [draftRevision]，即使输入框仍聚焦也用已提交值覆盖陈旧草稿，
+/// 因此界面显示最终与已提交区间一致。
 class TrimRangeEditor extends StatefulWidget {
-  final int durationMs;
   final int startMs;
   final int endMs;
+  final String startText;
+  final String endText;
+  final int draftRevision;
   final int currentMs;
   final bool enabled;
-  final ValueChanged<VideoCropRange> onChanged;
-  final ValueChanged<String?> onError;
+  final void Function(bool isStart, String text) onDraftChanged;
+  final void Function(bool isStart, String text) onCommitField;
 
   const TrimRangeEditor({
     super.key,
-    required this.durationMs,
     required this.startMs,
     required this.endMs,
+    required this.startText,
+    required this.endText,
+    required this.draftRevision,
     required this.currentMs,
     this.enabled = true,
-    required this.onChanged,
-    required this.onError,
+    required this.onDraftChanged,
+    required this.onCommitField,
   });
 
   @override
@@ -46,8 +51,8 @@ class _TrimRangeEditorState extends State<TrimRangeEditor> {
   @override
   void initState() {
     super.initState();
-    _startController = TextEditingController(text: _secondsText(widget.startMs));
-    _endController = TextEditingController(text: _secondsText(widget.endMs));
+    _startController = TextEditingController(text: widget.startText);
+    _endController = TextEditingController(text: widget.endText);
     _startFocus = FocusNode()..addListener(_onStartFocusChange);
     _endFocus = FocusNode()..addListener(_onEndFocusChange);
   }
@@ -55,12 +60,23 @@ class _TrimRangeEditorState extends State<TrimRangeEditor> {
   @override
   void didUpdateWidget(covariant TrimRangeEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.startMs != widget.startMs && !_startFocus.hasFocus) {
-      _startController.text = _secondsText(widget.startMs);
+    final resetAll = oldWidget.draftRevision != widget.draftRevision;
+    if (resetAll || oldWidget.startText != widget.startText) {
+      _setText(_startController, widget.startText);
     }
-    if (oldWidget.endMs != widget.endMs && !_endFocus.hasFocus) {
-      _endController.text = _secondsText(widget.endMs);
+    if (resetAll || oldWidget.endText != widget.endText) {
+      _setText(_endController, widget.endText);
     }
+  }
+
+  void _setText(TextEditingController controller, String text) {
+    if (controller.text == text) {
+      return;
+    }
+    controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
   }
 
   void _onStartFocusChange() {
@@ -75,62 +91,12 @@ class _TrimRangeEditorState extends State<TrimRangeEditor> {
     }
   }
 
-  String _secondsText(int ms) => (ms / 1000).toStringAsFixed(1);
-
-  void _resetField(bool isStart) {
-    final text = _secondsText(isStart ? widget.startMs : widget.endMs);
-    if (isStart) {
-      _startController.text = text;
-    } else {
-      _endController.text = text;
-    }
-  }
-
   void _commit(bool isStart) {
     if (!mounted) {
       return;
     }
-    final raw = (isStart ? _startController.text : _endController.text)
-        .replaceAll(',', '.')
-        .trim();
-    final seconds = double.tryParse(raw);
-    if (seconds == null || seconds.isNaN || seconds.isInfinite || seconds < 0) {
-      widget.onError('请输入有效的秒数。');
-      _resetField(isStart);
-      return;
-    }
-    final value = (seconds * 1000).round();
-    final start = widget.startMs;
-    final end = widget.endMs;
-    if (isStart && value >= end) {
-      widget.onError('开始时间必须早于结束时间。');
-      _resetField(true);
-      return;
-    }
-    if (!isStart && value <= start) {
-      widget.onError('结束时间必须晚于开始时间。');
-      _resetField(false);
-      return;
-    }
-    if (value > widget.durationMs) {
-      widget.onError('时间不能超过原视频时长。');
-      _resetField(isStart);
-      return;
-    }
-    widget.onError(null);
-    if (isStart) {
-      final next = clampTrimStartValue(value, end, widget.durationMs);
-      if (next != start) {
-        widget.onChanged(VideoCropRange(startMs: next, endMs: end));
-      }
-      _startController.text = _secondsText(next);
-    } else {
-      final next = clampTrimEndValue(value, start, widget.durationMs);
-      if (next != end) {
-        widget.onChanged(VideoCropRange(startMs: start, endMs: next));
-      }
-      _endController.text = _secondsText(next);
-    }
+    final text = isStart ? _startController.text : _endController.text;
+    widget.onCommitField(isStart, text);
   }
 
   @override
@@ -256,6 +222,7 @@ class _TrimRangeEditorState extends State<TrimRangeEditor> {
               ),
               border: OutlineInputBorder(),
             ),
+            onChanged: (text) => widget.onDraftChanged(isStart, text),
             onSubmitted: (_) => _commit(isStart),
           ),
         ),

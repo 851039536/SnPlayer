@@ -4,10 +4,17 @@
 // 1. getVideosInFolder 的筛选正确性，以及同一筛选下返回同一列表实例（供 Selector 去重）
 // 2. 可见区间索引必须基于筛选后的列表，避免缩略图加载错位
 
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:sn_player/config/storage.dart';
 import 'package:sn_player/models/video_item.dart';
 import 'package:sn_player/models/video_metadata.dart';
 import 'package:sn_player/models/video_sort.dart';
+import 'package:sn_player/providers/thumbnail_loader.dart';
 import 'package:sn_player/providers/video_list_provider.dart';
 
 /// 构造测试用 VideoItem
@@ -27,10 +34,61 @@ VideoItem _video(
   );
 }
 
+/// 记录 loadAll 调用的缩略图队列 fake（不启动真实后台生成/元信息补全）
+class _FakeThumbnailLoader extends ThumbnailLoader {
+  final List<List<VideoItem>> loadAllCalls = [];
+  final List<List<VideoItem>> loadVisibleCalls = [];
+  bool disposed = false;
+
+  @override
+  Future<void> loadAll(List<VideoItem> videos) async {
+    loadAllCalls.add(List<VideoItem>.of(videos));
+  }
+
+  @override
+  Future<void> loadVisible(
+    List<VideoItem> visibleVideos,
+    int startIndex,
+    int endIndex,
+  ) async {
+    loadVisibleCalls.add(List<VideoItem>.of(visibleVideos));
+  }
+
+  @override
+  void dispose() {
+    disposed = true;
+    super.dispose();
+  }
+}
+
 void main() {
   // applyVideoMetadata 会触发元信息持久化（path_provider 平台通道），
-  // 需要初始化测试绑定，否则会打印 binding 未初始化的告警
+  // 测试绑定初始化后把应用支持目录指向临时目录，验证真实落盘且不污染用户目录
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  const pathProviderChannel = MethodChannel('plugins.flutter.io/path_provider');
+  late Directory supportDir;
+
+  setUp(() async {
+    supportDir = await Directory.systemTemp.createTemp('sn_provider_support_');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(pathProviderChannel, (call) async {
+      if (call.method == 'getApplicationSupportDirectory') {
+        return supportDir.path;
+      }
+      return null;
+    });
+  });
+
+  tearDown(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(pathProviderChannel, null);
+    try {
+      await supportDir.delete(recursive: true);
+    } catch (_) {
+      // 忽略清理失败
+    }
+  });
 
   group('getVideosInFolder', () {
     test('根目录返回全量列表且为同一实例', () {
@@ -114,7 +172,8 @@ void main() {
 
       provider.setSortOption(VideoSortOption.sizeDesc);
 
-      expect(provider.getVideosInFolder('f1').map((v) => v.id), ['big', 'small']);
+      expect(
+          provider.getVideosInFolder('f1').map((v) => v.id), ['big', 'small']);
     });
   });
 
@@ -182,7 +241,7 @@ void main() {
   });
 
   group('视频元信息', () {
-    test('applyVideoMetadata 写入模型、格式化时长并通知', () {
+    test('applyVideoMetadata 写入模型、格式化时长、通知并持久化', () async {
       final provider = VideoListProvider();
       final video = _video('a');
       provider.debugSetVideos([video]);
@@ -201,6 +260,14 @@ void main() {
       expect(video.durationLabel, '12:34');
       expect(video.resolutionLabel, '1920×1080');
       expect(notified, 1);
+
+      // 等待后台元信息持久化完成，确认写盘成功且测试结束前无异步错误
+      final metadataFile =
+          File(p.join(supportDir.path, videoMetadataJsonFileName));
+      for (int i = 0; i < 100 && !await metadataFile.exists(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(await metadataFile.exists(), isTrue);
     });
 
     test('未提取元信息时显示为 null', () {
@@ -250,6 +317,176 @@ void main() {
       final allIds = all.map((v) => v.id).toList();
       final f1Ids = f1.map((v) => v.id).toList();
       expect(f1Ids, allIds.where(f1Ids.contains).toList());
+    });
+  });
+
+  group('loadVideos 代际守卫与提交后恢复', () {
+    test('并发扫描只有最新代际结果提交，旧代际不得覆盖列表或触发缩略图队列', () async {
+      final loader = _FakeThumbnailLoader();
+      final scans = <Completer<List<VideoItem>>>[
+        Completer<List<VideoItem>>(),
+        Completer<List<VideoItem>>(),
+      ];
+      var scanIndex = 0;
+      final cleanupCalls = <Set<String>>[];
+      final provider = VideoListProvider(
+        initDirectories: () async {},
+        scanVideos: () {
+          final current = scans[scanIndex++];
+          return current.future;
+        },
+        cleanupOrphanCaches: (liveIds, isCurrent) async {
+          if (isCurrent()) {
+            cleanupCalls.add(Set<String>.of(liveIds));
+          }
+        },
+        thumbnails: loader,
+      );
+      addTearDown(provider.dispose);
+
+      final first = provider.loadVideos();
+      await Future<void>.delayed(Duration.zero);
+      final second = provider.loadVideos();
+      await Future<void>.delayed(Duration.zero);
+
+      scans[1].complete([_video('new')]);
+      await second;
+      expect(provider.videos.map((v) => v.id), ['new']);
+      expect(loader.loadAllCalls.length, 1);
+      expect(loader.loadAllCalls.single.map((v) => v.id), ['new']);
+      expect(cleanupCalls, [
+        {'new'},
+      ]);
+
+      // 旧扫描晚到：结果必须被丢弃
+      scans[0].complete([_video('old')]);
+      await first;
+      expect(provider.videos.map((v) => v.id), ['new']);
+      expect(loader.loadAllCalls.length, 1, reason: '过期代际不得触发全量缩略图恢复');
+      expect(cleanupCalls.length, 1, reason: '过期代际不得清理孤儿缓存');
+    });
+
+    test('当前代际扫描失败向上抛出；被更新代际取代的失败被静默忽略', () async {
+      final loader = _FakeThumbnailLoader();
+      var failNext = true;
+      final provider = VideoListProvider(
+        initDirectories: () async {},
+        scanVideos: () async {
+          if (failNext) {
+            failNext = false;
+            throw StateError('scan failed');
+          }
+          return [_video('ok')];
+        },
+        cleanupOrphanCaches: (_, __) async {},
+        thumbnails: loader,
+      );
+      addTearDown(provider.dispose);
+
+      await expectLater(provider.loadVideos(), throwsA(isA<StateError>()));
+      expect(provider.videos, isEmpty);
+      expect(loader.loadAllCalls, isEmpty);
+
+      await provider.loadVideos();
+      expect(provider.videos.map((v) => v.id), ['ok']);
+      expect(loader.loadAllCalls.length, 1);
+
+      // 过期代际的扫描失败不得抛给调用方，也不得覆盖新列表
+      final scans = <Completer<List<VideoItem>>>[
+        Completer<List<VideoItem>>(),
+        Completer<List<VideoItem>>(),
+      ];
+      var scanIndex = 0;
+      final slowProvider = VideoListProvider(
+        initDirectories: () async {},
+        scanVideos: () => scans[scanIndex++].future,
+        cleanupOrphanCaches: (_, __) async {},
+        thumbnails: _FakeThumbnailLoader(),
+      );
+      addTearDown(slowProvider.dispose);
+      final staleLoad = slowProvider.loadVideos();
+      await Future<void>.delayed(Duration.zero);
+      final freshLoad = slowProvider.loadVideos();
+      await Future<void>.delayed(Duration.zero);
+      scans[1].complete([_video('fresh')]);
+      await freshLoad;
+      expect(slowProvider.videos.map((v) => v.id), ['fresh']);
+      scans[0].completeError(StateError('late scan failed'));
+      await expectLater(staleLoad, completes);
+      expect(slowProvider.videos.map((v) => v.id), ['fresh']);
+    });
+
+    test('扫描提交后触发全量缩略图恢复与孤儿缓存清理（按存活 id）', () async {
+      final loader = _FakeThumbnailLoader();
+      final cleanupCalls = <Set<String>>[];
+      final provider = VideoListProvider(
+        initDirectories: () async {},
+        scanVideos: () async => [
+          _video('a', folder: 'f1'),
+          _video('b'),
+        ],
+        cleanupOrphanCaches: (liveIds, isCurrent) async {
+          expect(isCurrent(), isTrue);
+          cleanupCalls.add(Set<String>.of(liveIds));
+        },
+        thumbnails: loader,
+      );
+      addTearDown(provider.dispose);
+
+      await provider.loadVideos();
+
+      expect(loader.loadAllCalls.length, 1);
+      expect(loader.loadAllCalls.single.map((v) => v.id), ['a', 'b']);
+      expect(cleanupCalls, [
+        {'a', 'b'},
+      ]);
+    });
+
+    test('metadata/sort 状态在刷新后保持：排序规则重新应用', () async {
+      final provider = VideoListProvider(
+        initDirectories: () async {},
+        scanVideos: () async => [
+          _video('small', size: 100),
+          _video('big', size: 900),
+        ],
+        cleanupOrphanCaches: (_, __) async {},
+        thumbnails: _FakeThumbnailLoader(),
+      );
+      addTearDown(provider.dispose);
+      provider.setSortOption(VideoSortOption.sizeDesc);
+
+      await provider.loadVideos();
+
+      expect(provider.videos.map((v) => v.id), ['big', 'small']);
+    });
+  });
+
+  group('applyVideoMetadata 守卫', () {
+    test('0×0 无效元信息被忽略：不写入、不通知', () {
+      final provider = VideoListProvider(
+        initDirectories: () async {},
+        scanVideos: () async => [],
+        cleanupOrphanCaches: (_, __) async {},
+        thumbnails: _FakeThumbnailLoader(),
+      );
+      addTearDown(provider.dispose);
+      final video = _video('invalid');
+      provider.debugSetVideos([video]);
+      var notified = 0;
+      provider.addListener(() => notified++);
+
+      provider.applyVideoMetadata(
+        video,
+        const VideoMetadata(
+          duration: Duration(seconds: 10),
+          width: 0,
+          height: 0,
+        ),
+      );
+
+      expect(video.durationMs, isNull);
+      expect(video.resolutionLabel, isNull);
+      expect(notified, 0);
     });
   });
 }

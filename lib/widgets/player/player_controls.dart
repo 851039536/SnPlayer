@@ -11,6 +11,7 @@ import '../../theme/app_font_size.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 import '../../utils/file_utils.dart';
+import '../../services/playback_seek_coordinator.dart';
 import 'player_playback_helpers.dart';
 import 'player_progress_bar.dart';
 import 'speed_selector.dart';
@@ -18,8 +19,11 @@ import 'speed_selector.dart';
 /// 播放器底部常驻控制栏（对齐 fnEncryptedPlayer：始终可见，不自动隐藏）
 ///
 /// 上方进度条，下方操作行：播放/暂停、时间、−10s/+10s、倍速、画中画、全屏。
+/// 提供 [seekCoordinator] 时，播放/暂停、±10s 与进度条 seek 全部走统一协调器
+/// （原先播放中才自动恢复、显式暂停取消、seek 目标位置持久化）。
 class PlayerControls extends StatefulWidget {
   final VideoPlayerController controller;
+  final PlaybackSeekCoordinator? seekCoordinator;
   final bool isFullscreen;
   final VoidCallback onToggleFullscreen;
   final VoidCallback onEnterPip;
@@ -27,6 +31,7 @@ class PlayerControls extends StatefulWidget {
   const PlayerControls({
     super.key,
     required this.controller,
+    this.seekCoordinator,
     required this.isFullscreen,
     required this.onToggleFullscreen,
     required this.onEnterPip,
@@ -65,6 +70,11 @@ class _PlayerControlsState extends State<PlayerControls> {
   }
 
   void _togglePlay(VideoPlayerValue value) {
+    final coordinator = widget.seekCoordinator;
+    if (coordinator != null) {
+      unawaited(coordinator.togglePlayback());
+      return;
+    }
     if (value.isPlaying) {
       widget.controller.pause();
       _playRetryTimer?.cancel();
@@ -81,12 +91,31 @@ class _PlayerControlsState extends State<PlayerControls> {
 
   /// 相对当前位置跳转（负值后退、正值快进），结果夹在 [0, duration] 内
   void _skip(int seconds) {
-    final target = widget.controller.value.position +
-        Duration(seconds: seconds);
+    final delta = Duration(seconds: seconds);
+    final coordinator = widget.seekCoordinator;
+    if (coordinator != null) {
+      unawaited(coordinator.seekBy(delta));
+      return;
+    }
+    final value = widget.controller.value;
+    final wasPlaying = value.isPlaying;
     widget.controller.seekTo(
-      clampSeekPosition(target, widget.controller.value.duration),
+      clampSeekPosition(value.position + delta, value.duration),
     );
-    _playAfterSeek.schedule();
+    // 仅原先播放中才自动恢复；暂停中跳转保持暂停
+    if (wasPlaying) {
+      _playAfterSeek.schedule();
+    }
+  }
+
+  /// 进度条点击/拖动松手提交：统一接入协调器
+  void _seekTo(Duration target) {
+    final coordinator = widget.seekCoordinator;
+    if (coordinator != null) {
+      unawaited(coordinator.seekTo(target));
+      return;
+    }
+    widget.controller.seekTo(target);
   }
 
   void _showSpeedSelector(double currentSpeed) {
@@ -131,6 +160,7 @@ class _PlayerControlsState extends State<PlayerControls> {
             children: [
               PlayerProgressBar(
                 controller: widget.controller,
+                onSeek: _seekTo,
                 onPreviewChanged: _onSeekPreview,
               ),
               Padding(

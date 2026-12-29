@@ -1,12 +1,13 @@
 // lib/services/video_tool_password_service.dart — 视频工具密码模式检测与校验（不落盘/不写解锁缓存）
 
 import '../utils/enc_v3_format.dart';
+import 'v3_credential_verifier.dart';
 import 'v3_header_reader.dart';
 
 /// 视频工具密码服务
 ///
 /// 仅校验密码是否正确并返回错误文本；明文密码由调用方局部持有并用于
-/// 解密源与重新加密结果，校验过程不写入 V3AccessCache。
+/// 解密源与重新加密结果，校验过程不写入 V3AccessCache（派生密钥在校验后清零）。
 class VideoToolPasswordService {
   VideoToolPasswordService._();
 
@@ -26,17 +27,14 @@ class VideoToolPasswordService {
       if (header.isDefaultKey) {
         return null;
       }
-      final keys = EncV3Format.deriveKeys(password, header.salt);
-      try {
-        final metadata =
-            EncV3Format.readMetadataFromHeader(header.bytes, keys.metadataKey);
-        if (metadata == null) {
-          return '密码不正确，或名称信息已损坏';
-        }
-        return null;
-      } finally {
-        keys.clear();
+      // 复用统一凭据验证，仅校验不缓存；成功/失败都会清零派生密钥
+      final credential =
+          V3CredentialVerifier.authenticateOrNull(header, password);
+      if (credential == null) {
+        return '密码不正确，或名称信息已损坏';
       }
+      credential.clearKeys();
+      return null;
     } on V3FormatException catch (e) {
       return e.message;
     } catch (_) {

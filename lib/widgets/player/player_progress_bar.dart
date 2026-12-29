@@ -12,8 +12,13 @@ import '../../theme/app_spacing.dart';
 ///
 /// 深色 GitHub 风格：轨道/缓冲/已播分层 + 滑块；点击跳转，拖动仅更新
 /// 预览（通过 [onPreviewChanged] 通知外部显示目标时间），松手才真正 seek。
+/// 点击/松手提交统一走 [onSeek]（由控制栏接入 `PlaybackSeekCoordinator`，
+/// 自动恢复/暂停语义由协调器决定）；未提供时兼容回退到控制器直接 seek。
 class PlayerProgressBar extends StatelessWidget {
   final VideoPlayerController controller;
+
+  /// 提交 seek 目标（统一接入协调器；缺省回退 controller.seekTo）
+  final ValueChanged<Duration>? onSeek;
 
   /// 拖动预览回调：拖动中传目标时间，松手/取消传 null
   final ValueChanged<Duration?>? onPreviewChanged;
@@ -21,6 +26,7 @@ class PlayerProgressBar extends StatelessWidget {
   const PlayerProgressBar({
     super.key,
     required this.controller,
+    this.onSeek,
     this.onPreviewChanged,
   });
 
@@ -43,7 +49,7 @@ class PlayerProgressBar extends StatelessWidget {
             progress: progress,
             bufferedRanges: value.buffered,
             duration: duration,
-            onSeek: controller.seekTo,
+            onSeek: onSeek ?? controller.seekTo,
             onPreviewChanged: onPreviewChanged,
           ),
         );

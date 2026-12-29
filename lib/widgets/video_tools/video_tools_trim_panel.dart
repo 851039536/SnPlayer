@@ -90,6 +90,9 @@ class VideoToolsTrimPanel extends StatelessWidget {
   final int durationMs;
   final int trimStartMs;
   final int trimEndMs;
+  final String trimStartText;
+  final String trimEndText;
+  final int trimDraftRevision;
   final bool fineTwoRows;
   final bool pauseOnScrub;
   final bool keyboardShortcuts;
@@ -100,8 +103,8 @@ class VideoToolsTrimPanel extends StatelessWidget {
   final bool canCut;
   final bool processing;
   final ValueChanged<VideoCropRange> onRangeChanged;
-  final ValueChanged<VideoCropRange> onEditorChanged;
-  final ValueChanged<String?> onInputError;
+  final void Function(bool isStart, String text) onTrimDraftChanged;
+  final void Function(bool isStart, String text) onTrimCommitField;
   final ValueChanged<bool> onPauseOnScrubChanged;
   final ValueChanged<bool> onFineTrimRowChanged;
   final ValueChanged<bool> onKeyboardShortcutsChanged;
@@ -130,6 +133,9 @@ class VideoToolsTrimPanel extends StatelessWidget {
     required this.durationMs,
     required this.trimStartMs,
     required this.trimEndMs,
+    required this.trimStartText,
+    required this.trimEndText,
+    required this.trimDraftRevision,
     required this.fineTwoRows,
     required this.pauseOnScrub,
     required this.keyboardShortcuts,
@@ -140,8 +146,8 @@ class VideoToolsTrimPanel extends StatelessWidget {
     required this.canCut,
     required this.processing,
     required this.onRangeChanged,
-    required this.onEditorChanged,
-    required this.onInputError,
+    required this.onTrimDraftChanged,
+    required this.onTrimCommitField,
     required this.onPauseOnScrubChanged,
     required this.onFineTrimRowChanged,
     required this.onKeyboardShortcutsChanged,
@@ -215,13 +221,15 @@ class VideoToolsTrimPanel extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 TrimRangeEditor(
-                  durationMs: durationMs,
                   startMs: trimStartMs,
                   endMs: trimEndMs,
+                  startText: trimStartText,
+                  endText: trimEndText,
+                  draftRevision: trimDraftRevision,
                   currentMs: positionMs,
                   enabled: canEdit,
-                  onChanged: onEditorChanged,
-                  onError: onInputError,
+                  onDraftChanged: onTrimDraftChanged,
+                  onCommitField: onTrimCommitField,
                 ),
                 const SizedBox(height: AppSpacing.spacing2),
                 TrimToolbar(

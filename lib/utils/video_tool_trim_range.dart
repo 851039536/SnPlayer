@@ -3,6 +3,26 @@
 import '../config/video_tools.dart';
 import '../models/video_crop_range.dart';
 
+/// 毫秒 → 起止输入框的秒数文本（保留 0.1 秒精度）
+String formatTrimSecondsText(int ms) => (ms / 1000).toStringAsFixed(1);
+
+/// 单个起止输入框的解析结果（[error] 非空时 [valueMs] 为 null）
+class TrimSecondsParseResult {
+  final int? valueMs;
+  final String? error;
+
+  const TrimSecondsParseResult({this.valueMs, this.error});
+}
+
+/// 解析起止输入框文本（秒，允许逗号作小数点；非法/负数给出固定中文错误）
+TrimSecondsParseResult parseTrimSecondsText(String raw) {
+  final seconds = double.tryParse(raw.replaceAll(',', '.').trim());
+  if (seconds == null || seconds.isNaN || seconds.isInfinite || seconds < 0) {
+    return const TrimSecondsParseResult(error: '请输入有效的秒数。');
+  }
+  return TrimSecondsParseResult(valueMs: (seconds * 1000).round());
+}
+
 /// 最短选区时长：短片退化为整片时长
 int trimMinimumGapMs(int durationMs) {
   if (durationMs <= 0) {

@@ -75,7 +75,11 @@ class FolderProvider extends ChangeNotifier {
       notifyListeners();
     } else {
       // 保存失败或目标不存在：以磁盘为准回滚内存状态
-      await loadFolders();
+      try {
+        await loadFolders();
+      } catch (e) {
+        debugPrint('[SnPlayer] FolderProvider: 回滚文件夹列表失败: $e');
+      }
     }
     return success;
   }
@@ -83,7 +87,9 @@ class FolderProvider extends ChangeNotifier {
   /// 删除文件夹（仅空文件夹可删，非空由 FolderMetadataService 拒绝）
   Future<DeleteFolderResult> deleteFolder(String folderName) async {
     final result = await FolderMetadataService.deleteFolder(folderName);
-    if (result == DeleteFolderResult.success) {
+    // success 与 notFound 都意味着元数据中不再有该文件夹：同步内存列表
+    if (result == DeleteFolderResult.success ||
+        result == DeleteFolderResult.notFound) {
       _folders.removeWhere((f) => f.name == folderName);
       if (_selectedFolder == folderName) {
         _selectedFolder = null;

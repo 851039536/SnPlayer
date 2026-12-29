@@ -1,4 +1,4 @@
-// lib/screens/video_tools_workflow.dart — 视频工具工作流（裁剪区间/片段草稿/合并与压缩执行）
+// lib/screens/video_tools_workflow.dart — 视频工具工作流（片段草稿/时间输入委托/合并与批量压缩执行）
 
 import 'package:flutter/material.dart';
 
@@ -7,162 +7,164 @@ import '../models/video_crop_range.dart';
 import '../models/video_item.dart';
 import '../models/video_tool_draft_clip.dart';
 import '../models/video_tool_options.dart';
-import '../providers/video_list_provider.dart';
+import '../providers/video_tool_operations.dart';
 import '../services/video_tool_pipeline.dart';
 import '../utils/video_tool_errors.dart';
 import '../utils/video_tool_time.dart';
 import '../utils/video_tool_trim_range.dart';
-import '../widgets/app_snack_bar.dart';
-import '../widgets/video_tools/video_tool_progress_dialog.dart';
 import 'video_tool_ui.dart';
+import 'video_tools_batch_compress.dart';
+import 'video_tools_trim_draft.dart';
 
 /// 视频工具工作流状态与操作
+///
+/// 裁剪起止输入的状态与草稿在 [VideoToolTrimController]（已提交区间/草稿分离、
+/// 外部覆盖、动作前冲刷）；批量压缩在 [VideoToolBatchCompressController]
+/// （成功即移出队列、失败/取消保留并给出真实汇总）。
 class VideoToolsWorkflow extends ChangeNotifier {
-  bool _disposed = false;
-  VideoItem? _trimSource;
-  int _durationMs = 0;
-  int _trimStartMs = 0;
-  int _trimEndMs = 0;
-  int _trimStepSeconds = VideoToolsConfig.defaultTrimStepSeconds;
-  bool _pauseOnScrub = false;
-  bool _fineTrimRow = false;
-  bool _keyboardShortcuts = false;
-  String? _trimError;
-  String _trimNotice = '';
-  ({String videoId, int startMs, int endMs})? _lastCommitted;
+  VideoToolsWorkflow({
+    VideoToolProgressInvoker? runWithProgress,
+    VideoToolPasswordCollector? collectPasswords,
+    VideoToolNoticePresenter? showNotice,
+    VideoToolCancelledPresenter? showCancelled,
+  })  : _runWithProgress = runWithProgress ?? VideoToolUi.runProgress,
+        _collectPasswords = collectPasswords ?? VideoToolUi.collectPasswords,
+        _showNotice = showNotice ?? VideoToolUi.showNotice,
+        _showCancelled = showCancelled ?? VideoToolUi.showCancelled {
+    _compress = VideoToolBatchCompressController(
+      runWithProgress: _runWithProgress,
+      collectPasswords: _collectPasswords,
+      showNotice: _showNotice,
+      showCancelled: _showCancelled,
+    )..addListener(_onChildChanged);
+    _trim.addListener(_onChildChanged);
+  }
 
+  final VideoToolProgressInvoker _runWithProgress;
+  final VideoToolPasswordCollector _collectPasswords;
+  final VideoToolNoticePresenter _showNotice;
+  final VideoToolCancelledPresenter _showCancelled;
+  final VideoToolTrimController _trim = VideoToolTrimController();
+  late final VideoToolBatchCompressController _compress;
+
+  bool _disposed = false;
+  ({String videoId, int startMs, int endMs})? _lastCommitted;
   final List<VideoToolDraftClip> _clips = [];
   int _clipCounter = 0;
   String? _mergeError;
+  bool _mergeProcessing = false;
 
-  final List<VideoItem> _compressItems = [];
-  CompressOptions _compressOptions = CompressOptions.defaults();
-  String? _compressError;
-  bool _processing = false;
-
-  VideoItem? get trimSource => _trimSource;
-  int get durationMs => _durationMs;
-  int get trimStartMs => _trimStartMs;
-  int get trimEndMs => _trimEndMs;
-  int get trimStepSeconds => _trimStepSeconds;
-  bool get pauseOnScrub => _pauseOnScrub;
-  bool get fineTrimRow => _fineTrimRow;
-  bool get keyboardShortcuts => _keyboardShortcuts;
-  String? get trimError => _trimError;
-  String get trimNotice => _trimNotice;
+  VideoItem? get trimSource => _trim.source;
+  int get durationMs => _trim.durationMs;
+  int get trimStartMs => _trim.startMs;
+  int get trimEndMs => _trim.endMs;
+  String get trimStartText => _trim.startText;
+  String get trimEndText => _trim.endText;
+  int get trimDraftRevision => _trim.draftRevision;
+  int get trimStepSeconds => _trim.stepSeconds;
+  bool get pauseOnScrub => _trim.pauseOnScrub;
+  bool get fineTrimRow => _trim.fineTrimRow;
+  bool get keyboardShortcuts => _trim.keyboardShortcuts;
+  String? get trimError => _trim.error;
+  String get trimNotice => _trim.notice;
   List<VideoToolDraftClip> get clips => List.unmodifiable(_clips);
   String? get mergeError => _mergeError;
-  List<VideoItem> get compressItems => List.unmodifiable(_compressItems);
-  CompressOptions get compressOptions => _compressOptions;
-  String? get compressError => _compressError;
-  bool get processing => _processing;
-
+  List<VideoItem> get compressItems => _compress.items;
+  CompressOptions get compressOptions => _compress.options;
+  String? get compressError => _compress.error;
+  String? get compressNotice => _compress.notice;
+  int get compressSucceededCount => _compress.succeededCount;
+  bool get compressCancelled => _compress.cancelled;
+  bool get processing => _mergeProcessing || _compress.processing;
   int get selectedClipCount => _clips.where((clip) => clip.selected).length;
+  bool get compressAtLimit => _compress.atLimit;
 
-  bool get compressAtLimit =>
-      _compressItems.length >= VideoToolsConfig.compressMaxBatch;
+  void _onChildChanged() {
+    notifyListeners();
+  }
 
   void setSource(VideoItem video, int durationMs) {
-    _trimSource = video;
-    _durationMs = durationMs;
-    _trimStartMs = 0;
-    _trimEndMs = durationMs;
     _lastCommitted = null;
-    _trimError = null;
-    _trimNotice = '';
     _mergeError = null;
-    notifyListeners();
+    _trim.setSource(video, durationMs);
   }
 
   void clearTrimSource() {
-    _trimSource = null;
-    _durationMs = 0;
-    _trimStartMs = 0;
-    _trimEndMs = 0;
     _lastCommitted = null;
-    _trimError = null;
-    _trimNotice = '';
-    notifyListeners();
+    _trim.clearSource();
   }
 
   void setTrimError(String? message) {
-    _trimError = message;
-    notifyListeners();
+    _trim.setError(message);
   }
 
+  /// 外部提交/改变选区（拖动时间轴等）：覆盖陈旧输入草稿
   void updateRange(VideoCropRange range) {
-    _trimStartMs = range.startMs;
-    _trimEndMs = range.endMs;
-    _trimNotice = '';
-    _trimError = null;
-    notifyListeners();
+    _trim.updateRange(range);
+  }
+
+  /// 输入框按键：只更新草稿文本（不触发通知，输入框自身已显示文本）
+  void updateTrimDraft(bool isStart, String text) {
+    _trim.updateDraft(isStart, text);
+  }
+
+  /// 提交单个起止输入框（失焦/回车）：非法时恢复已提交值并报错
+  bool commitTrimField(bool isStart, String rawText) {
+    return _trim.commitField(isStart, rawText);
   }
 
   void setPauseOnScrub(bool value) {
-    _pauseOnScrub = value;
-    notifyListeners();
+    _trim.setPauseOnScrub(value);
   }
 
   void setFineTrimRow(bool value) {
-    _fineTrimRow = value;
-    notifyListeners();
+    _trim.setFineTrimRow(value);
   }
 
   void setKeyboardShortcuts(bool value) {
-    _keyboardShortcuts = value;
-    notifyListeners();
+    _trim.setKeyboardShortcuts(value);
   }
 
   void setStepSeconds(int seconds) {
-    _trimStepSeconds = seconds;
-    notifyListeners();
+    _trim.setStepSeconds(seconds);
   }
 
   void selectWhole() {
-    if (_trimSource == null) {
-      return;
-    }
-    _trimStartMs = 0;
-    _trimEndMs = _durationMs;
-    _trimNotice = '';
-    _trimError = null;
-    notifyListeners();
+    _trim.selectWhole();
   }
 
   void snapStart(int positionMs) {
-    _trimStartMs = trimStartAtPlayhead(positionMs, _trimEndMs, _durationMs);
-    _trimNotice = '';
-    _trimError = null;
-    notifyListeners();
+    _trim.snapStart(positionMs);
   }
 
   void snapEnd(int positionMs) {
-    _trimEndMs = trimEndAtPlayhead(positionMs, _trimStartMs, _durationMs);
-    _trimNotice = '';
-    _trimError = null;
-    notifyListeners();
+    _trim.snapEnd(positionMs);
   }
 
   bool get _committedCurrentRange {
     final committed = _lastCommitted;
-    final source = _trimSource;
+    final source = _trim.source;
     if (committed == null || source == null) {
       return false;
     }
     return committed.videoId == source.id &&
-        committed.startMs == _trimStartMs &&
-        committed.endMs == _trimEndMs;
+        committed.startMs == _trim.startMs &&
+        committed.endMs == _trim.endMs;
   }
 
   String? get cutDisabledReason {
-    if (_trimSource == null) {
+    if (_trim.source == null) {
       return null;
-    }
-    if (_trimEndMs - _trimStartMs <= 0) {
-      return '请先选择有效的片段范围。';
     }
     if (_clips.length >= VideoToolsConfig.mergeMaxClips) {
       return '已达到 ${VideoToolsConfig.mergeMaxClips} 个片段上限，请先删除不需要的片段后再加入。';
+    }
+    // 草稿有改动时以动作冲刷结果为准，不用陈旧的已提交状态禁用按钮
+    if (_trim.draftDirty) {
+      return null;
+    }
+    if (_trim.endMs - _trim.startMs <= 0) {
+      return '请先选择有效的片段范围。';
     }
     if (_committedCurrentRange) {
       return '这个范围已经加入列表且还没有改动；可以拖回起点另选一个范围。';
@@ -171,34 +173,41 @@ class VideoToolsWorkflow extends ChangeNotifier {
   }
 
   bool get canCut {
-    return _trimSource != null &&
-        !_processing &&
-        _trimEndMs > _trimStartMs &&
-        _clips.length < VideoToolsConfig.mergeMaxClips &&
-        !_committedCurrentRange;
+    if (_trim.source == null || processing) {
+      return false;
+    }
+    if (_clips.length >= VideoToolsConfig.mergeMaxClips) {
+      return false;
+    }
+    if (_trim.draftDirty) {
+      return true;
+    }
+    return _trim.endMs > _trim.startMs && !_committedCurrentRange;
   }
 
   void cutToMergeList() {
-    final source = _trimSource;
-    if (source == null || _processing) {
+    final source = _trim.source;
+    if (source == null || processing) {
       return;
     }
-    final cutStart = _trimStartMs;
-    final cutEnd = _trimEndMs;
+    // 先提交输入框里的最新数值，确保“显示的范围”就是“加入列表的范围”
+    if (!_trim.flushDraft()) {
+      return;
+    }
+    final cutStart = _trim.startMs;
+    final cutEnd = _trim.endMs;
     if (cutEnd <= cutStart) {
-      _trimError = '请先选择有效的片段范围。';
-      notifyListeners();
+      _trim.setError('请先选择有效的片段范围。');
       return;
     }
     if (_clips.length >= VideoToolsConfig.mergeMaxClips) {
-      _trimError =
-          '已达到 ${VideoToolsConfig.mergeMaxClips} 个片段上限，未加入。请先删除不需要的片段。';
-      notifyListeners();
+      _trim.setError(
+        '已达到 ${VideoToolsConfig.mergeMaxClips} 个片段上限，未加入。请先删除不需要的片段。',
+      );
       return;
     }
     if (_committedCurrentRange) {
-      _trimError = '这个范围已经加入列表且没有改动，未重复加入；可以拖回起点另选一个范围。';
-      notifyListeners();
+      _trim.setError('这个范围已经加入列表且没有改动，未重复加入；可以拖回起点另选一个范围。');
       return;
     }
     _clipCounter++;
@@ -213,22 +222,17 @@ class VideoToolsWorkflow extends ChangeNotifier {
       startMs: cutStart,
       endMs: cutEnd,
     );
-    _trimError = null;
     _mergeError = null;
     final addedIndex = _clips.length;
-    final next = remainingTrimRangeAfterCut(_durationMs, cutEnd);
-    if (next != null) {
-      _trimStartMs = next.startMs;
-      _trimEndMs = next.endMs;
-      _trimNotice = '已加入第 $addedIndex 段（'
-          '${formatVideoToolTime(cutStart)} → ${formatVideoToolTime(cutEnd)}）。'
-          '下一段起点已移到 ${formatVideoToolTime(next.startMs)}。';
-    } else {
-      _trimNotice = '已加入第 $addedIndex 段（'
-          '${formatVideoToolTime(cutStart)} → ${formatVideoToolTime(cutEnd)}）。'
-          '已到原片结尾，不再自动生成尾段；可以拖回起点另选。';
-    }
-    notifyListeners();
+    final next = remainingTrimRangeAfterCut(_trim.durationMs, cutEnd);
+    final notice = next != null
+        ? '已加入第 $addedIndex 段（'
+            '${formatVideoToolTime(cutStart)} → ${formatVideoToolTime(cutEnd)}）。'
+            '下一段起点已移到 ${formatVideoToolTime(next.startMs)}。'
+        : '已加入第 $addedIndex 段（'
+            '${formatVideoToolTime(cutStart)} → ${formatVideoToolTime(cutEnd)}）。'
+            '已到原片结尾，不再自动生成尾段；可以拖回起点另选。';
+    _trim.applyCutAdvance(next, notice: notice);
   }
 
   void toggleClip(int index) {
@@ -262,11 +266,12 @@ class VideoToolsWorkflow extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 执行选中片段：单段走裁剪（`_裁剪` 命名），多段走合并（`_合并_时间戳` 命名）
   Future<void> runMerge(
     BuildContext context,
-    VideoListProvider provider,
+    VideoToolOperations operations,
   ) async {
-    if (_processing) {
+    if (processing) {
       return;
     }
     final selected = _clips.where((clip) => clip.selected).toList();
@@ -275,11 +280,11 @@ class VideoToolsWorkflow extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    _processing = true;
+    _mergeProcessing = true;
     _mergeError = null;
     notifyListeners();
     try {
-      final passwords = await VideoToolUi.collectPasswords(
+      final passwords = await _collectPasswords(
         context,
         [for (final clip in selected) clip.video],
       );
@@ -289,11 +294,11 @@ class VideoToolsWorkflow extends ChangeNotifier {
       final VideoToolOutcome outcome;
       if (selected.length == 1) {
         final clip = selected.first;
-        outcome = await VideoToolProgressDialog.run<VideoToolOutcome>(
+        outcome = await _runWithProgress(
           context,
           label: '正在生成选中片段',
           fileName: clip.video.displayName,
-          action: (controller) => provider.videoTools.crop(
+          action: (controller) => operations.crop(
             clip.video,
             clip.range,
             password: passwords[clip.video.id],
@@ -301,11 +306,11 @@ class VideoToolsWorkflow extends ChangeNotifier {
           ),
         );
       } else {
-        outcome = await VideoToolProgressDialog.run<VideoToolOutcome>(
+        outcome = await _runWithProgress(
           context,
           label: '正在合并视频',
           fileName: selected.first.video.displayName,
-          action: (controller) => provider.videoTools.merge(
+          action: (controller) => operations.merge(
             [for (final clip in selected) clip.toSelection()],
             passwords,
             controller: controller,
@@ -313,14 +318,14 @@ class VideoToolsWorkflow extends ChangeNotifier {
         );
       }
       if (context.mounted) {
-        AppSnackBar.show(context, '已生成「${outcome.displayName}」');
+        _showNotice(context, '已生成「${outcome.displayName}」');
       }
     } on VideoToolException catch (e) {
       if (!context.mounted) {
         return;
       }
       if (e.code == VideoToolErrorMapper.cancelled) {
-        VideoToolUi.showCancelled(context);
+        _showCancelled(context);
       } else {
         _mergeError = e.message;
       }
@@ -330,136 +335,37 @@ class VideoToolsWorkflow extends ChangeNotifier {
         detail: e.toString(),
       );
     } finally {
-      _processing = false;
+      _mergeProcessing = false;
       notifyListeners();
     }
   }
 
   void addCompressVideos(List<VideoItem> videos) {
-    var overflow = false;
-    for (final video in videos) {
-      if (_compressItems.any((item) => item.id == video.id)) {
-        continue;
-      }
-      if (_compressItems.length >= VideoToolsConfig.compressMaxBatch) {
-        overflow = true;
-        break;
-      }
-      _compressItems.add(video);
-    }
-    _compressError = overflow
-        ? '一次最多压缩 ${VideoToolsConfig.compressMaxBatch} 个视频，超出部分未添加。'
-        : null;
-    notifyListeners();
+    _compress.addVideos(videos);
   }
 
   void removeCompressAt(int index) {
-    if (_processing) {
+    if (_mergeProcessing) {
       return;
     }
-    _compressItems.removeAt(index);
-    _compressError = null;
-    notifyListeners();
+    _compress.removeAt(index);
   }
 
   void setCompressOptions(CompressOptions options) {
-    _compressOptions = options;
-    notifyListeners();
+    _compress.setOptions(options);
   }
 
   void setCompressError(String? message) {
-    _compressError = message;
-    notifyListeners();
+    _compress.setError(message);
   }
 
   Future<void> runCompress(
     BuildContext context,
-    VideoListProvider provider,
-  ) async {
-    if (_processing) {
-      return;
-    }
-    final invalid = _compressOptions.validate();
-    if (invalid != null) {
-      _compressError = invalid;
-      notifyListeners();
-      return;
-    }
-    if (_compressItems.isEmpty) {
-      _compressError = '请先添加要压缩的视频。';
-      notifyListeners();
-      return;
-    }
-    _processing = true;
-    _compressError = null;
-    notifyListeners();
-    var success = 0;
-    final failures = <String>[];
-    try {
-      final items = List<VideoItem>.from(_compressItems);
-      final passwords = await VideoToolUi.collectPasswords(context, items);
-      if (!context.mounted) {
-        return;
-      }
-      for (final video in items) {
-        if (!context.mounted) {
-          break;
-        }
-        try {
-          await VideoToolProgressDialog.run<VideoToolOutcome>(
-            context,
-            label: '正在压缩视频',
-            fileName: video.displayName,
-            action: (controller) => provider.videoTools.compress(
-              video,
-              _compressOptions,
-              password: passwords[video.id],
-              controller: controller,
-            ),
-          );
-          success++;
-        } on VideoToolException catch (e) {
-          if (e.code == VideoToolErrorMapper.cancelled) {
-            if (context.mounted) {
-              VideoToolUi.showCancelled(context);
-            }
-            break;
-          }
-          failures.add('${video.displayName}：${e.message}');
-        } catch (_) {
-          failures.add(
-            '${video.displayName}：'
-            '${VideoToolErrorMapper.messageFor(VideoToolErrorMapper.unknown)}',
-          );
-        }
-      }
-      if (!context.mounted) {
-        return;
-      }
-      if (failures.isEmpty && success > 0) {
-        AppSnackBar.show(context, '压缩完成，已保存 $success 个新视频');
-      } else if (failures.isNotEmpty) {
-        _compressError = failures.join('；');
-      }
-    } on VideoToolException catch (e) {
-      if (!context.mounted) {
-        return;
-      }
-      if (e.code == VideoToolErrorMapper.cancelled) {
-        VideoToolUi.showCancelled(context);
-      } else {
-        _compressError = e.message;
-      }
-    } catch (e) {
-      _compressError = VideoToolErrorMapper.messageFor(
-        VideoToolErrorMapper.unknown,
-        detail: e.toString(),
-      );
-    } finally {
-      _processing = false;
-      notifyListeners();
-    }
+    VideoToolOperations operations,
+  ) {
+    return _compress.run(context, operations);
   }
+
   @override
   void notifyListeners() {
     if (!_disposed) {
@@ -470,7 +376,10 @@ class VideoToolsWorkflow extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _compress.removeListener(_onChildChanged);
+    _trim.removeListener(_onChildChanged);
+    _compress.dispose();
+    _trim.dispose();
     super.dispose();
   }
-
 }

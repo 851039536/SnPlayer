@@ -5,12 +5,15 @@ import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.DocumentsContract
 import android.util.Rational
+import com.snplayer.sn_player.video.VideoMetadataException
+import com.snplayer.sn_player.video.VideoMetadataExtractor
 import com.snplayer.sn_player.video.VideoToolProbe
 import com.snplayer.sn_player.video.VideoTransformController
 import io.flutter.embedding.android.FlutterActivity
@@ -19,10 +22,15 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.Result
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.snplayer.sn_player/file"
     private val REQUEST_OPEN_FOLDER = 1001
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val metadataExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private var pendingFolderResult: Result? = null
     private var methodChannel: MethodChannel? = null
     private var videoTransformController: VideoTransformController? = null
@@ -47,7 +55,7 @@ class MainActivity : FlutterActivity() {
                     result.error("NO_PATH", "path is null", null)
                     return@setMethodCallHandler
                 }
-                getVideoMetadata(path, result)
+                handleVideoMetadata(path, result)
             } else if (call.method == "writeFileRange") {
                 val path = call.argument<String>("path")
                 val offset = call.argument<Number>("offset")?.toLong()
@@ -104,16 +112,7 @@ class MainActivity : FlutterActivity() {
                     result.error("NO_PATH", "path is null", null)
                     return@setMethodCallHandler
                 }
-                try {
-                    val file = File(path)
-                    if (!file.exists()) {
-                        result.error("FILE_NOT_FOUND", "file not found: $path", null)
-                        return@setMethodCallHandler
-                    }
-                    result.success(VideoToolProbe.probe(path))
-                } catch (e: Exception) {
-                    result.error("PROBE_FAILED", e.message, null)
-                }
+                handleVideoToolProbe(path, result)
             } else {
                 result.notImplemented()
             }
@@ -121,6 +120,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        metadataExecutor.shutdownNow()
         videoTransformController?.release()
         videoTransformController = null
         super.onDestroy()
@@ -267,53 +268,73 @@ class MainActivity : FlutterActivity() {
     }
 
     // ----------------------------------------------------------------
-    // 视频元信息（时长 / 分辨率）
+    // 视频元信息（时长 / 分辨率 / 轨道）—— 后台线程提取，主线程回传
     // ----------------------------------------------------------------
 
     /**
-     * 用 MediaMetadataRetriever 读取时长与宽高。
-     * 竖屏视频的宽高按旋转角归一，避免 1080x1920 显示为 1920x1080。
+     * getVideoMetadata：在单线程 executor 读取时长与归一宽高，主线程回调。
+     * 失败码保持原契约：FILE_NOT_FOUND / METADATA_FAILED。
      */
-    private fun getVideoMetadata(path: String, result: Result) {
-        val file = File(path)
-        if (!file.exists()) {
-            result.error("FILE_NOT_FOUND", "file not found: $path", null)
-            return
+    private fun handleVideoMetadata(path: String, result: Result) {
+        dispatchMetadataTask("METADATA_FAILED", result) {
+            VideoMetadataExtractor.extract(path).toMetadataMap()
         }
+    }
 
-        val retriever = MediaMetadataRetriever()
+    /**
+     * getVideoToolProbe：在单线程 executor 读取轨道/尺寸/时长，主线程回调。
+     * 失败码保持原契约：FILE_NOT_FOUND / PROBE_FAILED。
+     */
+    private fun handleVideoToolProbe(path: String, result: Result) {
+        dispatchMetadataTask("PROBE_FAILED", result) {
+            VideoToolProbe.probe(path)
+        }
+    }
+
+    /**
+     * 两个元信息方法共用同一单线程 executor，避免主线程做阻塞式
+     * MediaMetadataRetriever 解析；结果统一 post 回主线程再回调 Flutter Result。
+     * 文件缺失沿用 FILE_NOT_FOUND，其余失败映射回调用方原错误码。
+     */
+    private fun dispatchMetadataTask(
+        failureCode: String,
+        result: Result,
+        task: () -> Map<String, Any?>
+    ) {
         try {
-            retriever.setDataSource(path)
-            val durationMs = retriever
-                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toLongOrNull() ?: 0L
-            var width = retriever
-                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
-                ?.toIntOrNull() ?: 0
-            var height = retriever
-                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
-                ?.toIntOrNull() ?: 0
-            val rotation = retriever
-                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
-                ?.toIntOrNull() ?: 0
-            if (rotation == 90 || rotation == 270) {
-                val swap = width
-                width = height
-                height = swap
+            metadataExecutor.execute {
+                var payload: Map<String, Any?>? = null
+                var errorCode: String? = null
+                var errorMessage: String? = null
+                try {
+                    payload = task()
+                } catch (e: VideoMetadataException) {
+                    errorCode = if (e.code == VideoMetadataExtractor.FILE_NOT_FOUND) {
+                        e.code
+                    } else {
+                        failureCode
+                    }
+                    errorMessage = e.message
+                } catch (e: Exception) {
+                    errorCode = failureCode
+                    errorMessage = e.message
+                }
+                val replyPayload = payload
+                val replyErrorCode = errorCode
+                val replyErrorMessage = errorMessage
+                mainHandler.post {
+                    if (isDestroyed) {
+                        return@post
+                    }
+                    if (replyErrorCode != null) {
+                        result.error(replyErrorCode, replyErrorMessage, null)
+                    } else {
+                        result.success(replyPayload)
+                    }
+                }
             }
-            result.success(mapOf(
-                "durationMs" to durationMs,
-                "width" to width,
-                "height" to height
-            ))
-        } catch (e: Exception) {
-            result.error("METADATA_FAILED", e.message, null)
-        } finally {
-            try {
-                retriever.release()
-            } catch (_: Exception) {
-                // 忽略释放异常
-            }
+        } catch (_: RejectedExecutionException) {
+            result.error(failureCode, "metadata executor is shut down", null)
         }
     }
 }

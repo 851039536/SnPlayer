@@ -25,6 +25,23 @@ class VideoToolNaming {
     return _build(firstDisplayName, '_合并_$stamp');
   }
 
+  /// 按选中片段数给出将生成的输出显示名预览
+  ///
+  /// 单片段实际走裁剪命名（`_裁剪`），≥2 片段走合并命名（`_合并_时间戳`），
+  /// 预览必须与执行路径一致，避免界面承诺的名称与落盘名称不符。
+  static String? previewOutputName({
+    required int selectedCount,
+    required String? firstDisplayName,
+    required DateTime now,
+  }) {
+    if (selectedCount <= 0 || firstDisplayName == null) {
+      return null;
+    }
+    return selectedCount == 1
+        ? cropName(firstDisplayName)
+        : mergeName(firstDisplayName, now);
+  }
+
   static String _build(String sourceName, String suffix) {
     final stem = _stripMediaExtension(sourceName);
     final raw = '${stem.isEmpty ? '视频' : stem}$suffix.${VideoToolsConfig.outputExtension}';

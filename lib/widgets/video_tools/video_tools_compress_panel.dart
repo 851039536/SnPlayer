@@ -15,6 +15,7 @@ class VideoToolsCompressPanel extends StatelessWidget {
   final List<VideoItem> items;
   final CompressOptions options;
   final String? error;
+  final String? notice;
   final bool processing;
   final VoidCallback onAdd;
   final void Function(int index) onRemove;
@@ -26,6 +27,7 @@ class VideoToolsCompressPanel extends StatelessWidget {
     required this.items,
     required this.options,
     this.error,
+    this.notice,
     required this.processing,
     required this.onAdd,
     required this.onRemove,
@@ -82,6 +84,16 @@ class VideoToolsCompressPanel extends StatelessWidget {
               ),
             ],
           ),
+          if (notice != null)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.spacing2),
+              child: Text(
+                notice!,
+                style: textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
           if (error != null)
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.spacing2),

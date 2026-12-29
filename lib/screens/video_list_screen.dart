@@ -1,4 +1,4 @@
-// lib/screens/video_list_screen.dart — 视频列表主页面（权限初始化/文件夹标签/卡片网格/批量加密导入/缓存清理）
+// lib/screens/video_list_screen.dart — 视频列表主页面（启动状态机/单飞初始化/生命周期恢复/权限单次导航/文件夹标签/卡片网格/导入/缓存清理）
 
 import 'dart:async';
 
@@ -10,9 +10,11 @@ import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
 import '../services/permission_service.dart';
 import '../theme/app_spacing.dart';
+import '../widgets/app_snack_bar.dart';
 import '../widgets/folder_tabs.dart';
 import '../widgets/status_view.dart';
 import '../widgets/video_collection.dart';
+import '../widgets/video_dialogs.dart';
 import '../widgets/video_list_app_bar.dart';
 import '../widgets/video_list_bottom_bar.dart';
 import '../widgets/video_list_toolbar.dart';
@@ -20,9 +22,8 @@ import 'list_actions_handler.dart';
 import 'video_actions_handler.dart';
 import 'visible_thumbnail_scheduler.dart';
 
-/// 视频列表主页面
-///
-/// AppBar + 文件夹标签 + 视频卡片网格 + 底部状态栏
+enum _StartupPhase { loading, permissionRequired, error, ready }
+
 class VideoListScreen extends StatefulWidget {
   const VideoListScreen({super.key});
 
@@ -30,27 +31,27 @@ class VideoListScreen extends StatefulWidget {
   State<VideoListScreen> createState() => _VideoListScreenState();
 }
 
-class _VideoListScreenState extends State<VideoListScreen> {
-  bool _hasPermission = false;
-  bool _isInitializing = true;
+class _VideoListScreenState extends State<VideoListScreen>
+    with WidgetsBindingObserver {
+  _StartupPhase _phase = _StartupPhase.loading;
+  String? _startupError;
+  StoragePermissionRequirement? _permissionRequirement;
+
+  Future<void>? _initInFlight;
+  bool _permissionRequestInFlight = false;
+  bool _pendingImportAfterPermission = false;
+  bool _importFlowInFlight = false;
 
   final ScrollController _scrollController = ScrollController();
-
-  /// 可见区缩略图调度器（滚动防抖 + 区间计算 + 去重请求）
   late final VisibleThumbnailScheduler _thumbnailScheduler;
-
-  /// 卡片操作分发器
   final VideoActionsHandler _actions = VideoActionsHandler();
 
-  /// 缓存的 Provider 引用
-  ///
-  /// dispose() 中不能再通过 context 查找祖先 Provider（元素树已失活，会抛
-  /// "Looking up a deactivated widget's ancestor is unsafe"），故在此预先缓存。
   VideoListProvider? _videoProvider;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _thumbnailScheduler = VisibleThumbnailScheduler(
       scrollController: _scrollController,
       isMounted: () => mounted,
@@ -60,7 +61,7 @@ class _VideoListScreenState extends State<VideoListScreen> {
         }
       },
     )..attach();
-    _initApp();
+    unawaited(_initApp());
   }
 
   @override
@@ -69,55 +70,268 @@ class _VideoListScreenState extends State<VideoListScreen> {
     _videoProvider = context.read<VideoListProvider>();
   }
 
-  /// 重置可见区间跟踪（列表内容变化后必须调用，否则去重会跳过应有的加载）
-  void _resetVisibleRangeTracking() {
-    _thumbnailScheduler.resetTracking();
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      unawaited(_onAppResumed());
+    }
   }
 
-  /// 计算可见区间并请求缩略图
+  void _resetVisibleRangeTracking() => _thumbnailScheduler.resetTracking();
+
   void _loadThumbnailsForVisibleRange() {
     _thumbnailScheduler.loadVisibleForContext(context);
   }
 
-  Future<void> _initApp() async {
-    // 1. 请求权限
-    final hasPerm = await PermissionService.requestStoragePermission();
-    if (mounted) {
-      setState(() { _hasPermission = hasPerm; });
+  Future<void> _initApp() {
+    final inFlight = _initInFlight;
+    if (inFlight != null) {
+      return inFlight;
     }
-
-    if (!hasPerm) {
-      if (mounted) {
-        setState(() { _isInitializing = false; });
+    late final Future<void> tracked;
+    tracked = _runInitApp().whenComplete(() {
+      if (identical(_initInFlight, tracked)) {
+        _initInFlight = null;
       }
+    });
+    _initInFlight = tracked;
+    return tracked;
+  }
+
+  Future<void> _runInitApp() async {
+    if (!mounted) {
       return;
     }
-
-    // 2. 加载数据
-    if (!mounted) { return; }
-    final folderProvider = context.read<FolderProvider>();
-    final videoProvider = context.read<VideoListProvider>();
-
-    await folderProvider.loadFolders();
-    await videoProvider.loadVideos();
-
-    // 先展示网格（含占位图），缩略图后台异步加载
-    if (mounted) {
-      setState(() { _isInitializing = false; });
-    }
-    unawaited(videoProvider.loadThumbnails());
-
-    // 首屏可见区缩略图（loadThumbnails 之外的兜底，确保当前视口优先）
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) { _loadThumbnailsForVisibleRange(); }
+    setState(() {
+      _phase = _StartupPhase.loading;
+      _startupError = null;
     });
+    try {
+      final status = await PermissionService.checkStoragePermission();
+      if (!mounted) {
+        return;
+      }
+      _permissionRequirement = status.requirement;
+      if (!status.granted) {
+        setState(() => _phase = _StartupPhase.permissionRequired);
+        return;
+      }
+      final folderProvider = context.read<FolderProvider>();
+      final videoProvider = context.read<VideoListProvider>();
+      await folderProvider.loadFolders();
+      if (!mounted) {
+        return;
+      }
+      // loadVideos 提交后自动触发全量缩略图/元信息恢复
+      await videoProvider.loadVideos();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _phase = _StartupPhase.ready;
+        _startupError = null;
+      });
+      _resetVisibleRangeTracking();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _phase == _StartupPhase.ready) {
+          _loadThumbnailsForVisibleRange();
+        }
+      });
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoListScreen 初始化失败: $e');
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _phase = _StartupPhase.error;
+        _startupError = '初始化失败，请检查存储权限后重试\n$e';
+      });
+    } finally {
+      // 任何提前返回路径都不得停留在 loading 态
+      if (mounted && _phase == _StartupPhase.loading) {
+        setState(() {
+          _phase = _StartupPhase.error;
+          _startupError ??= '初始化未完成，请重试';
+        });
+      }
+    }
+  }
+
+  Future<StoragePermissionStatus?> _checkPermissionSafely() async {
+    try {
+      return await PermissionService.checkStoragePermission();
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoListScreen 检查权限失败: $e');
+      return null;
+    }
+  }
+
+  Future<void> _onAppResumed() async {
+    if (!mounted || _initInFlight != null) {
+      return;
+    }
+    if (_phase == _StartupPhase.ready) {
+      if (!_pendingImportAfterPermission) {
+        return;
+      }
+      final status = await _checkPermissionSafely();
+      if (!mounted) {
+        return;
+      }
+      if (status == null || !status.granted) {
+        _pendingImportAfterPermission = false;
+        return;
+      }
+      _permissionRequirement = status.requirement;
+      await _resumePendingImport();
+      return;
+    }
+    if (_phase == _StartupPhase.loading) {
+      return;
+    }
+    final status = await _checkPermissionSafely();
+    if (!mounted || status == null) {
+      return;
+    }
+    _permissionRequirement = status.requirement;
+    if (status.granted) {
+      await _initApp();
+    }
+  }
+
+  Future<void> _onGrantPermission() async {
+    if (_permissionRequestInFlight) {
+      return;
+    }
+    setState(() {
+      _permissionRequestInFlight = true;
+      _startupError = null;
+    });
+    try {
+      final granted = await PermissionService.requestStoragePermission();
+      if (!mounted) {
+        return;
+      }
+      if (granted) {
+        await _initApp();
+        return;
+      }
+      final status = await _checkPermissionSafely();
+      if (!mounted) {
+        return;
+      }
+      if (status != null) {
+        _permissionRequirement = status.requirement;
+        if (status.granted) {
+          await _initApp();
+          return;
+        }
+      }
+      if (_phase == _StartupPhase.loading || _phase == _StartupPhase.ready) {
+        return;
+      }
+      final isManage = _permissionRequirement !=
+          StoragePermissionRequirement.legacyStorage;
+      setState(() {
+        _phase = _StartupPhase.permissionRequired;
+        _startupError = isManage
+            ? '尚未获得「所有文件访问」权限，请授权后返回应用'
+            : '尚未授予存储权限，请重试';
+      });
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoListScreen 请求权限失败: $e');
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _phase = _StartupPhase.error;
+        _startupError = '打开权限设置失败，请重试\n$e';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _permissionRequestInFlight = false);
+      } else {
+        _permissionRequestInFlight = false;
+      }
+    }
+  }
+
+  Future<void> _startImport() async {
+    if (_importFlowInFlight) {
+      return;
+    }
+    _importFlowInFlight = true;
+    try {
+      final status = await _checkPermissionSafely();
+      if (!mounted) {
+        return;
+      }
+      if (status == null) {
+        AppSnackBar.show(context, '无法检查存储权限，请重试', isError: true);
+        return;
+      }
+      _permissionRequirement = status.requirement;
+      if (status.granted) {
+        await _runImportFlow();
+        return;
+      }
+      if (status.requirement == StoragePermissionRequirement.legacyStorage) {
+        final granted = await PermissionService.requestStoragePermission();
+        if (!mounted) {
+          return;
+        }
+        if (granted) {
+          await _runImportFlow();
+        } else {
+          AppSnackBar.show(context, '未授予存储权限，无法导入视频', isError: true);
+        }
+        return;
+      }
+      // Android 11+：告知用户后单次跳转「所有文件访问」设置；返回后由生命周期恢复导入
+      final goSettings = await VideoDialogs.showFullAccessGuide(context);
+      if (goSettings == true && mounted) {
+        _pendingImportAfterPermission = true;
+        await PermissionService.openPermissionSettings();
+      }
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoListScreen 导入入口失败: $e');
+      if (mounted) {
+        AppSnackBar.show(context, '导入失败，请重试', isError: true);
+      }
+    } finally {
+      _importFlowInFlight = false;
+    }
+  }
+
+  Future<void> _resumePendingImport() async {
+    if (!_pendingImportAfterPermission || _importFlowInFlight || !mounted) {
+      return;
+    }
+    _pendingImportAfterPermission = false;
+    _importFlowInFlight = true;
+    try {
+      await _runImportFlow();
+    } finally {
+      _importFlowInFlight = false;
+    }
+  }
+
+  Future<void> _runImportFlow() async {
+    try {
+      await ListActionsHandler.importVideos(context);
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoListScreen 导入失败: $e');
+      if (mounted) {
+        AppSnackBar.show(context, '导入失败，请重试', isError: true);
+      }
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _thumbnailScheduler.dispose();
     _scrollController.dispose();
-    // 用缓存的引用，避免在 dispose 中查找已失活的祖先 Provider
     _videoProvider?.cancelThumbnailLoading();
     super.dispose();
   }
@@ -125,39 +339,16 @@ class _VideoListScreenState extends State<VideoListScreen> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-
-    if (_isInitializing) {
-      return Scaffold(
-        backgroundColor: colorScheme.surface,
-        body: const StatusView(loading: true, title: '正在初始化...'),
-      );
+    if (_phase != _StartupPhase.ready) {
+      return _buildStartupScaffold(colorScheme);
     }
-
-    if (!_hasPermission) {
-      return Scaffold(
-        backgroundColor: colorScheme.surface,
-        body: StatusView(
-          icon: Icons.folder_off_rounded,
-          title: '需要存储权限才能访问视频文件',
-          message: '请在设置中授予存储权限',
-          action: FilledButton.icon(
-            onPressed: _initApp,
-            icon: const Icon(Icons.security_rounded),
-            label: const Text('授予权限'),
-          ),
-        ),
-      );
-    }
-
     return Scaffold(
-      // 不用 extendBody：内容不再绘制到底部栏之下，避免末尾卡片被遮挡
       appBar: _buildAppBar(),
       body: RefreshIndicator(
         onRefresh: _refresh,
         child: CustomScrollView(
           controller: _scrollController,
           slivers: [
-            // 工具条（搜索 / 排序 / 卡片·紧凑视图切换）
             SliverToBoxAdapter(
               child: VideoListToolbar(
                 onSearchChanged: _onSearchChanged,
@@ -165,11 +356,8 @@ class _VideoListScreenState extends State<VideoListScreen> {
                 onToggleViewMode: _toggleViewMode,
               ),
             ),
-            // 文件夹标签栏
             SliverToBoxAdapter(child: _buildFolderTabs()),
-            // 视频列表（网格/列表视图）
             _buildVideoCollection(),
-            // 底部留白（给状态栏本身留呼吸空间，不依赖猜测的高度）
             SliverPadding(
               padding: EdgeInsets.only(
                 bottom: AppSpacing.spacing4 +
@@ -185,19 +373,71 @@ class _VideoListScreenState extends State<VideoListScreen> {
     );
   }
 
-  /// 下拉/顶栏刷新：重扫列表并重新加载可见区缩略图
-  Future<void> _refresh() async {
-    await context.read<VideoListProvider>().loadVideos();
-    _resetVisibleRangeTracking();
-    if (mounted) {
-      _loadThumbnailsForVisibleRange();
+  Widget _buildStartupScaffold(ColorScheme colorScheme) {
+    final Widget body;
+    if (_phase == _StartupPhase.loading) {
+      body = const StatusView(loading: true, title: '正在初始化...');
+    } else if (_phase == _StartupPhase.permissionRequired) {
+      body = _buildPermissionView();
+    } else {
+      body = StatusView(
+        icon: Icons.error_outline_rounded,
+        title: '加载失败',
+        message: _startupError ?? '初始化失败，请重试',
+        action: FilledButton.icon(
+          onPressed: () => unawaited(_initApp()),
+          icon: const Icon(Icons.refresh_rounded),
+          label: const Text('重试'),
+        ),
+      );
     }
+    return Scaffold(backgroundColor: colorScheme.surface, body: body);
+  }
+
+  Widget _buildPermissionView() {
+    final isManage =
+        _permissionRequirement != StoragePermissionRequirement.legacyStorage;
+    final title = isManage
+        ? '需要「所有文件访问」权限才能访问视频文件'
+        : '需要存储权限才能访问视频文件';
+    final message = isManage
+        ? 'Android 11 及以上必须开启「允许管理所有文件」权限，\n'
+            '否则无法完整访问视频目录。授权后返回应用会自动继续加载。'
+        : '请授予存储权限以访问视频文件。';
+    return StatusView(
+      icon: Icons.folder_off_rounded,
+      title: title,
+      message: _startupError == null ? message : '$message\n\n$_startupError',
+      action: FilledButton.icon(
+        onPressed: _permissionRequestInFlight
+            ? null
+            : () => unawaited(_onGrantPermission()),
+        icon: const Icon(Icons.security_rounded),
+        label: Text(isManage ? '前往授权' : '授予权限'),
+      ),
+    );
+  }
+
+  Future<void> _refresh() async {
+    try {
+      await context.read<VideoListProvider>().loadVideos();
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoListScreen 刷新失败: $e');
+      if (mounted) {
+        AppSnackBar.show(context, '刷新失败，请重试', isError: true);
+      }
+    }
+    if (!mounted) {
+      return;
+    }
+    _resetVisibleRangeTracking();
+    _loadThumbnailsForVisibleRange();
   }
 
   PreferredSizeWidget _buildAppBar() {
     return VideoListAppBar(
       onRefresh: _refresh,
-      onImport: () => ListActionsHandler.pickAndEncryptVideos(context),
+      onImport: () => unawaited(_startImport()),
       onCleanupCache: () => ListActionsHandler.cleanupCache(
         context,
         onVisibleRangeReset: _resetVisibleRangeTracking,
@@ -206,7 +446,6 @@ class _VideoListScreenState extends State<VideoListScreen> {
     );
   }
 
-  /// 搜索关键词变化：更新筛选并重新加载可见区缩略图
   void _onSearchChanged(String query) {
     context.read<VideoListProvider>().setSearchQuery(query);
     _reloadVisibleThumbnails();
@@ -222,11 +461,12 @@ class _VideoListScreenState extends State<VideoListScreen> {
     _reloadVisibleThumbnails();
   }
 
-  /// 视图/排序变化后：重置区间跟踪，下一帧按新布局重新加载可见缩略图
   void _reloadVisibleThumbnails() {
     _resetVisibleRangeTracking();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) { _loadThumbnailsForVisibleRange(); }
+      if (mounted && _phase == _StartupPhase.ready) {
+        _loadThumbnailsForVisibleRange();
+      }
     });
   }
 
@@ -238,11 +478,10 @@ class _VideoListScreenState extends State<VideoListScreen> {
           selectedFolder: folderProvider.selectedFolder,
           onSelect: (folderName) {
             folderProvider.selectFolder(folderName);
-            // 切换筛选后列表内容变化，需重新计算可见区间缩略图
             _reloadVisibleThumbnails();
           },
-          onManage: () => ListActionsHandler.showFolderManagement(
-              context, folderProvider),
+          onManage: () =>
+              ListActionsHandler.showFolderManagement(context, folderProvider),
         );
       },
     );

@@ -11,6 +11,12 @@ import '../../config/playback.dart';
 class StreamingBlockCache {
   final Map<int, Uint8List> _cache = {};
 
+  /// 当前缓存的块数量
+  int get length => _cache.length;
+
+  /// 是否缓存了指定块索引（不刷新 LRU 顺序）
+  bool containsKey(int blockIndex) => _cache.containsKey(blockIndex);
+
   /// 读取指定块；命中会刷新最近使用顺序
   Uint8List? get(int blockIndex) {
     final data = _cache.remove(blockIndex);
@@ -21,8 +27,12 @@ class StreamingBlockCache {
   }
 
   /// 写入整块数据；超上限时淘汰最久未访问的块
+  ///
+  /// 覆盖已存在的块索引时只更新该条目并移到末尾，不会误淘汰其他块。
   void put(int blockIndex, Uint8List data) {
-    if (_cache.length >= streamingMaxCacheBlocks) {
+    if (_cache.containsKey(blockIndex)) {
+      _cache.remove(blockIndex);
+    } else if (_cache.length >= streamingMaxCacheBlocks) {
       _cache.remove(_cache.keys.first);
     }
     _cache[blockIndex] = data;

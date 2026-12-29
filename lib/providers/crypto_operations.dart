@@ -1,6 +1,6 @@
 // lib/providers/crypto_operations.dart — 加密操作编排（选文件/批量加密导入/解密导出 + 处理状态上报）
 
-import 'dart:async';
+import 'package:flutter/foundation.dart';
 
 import '../config/crypto.dart';
 import '../models/video_item.dart';
@@ -18,13 +18,13 @@ class CryptoOperations {
   final void Function(String videoId, String state) _setProcessingState;
   final void Function(String videoId) _removeProcessingState;
   final Future<void> Function() _reloadVideos;
-  final Future<void> Function() _reloadThumbnails;
+  final Future<void> Function()? _reloadThumbnails;
 
   CryptoOperations({
     required void Function(String videoId, String state) setProcessingState,
     required void Function(String videoId) removeProcessingState,
     required Future<void> Function() reloadVideos,
-    required Future<void> Function() reloadThumbnails,
+    Future<void> Function()? reloadThumbnails,
   })  : _setProcessingState = setProcessingState,
         _removeProcessingState = removeProcessingState,
         _reloadVideos = reloadVideos,
@@ -62,11 +62,30 @@ class CryptoOperations {
     );
 
     // 循环结束后只扫描一次
-    await _reloadVideos();
-    // 立即加载缩略图，让新添加的视频可见时就有封面
-    unawaited(_reloadThumbnails());
+    await _refreshAfterCommit();
 
     return result;
+  }
+
+  /// 提交后刷新（best-effort）
+  ///
+  /// 导入结果已经落盘，刷新列表/缩略图失败只记录日志，绝不把已成功的导入翻转成
+  /// 失败。列表刷新成功时由 [loadVideos] 统一触发全量缩略图 + 元信息恢复；
+  /// `reloadThumbnails` 仅保留给旧调用方，可为空。
+  Future<void> _refreshAfterCommit() async {
+    try {
+      await _reloadVideos();
+    } catch (e) {
+      debugPrint('[SnPlayer] CryptoOperations: 导入后刷新列表失败（导入结果保持）: $e');
+    }
+    final reloadThumbnails = _reloadThumbnails;
+    if (reloadThumbnails != null) {
+      try {
+        await reloadThumbnails();
+      } catch (e) {
+        debugPrint('[SnPlayer] CryptoOperations: 导入后刷新缩略图失败: $e');
+      }
+    }
   }
 
   /// 解密视频到导出目录

@@ -1,4 +1,4 @@
-// lib/services/streaming/streaming_worker_session.dart — 流式解密 worker 会话（长驻 Isolate 生命周期 + Range 请求流控 / LRU 块缓存 / 精确取消）
+// lib/services/streaming/streaming_worker_session.dart — 流式解密 worker 会话（长驻 Isolate 生命周期 + 精确 ack 窗口信用 / LRU 块缓存 / 精确取消）
 
 import 'dart:async';
 import 'dart:io';
@@ -16,8 +16,11 @@ import 'streaming_block_cache.dart';
 /// 持有长驻解密 Isolate 与请求级流控状态：
 /// - 启动/初始化/销毁 worker（[start] / [markStopped] / [release]）
 /// - [decryptAndStream] 先处理内存 LRU 块缓存命中部分，未命中部分交给 worker：
-///   每个请求分配唯一 requestId 支持并发 Range 独立取消；ack 窗口流控；
-///   连接断开时发 cancel + ack 并返回 false（代理据此 RST 重置连接）。
+///   每个请求分配唯一 requestId 支持并发 Range 独立取消；
+///   **精确 ack 信用**：仅在当前窗口（[streamingAckWindowSize] 块）全部写入并
+///   flush 完成后发送一次 ack，保证 worker 在途未确认块数 ≤ 窗口大小；
+///   连接断开/取消时只发 `cancel`，由 worker 通过独立 `cancel-ack` 唤醒等待；
+///   返回 false 时代理据 RST 重置连接。
 class StreamingWorkerSession {
   Isolate? _worker;
   SendPort? _workerSendPort;
@@ -39,25 +42,64 @@ class StreamingWorkerSession {
 
   bool _stopped = false;
 
+  /// 已发送的窗口 ack 数量（测试观察精确信用用）
+  int _ackSentCount = 0;
+
   /// 是否已标记停止（停止后拒绝新数据写入）
   bool get isStopped => _stopped;
 
+  /// 内存块缓存（测试可直接检查哪些对齐整块已缓存）
+  @visibleForTesting
+  StreamingBlockCache get blockCache => _blockCache;
+
+  /// 已发送的窗口 ack 计数（测试观察「一窗口一次 ack」）
+  @visibleForTesting
+  int get ackSentCount => _ackSentCount;
+
+  /// 已分配的请求 ID 数（测试观察）
+  @visibleForTesting
+  int get nextRequestId => _nextRequestId;
+
+  /// worker 是否存活
+  @visibleForTesting
+  bool get hasWorker => _worker != null;
+
   /// 启动长驻解密 worker 并初始化（key/iv/encPath 只传一次）
+  ///
+  /// spawn/握手失败时杀掉已创建的 isolate 并关闭握手端口，不遗留资源。
   Future<void> start({
     required Uint8List key,
     required Uint8List iv,
     required String encPath,
   }) async {
+    if (_worker != null) {
+      release();
+    }
+    _stopped = false;
     final workerReceivePort = ReceivePort();
-    _worker = await Isolate.spawn(decryptWorkerEntry, workerReceivePort.sendPort);
-    _workerSendPort = await workerReceivePort.first as SendPort;
-
-    _workerSendPort!.send({
-      IsolateProtocol.type: IsolateProtocol.init,
-      IsolateProtocol.key: key,
-      IsolateProtocol.iv: iv,
-      IsolateProtocol.encPath: encPath,
-    });
+    Isolate? spawned;
+    try {
+      spawned = await Isolate.spawn(
+        decryptWorkerEntry,
+        workerReceivePort.sendPort,
+      );
+      final sendPort = await workerReceivePort.first as SendPort;
+      _worker = spawned;
+      _workerSendPort = sendPort;
+      sendPort.send({
+        IsolateProtocol.type: IsolateProtocol.init,
+        IsolateProtocol.key: key,
+        IsolateProtocol.iv: iv,
+        IsolateProtocol.encPath: encPath,
+      });
+    } catch (e) {
+      spawned?.kill(priority: Isolate.immediate);
+      _worker = null;
+      _workerSendPort = null;
+      rethrow;
+    } finally {
+      workerReceivePort.close();
+    }
   }
 
   /// 标记停止（同步生效，阻止后续块写入）
@@ -86,7 +128,7 @@ class StreamingWorkerSession {
   ///
   /// 解密在长驻 worker Isolate 中执行（streaming_decrypt_worker.dart），
   /// 主线程仅负责 HTTP 响应写入；LRU 块缓存命中时不经过 worker；
-  /// ack 窗口流控限制超前解密量；seek 时旧连接断开，发 cancel + ack 唤醒 worker 退出。
+  /// 精确 ack 窗口流控限制超前解密量；seek 时旧连接断开，发 cancel 唤醒 worker 退出。
   ///
   /// 返回 true 表示完整写入了 contentLength 字节；
   /// 返回 false 表示提前终止（seek/取消/连接断开/worker 错误）。
@@ -158,10 +200,13 @@ class StreamingWorkerSession {
       IsolateProtocol.replyPort: replyPort.sendPort,
     });
 
+    // 当前窗口内已写入并 flush 的块数；每满一个窗口只发一次 ack 信用
+    int blocksInWindow = 0;
+
     try {
       await for (final event in replyPort) {
         if (_stopped) {
-          _cancelWorkerRequest(requestId, ackPort);
+          _cancelWorkerRequest(requestId);
           return false;
         }
 
@@ -178,8 +223,9 @@ class StreamingWorkerSession {
             ackPort = event[IsolateProtocol.ackPort] as SendPort;
           }
 
-          // 更新内存块缓存（仅整块）
-          if (event[IsolateProtocol.isFullBlock] == true) {
+          // 更新内存块缓存：仅缓存 512KB 对齐的完整整块
+          if (event[IsolateProtocol.isFullBlock] == true &&
+              data.length == streamingDecryptBlockSize) {
             final blockIndex = event[IsolateProtocol.blockIndex] as int;
             _blockCache.put(blockIndex, data);
           }
@@ -189,12 +235,27 @@ class StreamingWorkerSession {
             await response.flush();
           } catch (e) {
             // 连接已断开（播放器 seek/stop），取消此 requestId 对应的 worker 任务
-            _cancelWorkerRequest(requestId, ackPort);
+            _cancelWorkerRequest(requestId);
             return false;
           }
 
-          // 发 ack，让 worker 继续下一块
-          ackPort?.send(IsolateProtocol.ack);
+          if (_stopped) {
+            _cancelWorkerRequest(requestId);
+            return false;
+          }
+
+          blocksInWindow++;
+          // 精确信用：整个窗口的块全部 flush 完成后才回一次 ack
+          if (blocksInWindow >= streamingAckWindowSize) {
+            if (ackPort == null) {
+              // 协议异常：首块应附带 ackPort；无端口可 ack 时主动取消避免 worker 卡死
+              _cancelWorkerRequest(requestId);
+              return false;
+            }
+            ackPort.send(IsolateProtocol.ack);
+            _ackSentCount++;
+            blocksInWindow = 0;
+          }
         } else if (type == IsolateProtocol.done) {
           return true;
         } else if (type == IsolateProtocol.cancelled) {
@@ -213,12 +274,12 @@ class StreamingWorkerSession {
     return false;
   }
 
-  /// 取消指定请求并唤醒可能在等 ack 的 worker 任务（避免死锁）
-  void _cancelWorkerRequest(int requestId, SendPort? ackPort) {
+  /// 取消指定请求：只发送 cancel 命令，由 worker 通过独立 `cancel-ack` 唤醒
+  /// 等待 ack 的任务（不再以 ack 信用冒充取消唤醒，避免窗口信用错乱）。
+  void _cancelWorkerRequest(int requestId) {
     _workerSendPort?.send({
       IsolateProtocol.type: IsolateProtocol.cancel,
       IsolateProtocol.requestId: requestId,
     });
-    ackPort?.send(IsolateProtocol.ack);
   }
 }

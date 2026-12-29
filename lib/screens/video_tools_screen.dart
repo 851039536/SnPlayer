@@ -27,8 +27,13 @@ import 'video_tools_workflow.dart';
 /// 在片段列表勾选/排序后一次生成；压缩：批量添加视频并共用压缩参数。
 class VideoToolsScreen extends StatefulWidget {
   final VideoItem? initialVideo;
+  final VideoToolsPreviewController? previewController;
 
-  const VideoToolsScreen({super.key, this.initialVideo});
+  const VideoToolsScreen({
+    super.key,
+    this.initialVideo,
+    this.previewController,
+  });
 
   @override
   State<VideoToolsScreen> createState() => _VideoToolsScreenState();
@@ -46,7 +51,7 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
   void initState() {
     super.initState();
     _workflow = VideoToolsWorkflow();
-    _preview = VideoToolsPreviewController();
+    _preview = widget.previewController ?? VideoToolsPreviewController();
     _preview.onSourceReady = (video, durationMs) {
       _workflow.setSource(video, durationMs);
     };
@@ -140,8 +145,9 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
     }
     final workflow = _workflow;
     if (workflow.processing ||
+        _preview.loading ||
         _tab != _mergeTab ||
-        _preview.video == null ||
+        !_preview.hasSource ||
         workflow.trimSource == null) {
       return KeyEventResult.ignored;
     }
@@ -263,6 +269,9 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
           durationMs: preview.durationMs,
           trimStartMs: workflow.trimStartMs,
           trimEndMs: workflow.trimEndMs,
+          trimStartText: workflow.trimStartText,
+          trimEndText: workflow.trimEndText,
+          trimDraftRevision: workflow.trimDraftRevision,
           fineTwoRows: workflow.fineTrimRow,
           pauseOnScrub: workflow.pauseOnScrub,
           keyboardShortcuts: workflow.keyboardShortcuts,
@@ -273,8 +282,8 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
           canCut: workflow.canCut,
           processing: workflow.processing,
           onRangeChanged: workflow.updateRange,
-          onEditorChanged: workflow.updateRange,
-          onInputError: workflow.setTrimError,
+          onTrimDraftChanged: workflow.updateTrimDraft,
+          onTrimCommitField: workflow.commitTrimField,
           onPauseOnScrubChanged: workflow.setPauseOnScrub,
           onFineTrimRowChanged: workflow.setFineTrimRow,
           onKeyboardShortcutsChanged: workflow.setKeyboardShortcuts,
@@ -312,7 +321,10 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
         onMoveDown: (index) => workflow.moveClip(index, 1),
         onRemove: workflow.removeClip,
         onStartMerge: () =>
-            workflow.runMerge(context, context.read<VideoListProvider>()),
+            workflow.runMerge(
+              context,
+              context.read<VideoListProvider>().videoTools,
+            ),
       ),
     ];
   }
@@ -339,12 +351,16 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
           items: workflow.compressItems,
           options: workflow.compressOptions,
           error: workflow.compressError,
+          notice: workflow.compressNotice,
           processing: workflow.processing,
           onAdd: () => _addCompressItems(context),
           onRemove: workflow.removeCompressAt,
           onOptionsChanged: workflow.setCompressOptions,
           onStart: () =>
-              workflow.runCompress(context, context.read<VideoListProvider>()),
+              workflow.runCompress(
+                context,
+                context.read<VideoListProvider>().videoTools,
+              ),
         ),
       ],
     );

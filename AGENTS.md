@@ -54,7 +54,7 @@ utils/            # 纯函数工具（文件工具、加密工具、颜色工具
 - **FolderProvider** — 文件夹 CRUD、当前选中文件夹、筛选逻辑
 - **VideoListProvider** — 列表状态门面：列表 CRUD/筛选缓存/处理状态，导入导出与缩略图队列分别委托 `services/video_import_service.dart`、`video_export_service.dart`、`providers/thumbnail_loader.dart`（元信息后台补全拆至 `providers/metadata_backfill_loader.dart`）
 
-首页为 `VideoListScreen`，固定浅色 GitHub Primer 风格（对齐参考项目 fnEncryptedPlayer，不再跟随系统暗色），播放页固定深色 GitHub Dark 风格。主列表页已按职责拆分：卡片操作分发在 `screens/video_actions_handler.dart`，列表页交互流程在 `screens/list_actions_handler.dart`，顶部工具栏（搜索输入/排序下拉/卡片·紧凑切换）在 `widgets/video_list_toolbar.dart`，视频集合（网格/紧凑双视图，2 列 16:9 无圆角缩略图；紧凑行为无缩略图 44px 行）与底栏在 `widgets/video_collection.dart`、`widgets/video_list_bottom_bar.dart`，缩略图展示状态在 `widgets/video_thumbnail.dart`；视图模式、排序与搜索关键词由 `VideoListProvider` 持有（`models/video_sort.dart` 定义规则；搜索按显示名忽略大小写，与文件夹筛选叠加；切换/排序/搜索后重置可见区并重载缩略图）；三段式播放策略统一在 `services/playback_source_resolver.dart`（仅应用内播放使用），详情弹窗与确认/输入对话框分别在 `widgets/video_detail_sheet.dart`、`widgets/video_dialogs.dart`。视频工具（分割合并/压缩）入口在 `screens/video_tool_launcher.dart`，统一页为 `screens/video_tools_screen.dart`（分割合并/压缩页签、常驻预览、裁剪时间轴、片段草稿、压缩批量列表，控件在 `widgets/video_tools/`；预览控制与工作流分别在 `screens/video_tools_preview_controller.dart`、`screens/video_tools_workflow.dart`）；核心管线在 `services/video_tool_pipeline.dart`（解密源 → 原生 Media3 Transformer 处理 → 生成缓存缩略图 → 重新加密为 v3 新 `.enc` 保留原视频），模型/配置/纯函数在 `models/video_*.dart`、`config/video_tools.dart`、`utils/video_tool_*.dart`，操作编排在 `providers/video_tool_operations.dart`。播放页 `screens/video_player_screen.dart`（深色顶栏/常驻控制栏/PiP/加载与错误视图）的播放生命周期拆至 `screens/player_session.dart`（源解析降级/控制器/续播/更换密码重载），系统 UI 与续播提示拆至 `screens/player_page_actions.dart`；流式解密代理按 HTTP 层（`streaming_decrypt_proxy.dart`）、协议工具（`services/streaming/proxy_protocol.dart`）、LRU 块缓存（`services/streaming/streaming_block_cache.dart`）、worker 会话（`services/streaming/streaming_worker_session.dart`）分层。通用确认/输入弹窗统一走 `widgets/app_dialog.dart`，语义色图标底板统一走 `widgets/app_icon_tile.dart`，临时文件命名契约统一走 `utils/temp_file_names.dart`。
+首页为 `VideoListScreen`，固定浅色 GitHub Primer 风格（对齐参考项目 fnEncryptedPlayer，不再跟随系统暗色），播放页固定深色 GitHub Dark 风格。主列表页已按职责拆分：卡片操作分发在 `screens/video_actions_handler.dart`，列表页交互流程在 `screens/list_actions_handler.dart`，顶部工具栏（搜索输入/排序下拉/卡片·紧凑切换）在 `widgets/video_list_toolbar.dart`，视频集合（网格/紧凑双视图，2 列 16:9 无圆角缩略图；紧凑行为无缩略图 44px 行）与底栏在 `widgets/video_collection.dart`、`widgets/video_list_bottom_bar.dart`，缩略图展示状态在 `widgets/video_thumbnail.dart`；视图模式、排序与搜索关键词由 `VideoListProvider` 持有（`models/video_sort.dart` 定义规则；搜索按显示名忽略大小写，与文件夹筛选叠加；切换/排序/搜索后重置可见区并重载缩略图）；三段式播放策略统一在 `services/playback_source_resolver.dart`（仅应用内播放使用），详情弹窗与确认/输入对话框分别在 `widgets/video_detail_sheet.dart`、`widgets/video_dialogs.dart`。视频工具（分割合并/压缩）入口在 `screens/video_tool_launcher.dart`，统一页为 `screens/video_tools_screen.dart`（分割合并/压缩页签、常驻预览、裁剪时间轴、片段草稿、压缩批量列表，控件在 `widgets/video_tools/`；预览控制、裁剪草稿/批量状态与工作流分别在 `screens/video_tools_preview_controller.dart`、`screens/video_tools_trim_draft.dart`、`screens/video_tools_batch_compress.dart`、`screens/video_tools_workflow.dart`）；核心管线在 `services/video_tool_pipeline.dart`（认证命名 → 解密源 → 原生 Media3 Transformer → 加密提交 → 成功后生成缩略图），阶段执行抽在 `services/video_tool_pipeline_stages.dart`；模型/配置/纯函数在 `models/video_*.dart`、`config/video_tools.dart`、`utils/video_tool_*.dart`，操作编排在 `providers/video_tool_operations.dart`。播放页 `screens/video_player_screen.dart`（深色顶栏/常驻控制栏/PiP/加载与错误视图）的播放生命周期拆至 `screens/player_session.dart`（世代/销毁守卫、三段式源解析、await 释放、续播保存），统一 seek/暂停/从头开始由 `services/playback_seek_coordinator.dart` 协调；系统 UI 与续播提示拆至 `screens/player_page_actions.dart`；流式解密代理按 HTTP 层（`streaming_decrypt_proxy.dart`）、协议工具（`services/streaming/proxy_protocol.dart`）、LRU 块缓存（`services/streaming/streaming_block_cache.dart`）、worker 会话（`services/streaming/streaming_worker_session.dart`）分层。通用确认/输入弹窗统一走 `widgets/app_dialog.dart`，进度弹窗外壳与路由所有权统一在 `widgets/app_progress_dialog.dart`；缓存/工具临时件在途保护统一在 `services/cache_activity_registry.dart`，临时文件命名与启动清扫契约在 `utils/temp_file_names.dart`、`services/temp_file_sweeper.dart`。文件夹删除/移动与目录内写入通过 `services/folder_coordinator.dart` 协调；输出路径不覆盖预留由 `services/output_path_coordinator.dart`、`services/v3_output_writer.dart` 统一。
 
 ### 加密核心（services/crypto_service.dart）
 
@@ -69,9 +69,10 @@ utils/            # 纯函数工具（文件工具、加密工具、颜色工具
 - 物理名 `sn3_<fileId 小写 hex>.enc`；显示名称与创建时间只在名称槽，改名只写另一槽，不重写视频密文
 
 关键设计：
-- `CryptoService` 使用 **Isolate** 在后台线程执行加解密，避免阻塞 UI；≥64MB 自动走 2-6 路并行分块（`parallel_crypto_scheduler.dart`，加/解密共用同一参数化调度流程，异步批量合并 + 复制总量校验），否则串行。并行失败时清理临时 chunk 与损坏输出，进度回调单调递增。历史教训：并行路径曾因 `_writeBatchToOutput` 用 `FileMode.write`（等同 `O_TRUNC`）重复打开输出文件而清空已写入的文件头，现整个并行流程复用同一 `RandomAccessFile` 句柄（`try/finally` 关闭）。
-- 解密到播放缓存（`PlaybackCacheWriter.decryptToCache`）先写带微秒时间戳唯一名的 `.decrypting.tmp` 再原子 rename 到最终名，防止半成品被 `PlaybackCacheManager` 误判为有效缓存（TOCTOU）及并发解密同名互踩；rename 失败时若目标缓存大小等于期望解密大小则视为并发赢家已就位正常返回；rename 成功后触发写后容量清理（500MB LRU，豁免刚产出的文件）。
-- 加密导入（`VideoImportService.importVideos`）与解密导出（`VideoExportService.exportDecrypted`）先写带微秒时间戳的 `.tmp`，成功后原子 rename，失败/取消时清理，避免留下半成品。
+- `CryptoService` 使用 **Isolate** 在后台线程执行加解密，避免阻塞 UI；≥64MB 自动走 2-6 路并行分块（`parallel_crypto_scheduler.dart`，加/解密共用同一参数化调度流程，异步批量合并 + 复制总量校验），否则串行。并行失败时清理临时 chunk 与损坏输出，进度回调单调递增。历史教训：并行路径曾因 `_writeBatchToOutput` 用 `FileMode.write`（等同 `O_TRUNC`）重复打开输出文件而清空已写入的文件头，现整个并行流程复用同一 `RandomAccessFile` 句柄（`try/finally` 关闭）。`CryptoIsolateRunner` 的超时覆盖 spawn/握手/执行，Worker 异常退出会尽快失败，任何路径都关闭端口并回收 Isolate。
+- 完整加密/解密以开始时的源文件大小/头部明文长度为快照，严格校验输入与产物长度，处理期间源变化即失败并清理输出；部分解密临时件由托管 API 全程标记在途，回调结束或任何失败都删除。加密/解密仍没有中途取消接口，取消只会在当前步骤结束后生效。
+- 解密到播放缓存（`PlaybackCacheWriter.decryptToCache`）通过 `AtomicFileWriter` 写 `snplayer_tmp_*` 暂存件后原子 rename；写前/写中/播放期用 `CacheActivityRegistry` 显式加租约；rename 失败时若目标缓存大小等于期望解密大小则视为并发赢家已就位；写后容量清理（500MB LRU）跳过受保护文件。
+- 加密导入（`VideoImportService.importVideos`）、视频工具输出与解密导出统一走路径预留 + 原子暂存 + 提交前复检；导入/工具冲突失败不覆盖，导出冲突重选 `name (n)`。`V3OutputWriter` 承担 v3 输出身份分配、加密与提交，`V3CredentialVerifier` 统一名称槽 GCM 验证；V3 名称槽改名在应用内串行，写入前以最新 generation 做基线复检。
 - 自定义密码解锁结果缓存在 `V3AccessCache`（进程内 Map，按 fileId+Salt 匹配，仅本次运行，不落盘）；默认密钥文件每次按 10 次 PBKDF2 重新派生 64B，不缓存。
 - `crypto_isolate.dart` 是 Isolate Worker，在独立线程中执行 encrypt/decrypt 命令；全量/部分解密与并行分块共用同一双缓冲流式内核 `_streamProcess`（4MB 缓冲区，仅参数不同）。一次性命令的 Isolate 启动/握手/进度/超时/销毁脚手架统一在 `services/crypto_isolate_runner.dart`（`crypto_service` 与 `parallel_crypto_scheduler` 共用）。
 - `utils/crypto_utils.dart` 是纯 Dart 密码学工具（`generateRandomBytes`/`deriveKeyFromPassword`/`createCtrCipher`/`incrementCounter`）；v3 头与名称槽编解码纯函数在 `utils/enc_v3_format.dart`（类型在 `enc_v3_types.dart`），不依赖 Flutter/Isolate，可跨平台使用。
@@ -132,8 +133,9 @@ utils/            # 纯函数工具（文件工具、加密工具、颜色工具
 - **范围**：输入仅支持 `mp4/m4v/mov/webm/3gp`（其他格式明确报错，不静默降级）；输出固定 MP4，处理结果**重新加密为 v3 新 `.enc` 保存到源视频所在文件夹（合并取首个片段文件夹），保留原视频、不覆盖**；不修改任何 v3 加密契约文件。
 - **功能**：分割合并为参考项目式片段草稿流程——顶部常驻预览与双把手时间轴（起点/终点秒数输入、当前/选中读数、步进 5/10/15/20 秒、设为起止、拖动时暂停、精细两行、快捷键模式、Shift 精细拖动；选区默认整段，拖动手柄更新边界并预览，轨道点击/拖动定位），点「裁切到列表」把当前区间追加到片段列表（不立即生成文件；有剩余有效区间时自动把起点推进到上次终点），列表可勾选/上移/下移/删除，混合来源显示来源名，选中 1 段生成单片段、≥2 段按顺序一次合并（2~64 段），要求分辨率/旋转/音轨状态一致；裁剪/合成为精确重编码（最短 100ms）。压缩页签可批量添加最多 16 个视频共用参数（每视频独立生成新文件）：分辨率 720p/480p（只缩小）+ 视频码率白名单 500/380/370/360/350/340/200 Kbps（默认 500，720p→500 / 480p→350 推荐）+ 音频码率 32/64/96/128/192（默认 32）。参数/命名/错误映射单一定义在 `config/video_tools.dart` 与 `utils/video_tool_*.dart`。
 - **密码**：自定义密码视频执行工具时重新弹窗验证（仅局部持有明文密码用于解密与重新加密，不写入 `V3AccessCache`/磁盘/日志）；裁剪/压缩输出沿用源密码模式，合并输出沿用首个片段密码模式，其他自定义密码片段各自验证解密。
-- **临时文件与清理**：解密源与转码输出统一 `vtool_` 前缀放在 `play_cache`，`TempFileNames.isTempName` 纳入 1 小时孤儿回收，流程 finally 自删；失败/取消不留下 `.enc` 与临时文件；`.enc` 临时件沿用 `AtomicFileWriter`。
-- **任务/取消**：前台单任务串行（`VideoToolOperations.isBusy` + 原生 BUSY 双保险），模态进度弹窗显示阶段/百分比；转码阶段取消通过 `cancelVideoTransform` 立即生效，解密/加密阶段（`CryptoService` 无取消且 Isolate 超时 5 分钟）在当前步骤结束后中止，均给出明确中文提示。
+- **输出与名称**：`pickOutput` 通过 `V3OutputWriter` 分配并预留输出路径，同时持有文件夹写入租约；管线无论成功/失败/取消都在 finally 调用 `releaseOutput`，绝不按目标路径盲删可能已存在的成品。显示名一律来自名称槽 GCM 认证结果（工具不写解锁缓存）；缩略图只在加密提交成功后 best-effort 生成，失败不阻断成功，也不在提交前留下无主图。
+- **临时文件与清理**：解密源与转码输出使用 `snplayer_tmp_vtool_*` 前缀放在 `play_cache`，全程持有 `CacheActivityRegistry` 租约，finally 删除后释放；旧 `vtool_*` 仍可由启动清扫/1 小时孤儿回收识别。全应用临时件采用统一前缀并登记在途，启动时单次清扫四个应用目录（LockVideo/UnLockVideo/play_cache/thumb_cache）的旧新已知临时件，普通文件与正式缓存不触碰；`AtomicFileWriter` 仍负责失败自清理。
+- **任务/取消**：前台单任务串行（`VideoToolOperations.isBusy` + 原生 BUSY 双保险），模态进度弹窗显示阶段/百分比；命名前/解密前/探测/转码/保存各有取消检查，转码阶段取消通过 `cancelVideoTransform` 立即生效；加密提交成功即视为成品，之后收到取消不再回滚成品，只跳过缩略图。原生转换有 30 分钟整体看门狗，取消等待 3 秒兜底；解密/加密底层 Isolate 仍不可中断，会在当前步骤结束后中止。
 
 ### 视频播放策略（三段式降级）
 
@@ -142,29 +144,29 @@ utils/            # 纯函数工具（文件工具、加密工具、颜色工具
 1. **磁盘缓存命中** — `PlaybackCacheManager` 校验缓存完整性（大小匹配 + 文件头非零验证），有效则直接播放本地文件
 2. **流式解密代理** — 启动本地 HTTP 代理服务器（`StreamingDecryptProxy`），利用 AES-CTR 随机访问特性 + 原生播放器 HTTP Range 请求实现按需解密：
    - **长驻 Worker Isolate**（`streaming_decrypt_worker.dart`）：解密在独立 Isolate 执行，主线程零同步阻塞。每个请求分配唯一 `requestId`，支持并发 Range 请求（视频轨+音频轨）独立取消/完成，互不干扰；文件截断/EOF 提前到来时上报 error 而非静默短写
-   - **ack 窗口流控**：Worker 每发 4 块（~2MB）等待主线程 ack，防止超前解密导致内存积压
-   - **首块 64KB 快速返回**：seek 后首字节延迟从 ~100ms 降至 ~15ms，后续块恢复 512KB 提升吞吐
+   - **ack 窗口流控**：Worker 每发 4 块（~2MB）等待主线程一次 ack；主线程只在整窗口块都写入并 flush 后回一个 ack，取消用独立唤醒信号。未确认块数严格有界，不能按块回 ack 导致信用透支
+   - **首块 64KB 快速返回**：首块最多 64KB 且不缓存，先补齐到下一个 512KB 网格边界（未对齐部分不缓存），之后按完整 512KB 块输出并缓存；读取不足请求长度即报错，绝不零填充成功
    - **内存 LRU 块缓存**（128 块 = 64MB）：缓存命中时主线程直接返回，不经过 Worker。仅缓存 512KB 对齐的整块，避免索引错位导致 `Invalid NAL length` 解码错误
    - **连接断开处理**：提前终止时 `detachSocket().destroy()` 发 RST 重置 TCP，让播放器明确收到中断信号并发起新 Range 请求
 3. **全量解密回退** — 前两种方式不可用时，解密整个文件到 play_cache 缓存路径再播放，**产物保留为缓存**（二次播放阶段 1 直接命中），生命周期由过期/LRU 清理管理；解密期间播放页 loading 视图显示线性进度条 +「正在解密 xx%」。注：流式代理是纯内存解密（内存 LRU 块缓存），不落盘、不产生磁盘缓存
 
-缓存策略：`PlaybackCacheManager` 缓存最多保留 3 天，LRU 淘汰上限 500MB；缓存命中时 touch mtime（真 LRU 而非 FIFO）；除启动清理（延迟 5 秒避免与首屏竞争 IO）外，每次 `PlaybackCacheWriter.decryptToCache` 写入后也触发容量清理。清理过滤必须按 basename 双条件（`play_` 前缀 + `.mp4` 后缀）判定正式缓存——缓存目录名就叫 play_cache，对全路径 `contains('play_')` 恒为真会误伤临时文件；启动清理同时回收超过 1 小时的孤儿临时文件（.decrypting.tmp/.chunk_N.tmp/thumbgen_/thumb_partial_/vtool_）。用户可通过 `VideoListProvider.clearAllCache()` 手动清空全部缓存（播放 + 缩略图，跳过近 2 分钟内修改的在途文件；删除入口统一为 `PlaybackCacheManager.clearAllUserCache()`，与自动清理的 1 小时孤儿阈值语义不同）。启动清理在 `VideoListProvider._runStartupCacheCleanup` 编排（延迟 5 秒）：`PlaybackCacheManager.cleanupPlayCache()` + `ThumbnailService.cleanupExpiredCache()`。
+缓存策略：`PlaybackCacheManager` 缓存最多保留 3 天，LRU 淘汰上限 500MB；缓存命中/写入/播放期通过 `CacheActivityRegistry` 记录最近使用并持有显式租约（不再用 mtime 猜在途）。TTL、LRU、孤儿回收和 `VideoListProvider.clearAllCache()` 删除时跳过有租约或 `ActiveTempRegistry` 在途标记的文件；最近使用过但已无租约的正式缓存可被用户清空。清理过滤必须按 basename 双条件（`play_` 前缀 + `.mp4` 后缀）判定正式缓存——缓存目录名就叫 play_cache，对全路径 `contains('play_')` 恒为真会误伤临时文件。除启动清理（延迟 5 秒避免与首屏竞争 IO）外，每次 `PlaybackCacheWriter.decryptToCache` 写入后也触发容量清理；启动清扫另在初始化时单次回收四个应用目录的已知旧新临时件。启动清理在 `VideoListProvider._runStartupCacheCleanup` 编排（延迟 5 秒）：`PlaybackCacheManager.cleanupPlayCache()` + `ThumbnailService.cleanupExpiredCache()`。
 
 ### 加解密进度 UI
 
 所有前台加解密操作均有可见进度（底层 Isolate 进度经 `onProgress` 回调逐层上报）：
 
-- **CryptoProgressDialog / CryptoProgressController**（UI：`widgets/crypto_progress_dialog.dart`；状态：`providers/crypto_progress_controller.dart`）— 统一的模态进度对话框：标题 + 文件名 + 线性进度条 + 百分比，批量场景显示「第 n/总数 个」；controller 按整数百分比节流 notifyListeners，避免高频重建；对话框用 PopScope 屏蔽返回键；常规场景调用 `CryptoProgressDialog.run` 自动完成显示/关闭，controller 随弹窗路由卸载而释放
+- **CryptoProgressDialog / VideoToolProgressDialog**（共享外壳：`widgets/app_progress_dialog.dart`；各自 UI：`widgets/crypto_progress_dialog.dart`、`widgets/video_tools/video_tool_progress_dialog.dart`）— 统一展示体、路由所有权与关闭逻辑：标题/文件名/线性进度/百分比/可选操作，batch 显示「第 n/总数 个」；controller 按整数百分比节流，`PopScope` 与遮罩屏蔽返回，关闭只移除自己持有的 Route（即使被其他路由覆盖也不误弹栈顶），controller 在路由完全卸载后才释放。无按钮阻塞 loading 用 `AppProgressDialog.showLoading/runLoading`，缓存清理也使用它
 - **加密导入** — `VideoListProvider.pickVideoFiles()` 选文件后由列表页调 `encryptVideos()` 批量加密，全程模态进度对话框（文件名/第 n 个/百分比），完成后 SnackBar 汇总成功/失败数；加密期间视频尚未入列表，不写 processingState
 - **解密导出** — 进度双通道：模态进度对话框 + 视频卡片角标徽章（processingState 文本）
 - **应用内播放全量解密回退** — 播放页 loading 视图内显示线性进度条，setState 同样按整数百分比节流
 
 ### 存储与文件管理
 
-- **`StorageService`** — 管理加密视频目录（`MewTool/LockVideo/`）和解密导出目录（`MewTool/UnLockVideo/`），扫描 `.enc` 文件（同时清理历史残留的 `.tenc` 缩略图），统计存储使用量。支持视频移动/重命名。文件夹元数据（`.folders.json` + 物理目录一致性）已拆分到 `FolderMetadataService`。加密文件命名契约（v3 磁盘名 `sn3_<fileId>.enc` 生成、历史 `.tenc` 识别）统一在 `utils/encrypted_file_naming.dart`；显示名称与创建时间只存在于文件头名称槽，不再从文件名解析 `原始名称_yyyyMMdd`
-- **`PlaybackCacheManager` / `PlaybackCacheWriter`** — 播放缓存清理策略与读/写单元：缓存路径/完整性校验（文件大小比对 = enc 大小 − headerSize，+ 前 64 字节非全零防御性验证）与原子写入在 `PlaybackCacheWriter`（命中 touch mtime 真 LRU / 并发赢家容忍 / 写后容量清理）；`PlaybackCacheManager` 负责单次目录遍历完成过期清理（3 天）+ LRU 总量淘汰（上限 500MB，支持 exemptPath 豁免）+ 孤儿临时文件回收（1 小时阈值）+ 用户清空，过滤按 basename 双条件判定
-- **`ThumbnailService`** — 生成缩略图（对齐 fnEncryptedPlayer：宽度 320px 等比、优先取第 0 秒帧、失败/为空回退第 1 秒帧），只作为可再生的临时缓存存放于应用缓存目录 `thumb_cache/{videoId}.jpg`，**不再在媒体目录生成 `.tenc` 文件**（扫描时清理历史残留 `.tenc`）；历史 480px 旧规格或损坏缓存通过 `utils/jpeg_dimensions.dart` 宽度校验惰性删除并由后台队列按新规格重建。后台通过部分解密（前 30MB）从加密视频生成缩略图，避免全量解密开销；部分解密失败（moov 在尾部）回退全量解密
-- **视频元信息（时长/分辨率）** — 缩略图生成时在同一次部分解密中顺带读取元信息（`services/video_metadata_service.dart` → 原生 `getVideoMetadata`）；缩略图已缓存但缺元信息的视频由 `ThumbnailLoader` 在缩略图队列之后串行经 `MetadataBackfillLoader` 独立部分解密补全。结果由 `services/video_metadata_store.dart` 持久化到应用支持目录的 `video_metadata.json`，扫描时回填到 `VideoItem`（`durationMs`/`videoWidth`/`videoHeight`）。部分解密无法解析（moov 在尾部）的视频在应用内播放时由播放器 `onMetadata` 回调补全。详情页的时长/分辨率随元信息就绪刷新
+- **`StorageService` / `FolderCoordinator` / `FolderMetadataService`** — 管理加密视频目录（`MewTool/LockVideo/`）和解密导出目录（`MewTool/UnLockVideo/`），扫描 `.enc` 文件（清理历史残留 `.tenc`）并统计；`initDirectories` 进程内只执行一次启动临时件清扫。视频移动用路径预留 + `FolderCoordinator` 写入租约；文件夹增删改与物理目录一致：删除由协调器独占并拒绝有活动写入（notEmpty），物理删除失败会回滚元数据并返回失败。元数据读改写串行，损坏文件唯一备份，瞬态 IO 读取失败不返回可覆盖空表。`V3OutputWriter` 向文件夹分配输出时持有写入租约，删除文件夹不会留下无元数据孤儿视频。文件夹元数据文件为 `.folders.json`；v3 文件命名契约在 `utils/encrypted_file_naming.dart`，显示名称/创建时间只来自名称槽
+- **`PlaybackCacheManager` / `PlaybackCacheWriter`** — 播放缓存清理策略与读/写单元：缓存路径/完整性校验（文件大小比对 = enc 大小 − headerSize，+ 前 64 字节非全零防御性验证）与原子写入在 `PlaybackCacheWriter`（命中 touch 供 LRU、显式 `CacheActivityRegistry` 租约、并发赢家容忍、写后容量清理）；`PlaybackCacheManager` 负责单次目录遍历完成过期清理（3 天）+ LRU 总量淘汰（上限 500MB，支持 exemptPath 豁免）+ 孤儿临时文件回收（1 小时阈值）+ 用户清空，过滤按 basename 双条件判定。启动/写入缓存与播放中的缓存均由租约保护，正在写入超过 2 分钟也不会被用户清理误删
+- **`ThumbnailService`** — 生成缩略图（对齐 fnEncryptedPlayer：宽度 320px 等比、优先取第 0 秒帧、失败/为空回退第 1 秒帧），只作为可再生的临时缓存存放于应用缓存目录 `thumb_cache/{videoId}.jpg`，**不再在媒体目录生成 `.tenc` 文件**（扫描时清理历史残留 `.tenc`）；历史 480px 旧规格或损坏缓存通过 `utils/jpeg_dimensions.dart` 宽度校验惰性删除并由后台队列按新规格重建。后台通过部分解密（前 30MB）从加密视频生成缩略图，避免全量解密开销；部分解密失败（moov 在尾部）回退全量解密。缩略图落盘为原子暂存 + rename；生成/补全任务按代际与对象身份提交，删视频/清缓存/刷新代际切换时过期结果不写回，且清掉已生成的无主图；扫描后按存活 id 清理孤儿缩略图与元信息
+- **视频元信息（时长/分辨率）** — 缩略图生成时在同一次部分解密中顺带读取元信息（`services/video_metadata_service.dart` → 原生 `getVideoMetadata`）；缩略图已缓存但缺元信息的视频由 `ThumbnailLoader` 在缩略图队列之后串行经 `MetadataBackfillLoader` 独立部分解密补全。结果由 `services/video_metadata_store.dart` 经 `JsonMapStore` 持久化到应用支持目录的 `video_metadata.json`，扫描时回填到 `VideoItem`（`durationMs`/`videoWidth`/`videoHeight`）。`JsonMapStore` 是单飞加载、临时文件原子写、损坏先备份、瞬态读失败不把空表写回；调用方对后台写入/删除的瞬态失败只记录日志，避免未处理异常。宽高 <=0 或时长 <=0 视为无效并重试/由播放页补全；详情页随元信息就绪刷新
 - **`PathProviderService`** — 统一路径管理，提供 LockVideo / UnLockVideo / Cache / ThumbCache 四个目录的路径
 - **`SafeDeleteHelper`** — 安全删除：零覆写（1MB 块，append 模式打开避免 O_TRUNC 截断导致覆写失效）+ 指数退避重试（3s→6s→12s→24s→30s），另有快速删除模式（3 次简单重试）用于播放缓存临时文件
 
@@ -173,19 +175,19 @@ utils/            # 纯函数工具（文件工具、加密工具、颜色工具
 `MainActivity.kt` 通过 `MethodChannel("com.snplayer.sn_player/file")` 提供文件意图/元信息/名称槽写入/画中画/视频处理等原生方法（Dart 侧唯一入口 `services/file_intent_gateway.dart`，统一事件分发 `pipModeChanged` 与 `videoTransform*`）：
 
 - **openFolder** — 打开文件管理器到指定目录：三级降级策略（`file://` URI → SAF `content://` URI → `ACTION_OPEN_DOCUMENT_TREE` + `EXTRA_INITIAL_URI`）
-- **getVideoMetadata** — `MediaMetadataRetriever` 读取明文视频的时长/宽高（按旋转角归一竖屏宽高）；失败返回原生错误码，Dart 侧降级为 null
+- **getVideoMetadata / getVideoToolProbe** — 共用 `video/VideoMetadataExtractor.kt` 的唯一 `MediaMetadataRetriever` 读取器（时长/宽高按旋转角归一，另含轨道/码率/MIME），在 MainActivity 单线程执行器上运行、主线程回传 Result，不阻塞平台主线程；失败保持原错误码，Dart 侧降级为 null
 - **writeFileRange** — 原生 `RandomAccessFile` 原地覆写指定字节范围（不截断、不追加，越界报错），用于名称槽写入，规避 Dart `FileMode.append` 在 POSIX 的 O_APPEND 语义
 - **enterPip** — 进入系统画中画（`PictureInPictureParams` + 视频宽高比）；`onPictureInPictureModeChanged` 经同一通道回调 `pipModeChanged` 通知 Dart 隐藏/恢复顶栏与控制栏（`AndroidManifest.xml` 已声明 `supportsPictureInPicture` / `resizeableActivity`）
-- **startVideoTransform / cancelVideoTransform / getVideoToolProbe** — 原生 Media3 Transformer 1.9.2 视频处理（与 `video_player_android` 的 `exoplayerVersion` 对齐，Gradle 依赖在 `android/app/build.gradle.kts`）：`video/VideoTransformController.kt` 单任务互斥、精确裁剪（`setStartsAtKeyFrame(false)`）、`EditedMediaItemSequence` 合并、`VideoEncoderSettings`/`AudioEncoderSettings` 固定码率 + `Presentation` 缩放；事件 `videoTransformProgress/Completed/Failed/Cancelled`；`video/VideoToolProbe.kt` 读取轨道/尺寸/时长
+- **startVideoTransform / cancelVideoTransform** — 原生 Media3 Transformer 1.9.2 视频处理（与 `video_player_android` 的 `exoplayerVersion` 对齐，Gradle 依赖在 `android/app/build.gradle.kts`）：`video/VideoTransformController.kt` 单任务互斥、精确裁剪（`setStartsAtKeyFrame(false)`）、`EditedMediaItemSequence` 合并、`VideoEncoderSettings`/`AudioEncoderSettings` 固定码率 + `Presentation` 缩放；事件 `videoTransformProgress/Completed/Failed/Cancelled`；Dart 侧 `VideoToolRunner` 按 taskId 过滤并加整体看门狗/取消耗时兜底
 
 权限模型：声明 `MANAGE_EXTERNAL_STORAGE` 用于完全文件访问；应用内播放，已移除第三方播放器跳转与 FileProvider 配置。
 
 ### 权限管理（PermissionService）
 
-Android 三级权限回退策略：
-1. `manageExternalStorage`（Android 11+ 完全文件访问）
-2. `storage`（传统存储权限）
-3. `videos`（媒体访问权限，最低要求）
+权限策略（不再把只读媒体权限当完全访问）：
+1. Android 11+（`manageExternalStorage` 状态非 `restricted`）：数据主流程只接受 `manageExternalStorage` 已授予；未授予时展示授权引导，不进入初始化/导入，也不以 `storage`/`videos` 降级为成功。
+2. Android 10 及以下（`manageExternalStorage` 为 `restricted`）：使用传统 `storage` 权限。
+3. `PermissionService` 只检查/请求，不自行跳设置；页面显式单次跳转。`VideoListScreen` 注册生命周期观察，授权后返回前台自动继续初始化或待执行导入；启动失败显示错误与重试，不会永久停在 loading。
 
 ### Design Token 体系
 

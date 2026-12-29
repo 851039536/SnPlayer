@@ -1,13 +1,17 @@
-// lib/services/thumbnail_service.dart — 缩略图服务（提帧/应用缓存存储/规格校验/过期清理）
+// lib/services/thumbnail_service.dart — 缩略图服务（提帧/原子缓存写入/规格校验/孤儿与过期清理/临时件清扫）
 
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:video_thumbnail/video_thumbnail.dart';
 
 import '../config/media.dart';
+import '../utils/temp_file_names.dart';
 import '../utils/thumbnail_policy.dart';
+import 'atomic_file_writer.dart';
 import 'directory_walker.dart';
+import 'temp_file_sweeper.dart';
 
 /// 缩略图服务
 ///
@@ -69,16 +73,27 @@ class ThumbnailService {
   }
 
   /// 保存明文 JPEG 缩略图到应用缓存目录，返回缓存路径
+  ///
+  /// 原子写：先写 `TempFileNames.thumbnailStaging` 临时件（登记在途标记，启动清扫
+  /// 不会误删），完整写入后 rename 到 `{videoId}.jpg`；失败清理临时件并返回 null。
+  /// 半成品永远不会出现在正式缓存路径上被 `loadCachedThumbnail` 误判为有效缓存。
   static Future<String?> saveThumbnailToCache(
     Uint8List jpegBytes,
     String cacheDir,
     String videoId,
   ) async {
+    if (jpegBytes.isEmpty) {
+      return null;
+    }
+    final cachePath = cachePathFor(cacheDir, videoId);
     try {
-      final cacheFile = File(cachePathFor(cacheDir, videoId));
-      await cacheFile.parent.create(recursive: true);
-      await cacheFile.writeAsBytes(jpegBytes, flush: true);
-      return cacheFile.path;
+      await Directory(cacheDir).create(recursive: true);
+      return await AtomicFileWriter.write(
+        targetPath: cachePath,
+        tempPathOf: (_) => TempFileNames.thumbnailStaging(cacheDir, videoId),
+        writeTemp: (tmpPath) =>
+            File(tmpPath).writeAsBytes(jpegBytes, flush: true),
+      );
     } catch (e) {
       debugPrint('[SnPlayer] ThumbnailService.saveThumbnailToCache: $e');
       return null;
@@ -131,6 +146,54 @@ class ThumbnailService {
     }
   }
 
+  /// 清理不再对应任何存活视频的孤儿缩略图（`{videoId}.jpg`）
+  ///
+  /// 只检查缓存目录顶层 `.jpg` 正式产物：临时件、其它扩展名与目录不触碰。
+  /// [shouldContinue] 返回 false（新扫描已开始）时立即停止，避免旧清理误删新数据。
+  static Future<int> cleanupOrphanedCache(
+    String cacheDir,
+    Set<String> liveVideoIds, {
+    bool Function()? shouldContinue,
+  }) async {
+    int deleted = 0;
+    final dir = Directory(cacheDir);
+    if (!await dir.exists()) {
+      return 0;
+    }
+    try {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File) {
+          continue;
+        }
+        if (shouldContinue != null && !shouldContinue()) {
+          break;
+        }
+        final name = p.basename(entity.path);
+        if (!name.endsWith('.jpg')) {
+          continue;
+        }
+        final videoId = name.substring(0, name.length - 4);
+        if (videoId.isEmpty || liveVideoIds.contains(videoId)) {
+          continue;
+        }
+        try {
+          await entity.delete();
+          deleted++;
+        } catch (e) {
+          debugPrint('[SnPlayer] ThumbnailService.cleanupOrphanedCache: $e');
+        }
+      }
+    } catch (e) {
+      debugPrint('[SnPlayer] ThumbnailService.cleanupOrphanedCache: $e');
+    }
+    return deleted;
+  }
+
+  /// 清扫缩略图缓存目录内的临时件（严格命名 + 跳过在途标记）
+  static Future<TempSweepReport> sweepTempFiles(String cacheDir) {
+    return TempFileSweeper.sweepDirectories([cacheDir]);
+  }
+
   /// 清理过期的磁盘缓存文件
   static Future<int> cleanupExpiredCache(
     String cacheDir, {
@@ -143,6 +206,10 @@ class ThumbnailService {
     await forEachTopLevelFile(
       cacheDir,
       (entity) async {
+        // 临时件由启动清扫/孤儿回收单独管理，不在过期清理中误删
+        if (TempFileNames.isTempName(p.basename(entity.path))) {
+          return;
+        }
         final stat = await entity.stat();
         if (now.difference(stat.modified) > maxAge) {
           await entity.delete();

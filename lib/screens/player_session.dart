@@ -1,4 +1,4 @@
-// lib/screens/player_session.dart — 播放会话（三段式播放源解析与降级、控制器生命周期、元信息上报、断点续播）
+// lib/screens/player_session.dart — 播放会话（三段式播放源解析/降级、世代与销毁守卫、统一 seek 协调与断点续播保存）
 
 import 'dart:async';
 import 'dart:io';
@@ -6,9 +6,11 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:video_player/video_player.dart';
 
+import '../config/playback.dart';
 import '../models/playback_source.dart';
 import '../models/video_metadata.dart';
 import '../services/playback_position_store.dart';
+import '../services/playback_seek_coordinator.dart';
 import '../services/playback_source_resolver.dart';
 import '../services/v3_header_reader.dart';
 
@@ -18,14 +20,21 @@ typedef PlayerOpenResult = ({
   Duration? resumedFrom,
 });
 
-/// 播放会话
+/// 会话已销毁，或本次打开已被更新的世代（dispose/reload/open）取代
+class PlayerSessionCancelledException implements Exception {
+  const PlayerSessionCancelledException();
+
+  @override
+  String toString() => '播放会话已取消';
+}
+
+/// 播放会话：三段式解析/降级、世代与销毁守卫、资源释放、统一 seek/续播。
 ///
-/// 承载页面背后的播放生命周期：
-/// - 通过 [PlaybackSourceResolver] 解析播放源，失败时按「跳过缓存 → 跳过代理」逐级降级
-/// - 创建控制器、初始化、上报元信息、应用/保存续播位置、释放控制器与代理资源
-/// - 续播保存：播放中每 5 秒、暂停时、退出时；阈值见 [PlaybackPositionStore.isResumable]
-///
-/// 页面只负责视图状态（loading/error、全屏、画中画）、顶栏/控制条与续播提示展示。
+/// open/reload 递增世代，resolve/initialize/续播/seek/play 每个 await 后检查，
+/// 陈旧结果立即释放控制器/代理/租约；销毁时先持久化逻辑目标位置，再 await 控制器
+/// dispose，并在 finally 停止代理；续播跳转/从头开始/暂停/退出保存全部经
+/// [PlaybackSeekCoordinator]。构造参数中的 resolver/controllerFactory/位置读写回调
+/// 为测试接缝（默认走真实解析器、video_player 与 PlaybackPositionStore）。
 class PlayerPlaybackSession {
   final String videoId;
   final String encPath;
@@ -41,135 +50,267 @@ class PlayerPlaybackSession {
     required this.encPath,
     this.onDecryptProgress,
     this.onMetadata,
-  });
+    PlaybackSourceResolver? resolver,
+    VideoPlayerController Function(PlaybackSource source)? controllerFactory,
+    Future<Duration?> Function(String videoId)? loadPosition,
+    Future<void> Function(String videoId, Duration position, Duration duration)?
+        savePosition,
+    Future<void> Function(String videoId)? removePosition,
+    Duration positionSaveInterval = const Duration(seconds: 5),
+    Duration autoResumeDelay = PlaybackSeekCoordinator.defaultAutoResumeDelay,
+    Duration playRetryDelay = playerPlayRetryDelay,
+  })  : _resolver = resolver ?? PlaybackSourceResolver(),
+        _controllerFactory = controllerFactory ?? _defaultControllerFactory,
+        _loadPosition = loadPosition ?? PlaybackPositionStore.load,
+        _savePosition = savePosition ?? PlaybackPositionStore.save,
+        _removePosition = removePosition ?? PlaybackPositionStore.remove,
+        _positionSaveInterval = positionSaveInterval,
+        _autoResumeDelay = autoResumeDelay,
+        _playRetryDelay = playRetryDelay;
 
-  /// 三段式播放源解析器
-  final PlaybackSourceResolver _resolver = PlaybackSourceResolver();
+  static VideoPlayerController _defaultControllerFactory(PlaybackSource source) {
+    return source.kind == PlaybackSourceKind.proxy
+        ? VideoPlayerController.networkUrl(Uri.parse(source.url!))
+        : VideoPlayerController.file(File(source.filePath!));
+  }
+
+  final PlaybackSourceResolver _resolver;
+  final VideoPlayerController Function(PlaybackSource source) _controllerFactory;
+  final Future<Duration?> Function(String videoId) _loadPosition;
+  final Future<void> Function(String videoId, Duration position, Duration duration)
+      _savePosition;
+  final Future<void> Function(String videoId) _removePosition;
+  final Duration _positionSaveInterval;
+  final Duration _autoResumeDelay;
+  final Duration _playRetryDelay;
 
   VideoPlayerController? _controller;
 
-  /// 当前播放源（代理播放时持有需停止的代理实例）
+  /// 当前播放源（代理播放时持有需停止的代理实例；缓存源持有播放期租约）
   PlaybackSource? _source;
+
+  /// 已提交会话的统一 seek/pause/restart/续播协调器
+  PlaybackSeekCoordinator? _coordinator;
 
   /// 播放位置定时保存（断点续播用）
   Timer? _positionSaveTimer;
-  static const Duration _positionSaveInterval = Duration(seconds: 5);
-
-  /// 上次观察到的播放状态（用于在播放→暂停时保存位置）
   bool _wasPlaying = false;
-
-  /// 文件是否使用默认密钥（false = 自定义密码，顶栏显示「更换密码」）
   bool _isDefaultKey = true;
 
-  /// 当前控制器（初始化完成前可能未就绪）
+  /// 尚未提交的在途协调器（dispose 时同步取消其定时器/监听）
+  PlaybackSeekCoordinator? _inFlightCoordinator;
+
+  bool _disposed = false;
+  int _generation = 0;
+  Future<PlayerOpenResult>? _inFlight;
+  Future<void>? _disposeFuture;
+
+  /// 当前控制器（初始化完成并提交前为空）
   VideoPlayerController? get controller => _controller;
+
+  /// 统一 seek/pause/restart 协调器（播放就绪后非空）
+  PlaybackSeekCoordinator? get seekCoordinator => _coordinator;
 
   /// 是否默认密钥文件
   bool get isDefaultKey => _isDefaultKey;
 
+  /// 是否已销毁
+  bool get isDisposed => _disposed;
+
   /// 解析并打开播放源，成功后自动开始播放与位置自动保存
-  Future<PlayerOpenResult> open() async {
-    await _loadHeaderInfo();
-    final result = await _openSource(skipCache: false, skipProxy: false);
-    _startPositionAutoSave();
-    return result;
-  }
+  Future<PlayerOpenResult> open() => _startOpen();
 
-  /// 重新打开播放源（更换密码解锁后使用）：销毁当前控制器与源，再按三段式重新解析
-  Future<PlayerOpenResult> reload() async {
-    _positionSaveTimer?.cancel();
-    _positionSaveTimer = null;
-    await _teardown();
-    await _loadHeaderInfo();
-    final result = await _openSource(skipCache: false, skipProxy: false);
-    _startPositionAutoSave();
-    return result;
-  }
+  /// 重新打开播放源（更换密码解锁后使用）：持久化当前位置、销毁旧控制器/源与协调器，
+  /// 再按三段式重新解析；与在途 open/reload 串行，旧世代结果会被立即释放。
+  Future<PlayerOpenResult> reload() => _startOpen();
 
-  /// 从当前位置开头重新播放并清除续播记录（续播提示「从头开始」）
-  void restartFromBeginning() {
-    final controller = _controller;
-    if (controller != null) {
-      unawaited(controller.seekTo(Duration.zero));
+  Future<PlayerOpenResult> _startOpen() {
+    if (_disposed) {
+      return Future<PlayerOpenResult>.error(
+        const PlayerSessionCancelledException(),
+      );
     }
-    unawaited(PlaybackPositionStore.remove(videoId));
+    final gen = ++_generation;
+    final previous = _inFlight;
+    final future = _openForGeneration(gen, previous: previous);
+    _inFlight = future;
+    // 仅用于清理引用与避免未处理异常；结果/异常仍由调用方 Future 完整传递
+    future.then<void>((_) {
+      if (identical(_inFlight, future)) { _inFlight = null; }
+    }, onError: (Object _, StackTrace __) {
+      if (identical(_inFlight, future)) { _inFlight = null; }
+    });
+    return future;
   }
 
-  Future<void> _loadHeaderInfo() async {
+  Future<PlayerOpenResult> _openForGeneration(
+    int gen, {
+    Future<PlayerOpenResult>? previous,
+  }) async {
+    if (previous != null) {
+      // 等待旧世代收尾（旧流程自身会发现世代过期并释放资源）；旧失败不阻断新打开
+      try {
+        await previous;
+      } catch (_) {
+        // 旧世代的异常由旧调用方处理
+      }
+    }
+    _ensureActive(gen);
+    await _teardownCommitted(persist: true);
+    _ensureActive(gen);
+    await _loadHeaderInfo(gen);
+    return _openSourceForGeneration(gen, skipCache: false, skipProxy: false);
+  }
+
+  Future<void> _loadHeaderInfo(int gen) async {
     try {
       final header = await V3HeaderReader.readHeaderFromFile(encPath);
-      _isDefaultKey = header.isDefaultKey;
+      if (_isActive(gen)) {
+        _isDefaultKey = header.isDefaultKey;
+      }
     } catch (e) {
       debugPrint('[SnPlayer] PlayerPlaybackSession: 读取文件头失败: $e');
     }
+    _ensureActive(gen);
   }
 
-  /// 打开指定播放源；失败时逐级降级，最终失败向上抛出
-  Future<PlayerOpenResult> _openSource({
+  /// 解析播放源；失败（非取消）向上抛出，由调用方处理
+  Future<PlayerOpenResult> _openSourceForGeneration(
+    int gen, {
     required bool skipCache,
     required bool skipProxy,
   }) async {
-    final source = await _resolver.resolve(
-      encPath,
-      skipCache: skipCache,
-      skipProxy: skipProxy,
-      onProgress: onDecryptProgress,
-    );
-    _source = source;
-
-    debugPrint('[SnPlayer] PlayerPlaybackSession: 播放源 ${source.kind.name}');
-    final controller = _createController(source);
-    _controller = controller;
-
+    _ensureActive(gen);
+    final PlaybackSource source;
     try {
+      source = await _resolver.resolve(
+        encPath,
+        skipCache: skipCache,
+        skipProxy: skipProxy,
+        onProgress: _progressReporterFor(gen),
+        isCancelled: () => !_isActive(gen),
+      );
+    } on PlaybackSourceCancelledException {
+      throw const PlayerSessionCancelledException();
+    }
+    if (!_isActive(gen)) {
+      // 陈旧解析结果：立即释放控制器/代理/缓存租约（此处尚无控制器）
+      await _releaseSourceQuietly(source);
+      throw const PlayerSessionCancelledException();
+    }
+    return _playResolvedSource(gen, source, skipCache: skipCache, skipProxy: skipProxy);
+  }
+
+  /// 创建控制器、初始化、续播跳转并播放；每个 await 后检查世代
+  Future<PlayerOpenResult> _playResolvedSource(
+    int gen,
+    PlaybackSource source, {
+    required bool skipCache,
+    required bool skipProxy,
+  }) async {
+    debugPrint('[SnPlayer] PlayerPlaybackSession: 播放源 ${source.kind.name}');
+    VideoPlayerController? controller;
+    PlaybackSeekCoordinator? coordinator;
+    try {
+      controller = _controllerFactory(source);
       await controller.initialize();
+      _ensureActive(gen);
       _publishMetadata(controller);
-      final resumedFrom = await _applyResumePosition(controller);
-      await controller.play();
+
+      coordinator = PlaybackSeekCoordinator(
+        controller: controller,
+        savePosition: _guardedSavePosition,
+        removePosition: _guardedRemovePosition,
+        autoResumeDelay: _autoResumeDelay,
+        playRetryDelay: _playRetryDelay,
+      );
+      _inFlightCoordinator = coordinator;
+      final resumedFrom = await _applyResumePosition(gen, coordinator);
+      _ensureActive(gen);
+
+      await coordinator.play();
+      _ensureActive(gen);
+
+      // 提交：此后资源归会话字段所有；以上任一 await 后已确保仍为当前世代
+      _controller = controller;
+      _source = source;
+      _coordinator = coordinator;
+      if (identical(_inFlightCoordinator, coordinator)) {
+        _inFlightCoordinator = null;
+      }
+      _wasPlaying = controller.value.isPlaying;
+      controller.addListener(_onPlaybackStateChanged);
+      _startPositionAutoSave(gen);
       return (controller: controller, resumedFrom: resumedFrom);
     } catch (e) {
-      // initialize/play 失败时必须 dispose controller，避免 ExoPlayer 原生资源泄露
-      controller.removeListener(_onPlaybackStateChanged);
-      controller.dispose();
-      _controller = null;
-      _wasPlaying = false;
-      await _resolver.discard(source);
-      _source = null;
-
+      final stale = !_isActive(gen) || e is PlayerSessionCancelledException;
+      await _cleanupFailedAttempt(
+        source: source,
+        controller: controller,
+        coordinator: coordinator,
+        discard: !stale,
+      );
+      if (stale) {
+        throw const PlayerSessionCancelledException();
+      }
       if (source.kind == PlaybackSourceKind.cache && !skipCache) {
         // 缓存文件损坏（如磁盘异常/半成品残留），删除并降级到流式代理
         debugPrint('[SnPlayer] PlayerPlaybackSession: 缓存播放失败，跳过缓存重试: $e');
-        return _openSource(skipCache: true, skipProxy: skipProxy);
+        return _openSourceForGeneration(gen, skipCache: true, skipProxy: skipProxy);
       }
       if (source.kind == PlaybackSourceKind.proxy && !skipProxy) {
         debugPrint('[SnPlayer] PlayerPlaybackSession: 代理播放失败，降级全量解密: $e');
-        return _openSource(skipCache: skipCache, skipProxy: true);
+        return _openSourceForGeneration(gen, skipCache: skipCache, skipProxy: true);
       }
       rethrow;
     }
   }
 
-  /// 按播放源类型创建控制器：代理走 HTTP，其余读本地文件
-  VideoPlayerController _createController(PlaybackSource source) {
-    final controller = source.kind == PlaybackSourceKind.proxy
-        ? VideoPlayerController.networkUrl(Uri.parse(source.url!))
-        : VideoPlayerController.file(File(source.filePath!));
-    controller.addListener(_onPlaybackStateChanged);
-    return controller;
+  /// 释放失败/陈旧尝试的本地资源：协调器（不持久化）、控制器、源（可选删除坏缓存）
+  Future<void> _cleanupFailedAttempt({
+    required PlaybackSource source,
+    VideoPlayerController? controller,
+    PlaybackSeekCoordinator? coordinator,
+    required bool discard,
+  }) async {
+    if (coordinator != null) {
+      if (identical(_inFlightCoordinator, coordinator)) {
+        _inFlightCoordinator = null;
+      }
+      try {
+        await coordinator.dispose(persist: false);
+      } catch (e) {
+        debugPrint('[SnPlayer] PlayerPlaybackSession: 清理协调器失败: $e');
+      }
+    }
+    try {
+      if (controller != null) {
+        controller.removeListener(_onPlaybackStateChanged);
+        try {
+          await controller.dispose();
+        } catch (e) {
+          debugPrint('[SnPlayer] PlayerPlaybackSession: 清理控制器失败: $e');
+        }
+      }
+    } finally {
+      try {
+        if (discard) {
+          await _resolver.discard(source);
+        } else {
+          await _resolver.release(source);
+        }
+      } catch (e) {
+        debugPrint('[SnPlayer] PlayerPlaybackSession: 清理播放源失败: $e');
+      }
+    }
   }
 
-  /// 监听播放状态：播放→暂停时保存位置（继续播放时恢复定时保存）
-  void _onPlaybackStateChanged() {
-    final controller = _controller;
-    if (controller == null) {
-      return;
+  Future<void> _releaseSourceQuietly(PlaybackSource source) async {
+    try {
+      await _resolver.release(source);
+    } catch (e) {
+      debugPrint('[SnPlayer] PlayerPlaybackSession: 释放陈旧播放源失败: $e');
     }
-    final value = controller.value;
-    final playing = value.isInitialized && value.isPlaying;
-    if (_wasPlaying && !playing) {
-      _persistPosition();
-    }
-    _wasPlaying = playing;
   }
 
   /// 上报初始化后的时长/分辨率（回调丢失或时长无效时跳过）
@@ -190,74 +331,162 @@ class PlayerPlaybackSession {
     ));
   }
 
-  /// 跳转到上次播放位置（无记录或读取/跳转失败时静默跳过），返回恢复的位置
-  Future<Duration?> _applyResumePosition(VideoPlayerController controller) async {
+  /// 续播跳转（不自动恢复播放，随后由协调器显式 play）；读取失败静默跳过
+  Future<Duration?> _applyResumePosition(int gen, PlaybackSeekCoordinator coordinator) async {
     final Duration? saved;
     try {
-      saved = await PlaybackPositionStore.load(videoId);
+      saved = await _loadPosition(videoId);
     } catch (e) {
       debugPrint('[SnPlayer] PlayerPlaybackSession: 读取续播位置失败: $e');
       return null;
     }
+    _ensureActive(gen);
     if (saved == null) {
       return null;
     }
-
-    try {
-      await controller.seekTo(saved);
-    } catch (e) {
-      debugPrint('[SnPlayer] PlayerPlaybackSession: 续播跳转失败: $e');
-      return null;
-    }
+    await coordinator.seekTo(saved, autoResume: false);
+    _ensureActive(gen);
     return saved;
   }
 
-  void _startPositionAutoSave() {
-    _positionSaveTimer ??= Timer.periodic(
-      _positionSaveInterval,
-      (_) => _persistPosition(onlyWhilePlaying: true),
-    );
+  void _startPositionAutoSave(int gen) {
+    _positionSaveTimer?.cancel();
+    _positionSaveTimer = Timer.periodic(_positionSaveInterval, (_) {
+      if (!_isActive(gen)) { return; }
+      final coordinator = _coordinator;
+      if (coordinator == null) { return; }
+      unawaited(coordinator.persistPosition(onlyWhilePlaying: true));
+    });
   }
 
-  /// 保存当前播放位置（定时仅播放中、暂停、退出时调用；规则过滤在 Store 内部完成）
-  void _persistPosition({bool onlyWhilePlaying = false}) {
+  /// 监听播放状态：播放→暂停时保存逻辑目标位置
+  void _onPlaybackStateChanged() {
+    if (_disposed) { return; }
     final controller = _controller;
-    if (controller == null || !controller.value.isInitialized) {
+    final coordinator = _coordinator;
+    if (controller == null || coordinator == null) { return; }
+    final value = controller.value;
+    final playing = value.isInitialized && value.isPlaying;
+    if (_wasPlaying && !playing) {
+      unawaited(coordinator.persistPosition());
+    }
+    _wasPlaying = playing;
+  }
+
+  /// 续播保存经 Session 守卫：JsonMapStore 瞬态读失败等不产生未处理异常
+  Future<void> _guardedSavePosition(Duration position, Duration duration) async {
+    try {
+      await _savePosition(videoId, position, duration);
+    } catch (e) {
+      debugPrint('[SnPlayer] PlayerPlaybackSession: 保存续播位置失败: $e');
+    }
+  }
+
+  Future<void> _guardedRemovePosition() async {
+    try {
+      await _removePosition(videoId);
+    } catch (e) {
+      debugPrint('[SnPlayer] PlayerPlaybackSession: 清除续播记录失败: $e');
+    }
+  }
+
+  /// 从头开始：统一走协调器（等待 seek 0 后清除记录，期间逻辑目标恒为 0）
+  Future<void> restartFromBeginning() async {
+    if (_disposed) {
       return;
     }
-    if (onlyWhilePlaying && !controller.value.isPlaying) {
+    final coordinator = _coordinator;
+    if (coordinator != null) {
+      await coordinator.restartFromBeginning();
       return;
     }
-    unawaited(PlaybackPositionStore.save(
-      videoId,
-      controller.value.position,
-      controller.value.duration,
-    ));
+    await _guardedRemovePosition();
   }
 
-  Future<void> _teardown() async {
-    final controller = _controller;
-    if (controller != null) {
-      controller.removeListener(_onPlaybackStateChanged);
-      controller.dispose();
-      _controller = null;
+  void Function(double)? _progressReporterFor(int gen) {
+    final callback = onDecryptProgress;
+    if (callback == null) {
+      return null;
     }
-    final source = _source;
-    if (source != null) {
-      await _resolver.release(source);
-      _source = null;
-    }
-    _wasPlaying = false;
+    return (value) {
+      if (_isActive(gen)) {
+        callback(value);
+      }
+    };
   }
 
-  /// 释放会话资源：停表、保存位置、销毁控制器、停止代理
-  ///
-  /// 退出前保存最后位置须在 controller.dispose 之前读取 value。
-  /// 磁盘缓存文件（缓存命中/全量解密产物）保留供二次播放，由缓存清理管理生命周期。
-  void dispose() {
+  bool _isActive(int gen) => !_disposed && gen == _generation;
+
+  void _ensureActive(int gen) {
+    if (!_isActive(gen)) {
+      throw const PlayerSessionCancelledException();
+    }
+  }
+
+  /// 销毁已提交会话：持久化逻辑目标位置（协调器同步快照）→ 销毁控制器 → 停止代理
+  Future<void> _teardownCommitted({required bool persist}) async {
     _positionSaveTimer?.cancel();
     _positionSaveTimer = null;
-    _persistPosition();
-    unawaited(_teardown());
+    final coordinator = _coordinator;
+    _coordinator = null;
+    _wasPlaying = false;
+    if (coordinator != null) {
+      try {
+        await coordinator.dispose(persist: persist);
+      } catch (e) {
+        debugPrint('[SnPlayer] PlayerPlaybackSession: 销毁协调器失败: $e');
+      }
+    }
+    await _teardownControllerAndSource();
+  }
+
+  /// await 控制器 dispose；无论 dispose 是否异常都在 finally 释放播放源（停止代理/租约）
+  Future<void> _teardownControllerAndSource() async {
+    final controller = _controller;
+    final source = _source;
+    _controller = null;
+    _source = null;
+    try {
+      if (controller != null) {
+        controller.removeListener(_onPlaybackStateChanged);
+        await controller.dispose();
+      }
+    } catch (e) {
+      debugPrint('[SnPlayer] PlayerPlaybackSession: 销毁控制器失败: $e');
+    } finally {
+      if (source != null) {
+        try {
+          await _resolver.release(source);
+        } catch (e) {
+          debugPrint('[SnPlayer] PlayerPlaybackSession: 释放播放源失败: $e');
+        }
+      }
+    }
+  }
+
+  /// 释放会话资源：取消定时器/在途协调器，同步快照并持久化逻辑目标位置（seek 在途
+  /// 时为目标而非旧位置），再 await 控制器销毁并在 finally 停止代理/释放租约。
+  /// 磁盘缓存文件保留供二次播放，由缓存清理管理生命周期。
+  Future<void> dispose() {
+    final existing = _disposeFuture;
+    if (existing != null) {
+      return existing;
+    }
+    _disposed = true;
+    _generation++;
+    _positionSaveTimer?.cancel();
+    _positionSaveTimer = null;
+
+    // 在途打开尚未提交：同步取消其协调器定时器/监听（不持久化未提交位置）；
+    // 其控制器/代理/租约由陈旧结果在下一个 await 返回时立即释放。
+    final inFlightCoordinator = _inFlightCoordinator;
+    _inFlightCoordinator = null;
+    if (inFlightCoordinator != null) {
+      unawaited(inFlightCoordinator.dispose(persist: false));
+    }
+
+    final future = _teardownCommitted(persist: true);
+    _disposeFuture = future;
+    return future;
   }
 }

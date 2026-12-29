@@ -46,12 +46,16 @@ class VideoToolsClipPanel extends StatelessWidget {
     final folderLabel = selected.isEmpty
         ? '尚未选择片段'
         : (selected.first.video.folderName ?? '根目录');
-    final previewName = selected.isEmpty
+    final previewName = selected.isEmpty || selected.first.video.nameLocked
         ? null
-        : VideoToolNaming.mergeName(
-            selected.first.video.displayName,
-            DateTime.now(),
+        : VideoToolNaming.previewOutputName(
+            selectedCount: selected.length,
+            firstDisplayName: selected.first.video.displayName,
+            now: DateTime.now(),
           );
+    final previewNameHint = selected.isNotEmpty && selected.first.video.nameLocked
+        ? '输出名 完成后按密码验证的名称生成'
+        : (previewName == null ? null : '输出名 $previewName');
     return Container(
       padding: const EdgeInsets.all(AppSpacing.spacing4),
       decoration: BoxDecoration(
@@ -133,9 +137,9 @@ class VideoToolsClipPanel extends StatelessWidget {
                       fontSize: AppFontSize.xs,
                     ),
                   ),
-                  if (previewName != null)
+                  if (previewNameHint != null)
                     Text(
-                      '输出名 $previewName',
+                      previewNameHint,
                       style: textTheme.bodySmall?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                         fontSize: AppFontSize.xs,

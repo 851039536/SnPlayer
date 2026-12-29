@@ -1,5 +1,6 @@
-// lib/services/v3_file_service.dart — v3 .enc 读取建模 / 密码解锁名称 / 只写名称槽的重命名
+// lib/services/v3_file_service.dart — v3 .enc 读取建模 / 密码解锁名称 / 串行且带基线复检的只写名称槽重命名
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -9,6 +10,7 @@ import '../models/video_item.dart';
 import '../utils/enc_v3_format.dart';
 import 'file_intent_gateway.dart';
 import 'v3_access_cache.dart';
+import 'v3_credential_verifier.dart';
 import 'v3_header_reader.dart';
 
 export 'v3_header_reader.dart'
@@ -20,6 +22,25 @@ export 'v3_header_reader.dart'
 /// 以及只写另一个名称槽（generation+1）的重命名（不重写视频密文）。
 class V3FileService {
   V3FileService._();
+
+  /// 名称槽重命名串行队列
+  ///
+  /// 应用内并发的两次改名都基于同一 generation 计算“另一个槽 + generation+1”，
+  /// 不串行会互相覆盖且两边都自验成功。改名本身只写一段槽字节，统一串行成本低、
+  /// 也不会随文件数量增长而保留额外队列项。
+  static Future<void> _renameQueue = Future<void>.value();
+
+  static Future<T> _enqueueRename<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _renameQueue = _renameQueue.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, stackTrace) {
+        completer.completeError(e, stackTrace);
+      }
+    });
+    return completer.future;
+  }
 
   /// 从磁盘 .enc 构建列表项（旧 v2/损坏文件返回 null，不识别也不改动）
   static Future<VideoItem?> buildVideoItem(
@@ -90,27 +111,27 @@ class V3FileService {
         return '文件已变化，请刷新列表后重试';
       }
       if (header.isDefaultKey) {
-        // 默认密钥文件不需要密码解锁；仅重建显示名称
-        final keys = EncV3Format.deriveKeys(defaultPassword, header.salt);
-        final metadata =
-            EncV3Format.readMetadataFromHeader(header.bytes, keys.metadataKey);
-        keys.clear();
-        if (metadata == null) {
+        // 默认密钥文件不需要密码解锁；仅用默认密钥重建显示名称（不写解锁缓存）
+        final credential = V3CredentialVerifier.authenticateOrNull(
+          header,
+          defaultPassword,
+        );
+        if (credential == null) {
           return '名称信息已损坏，无法解锁';
         }
-        _applyMetadata(video, metadata);
+        credential.clearKeys();
+        _applyMetadata(video, credential.metadata);
         return null;
       }
 
-      final keys = EncV3Format.deriveKeys(password, header.salt);
-      final metadata =
-          EncV3Format.readMetadataFromHeader(header.bytes, keys.metadataKey);
-      if (metadata == null) {
-        keys.clear();
+      final credential =
+          V3CredentialVerifier.authenticateOrNull(header, password);
+      if (credential == null) {
         return '密码不正确，或名称信息已损坏';
       }
-      V3AccessCache.remember(header, keys, metadata);
-      _applyMetadata(video, metadata);
+      // 调用方选择缓存持久化：解锁成功才写入本次运行内存缓存
+      V3AccessCache.remember(header, credential.keys, credential.metadata);
+      _applyMetadata(video, credential.metadata);
       return null;
     } on V3FormatException catch (e) {
       return e.message;
@@ -129,14 +150,12 @@ class V3FileService {
     }
     try {
       final header = await V3HeaderReader.readHeaderFromFile(encPath);
-      final keys = EncV3Format.deriveKeys(password, header.salt);
-      final metadata =
-          EncV3Format.readMetadataFromHeader(header.bytes, keys.metadataKey);
-      if (metadata == null) {
-        keys.clear();
+      final credential =
+          V3CredentialVerifier.authenticateOrNull(header, password);
+      if (credential == null) {
         return '密码不正确，或名称信息已损坏';
       }
-      V3AccessCache.remember(header, keys, metadata);
+      V3AccessCache.remember(header, credential.keys, credential.metadata);
       return null;
     } on V3FormatException catch (e) {
       return e.message;
@@ -150,83 +169,120 @@ class V3FileService {
   static Future<V3Metadata> renameDisplayName(
     VideoItem video,
     String newDisplayName,
+  ) {
+    return _enqueueRename(() async {
+      EncV3Format.validateDisplayName(newDisplayName);
+      return _renameDisplayNameNow(video, newDisplayName);
+    });
+  }
+
+  static Future<V3Metadata> _renameDisplayNameNow(
+    VideoItem video,
+    String newDisplayName,
   ) async {
-    EncV3Format.validateDisplayName(newDisplayName);
     final header = await V3HeaderReader.readHeaderFromFile(video.encPath);
     if (header.fileIdHex != video.id) {
       throw const V3FormatException('INVALID_FILE', '文件已变化，请刷新列表后重试');
     }
 
     V3Keys keys;
-    V3AccessEntry? entry;
+    final ownsKeys = header.isDefaultKey;
     if (header.isDefaultKey) {
       keys = EncV3Format.deriveKeys(defaultPassword, header.salt);
     } else {
-      entry = V3AccessCache.lookup(header);
+      final entry = V3AccessCache.lookup(header);
       if (entry == null) {
         throw const V3PasswordRequiredException();
       }
       keys = entry.keys;
     }
 
-    final current =
-        EncV3Format.readMetadataFromHeader(header.bytes, keys.metadataKey);
-    if (current == null) {
-      throw const V3FormatException('INVALID_METADATA', '名称信息已损坏，无法重命名');
-    }
-    final update = EncV3Format.nextMetadataUpdate(
-      header.bytes,
-      keys.metadataKey,
-      current,
-      newDisplayName,
-    );
-
-    final file = File(video.encPath);
-    final originalLength = await file.length();
-    if (Platform.isAndroid) {
-      await FileIntentGateway.writeFileRange(
-        video.encPath,
-        update.offset,
-        update.bytes,
+    try {
+      final current =
+          EncV3Format.readMetadataFromHeader(header.bytes, keys.metadataKey);
+      if (current == null) {
+        throw const V3FormatException('INVALID_METADATA', '名称信息已损坏，无法重命名');
+      }
+      final update = EncV3Format.nextMetadataUpdate(
+        header.bytes,
+        keys.metadataKey,
+        current,
+        newDisplayName,
       );
-    } else {
-      // Dart has no non-truncating read/write mode. Some POSIX Dart runtimes
-      // open FileMode.append with O_APPEND, which ignores setPosition. Detect
-      // that case, restore the original length and fail without corrupting
-      // the encrypted file. Android uses the native random-access call above.
-      final raf = await file.open(mode: FileMode.append);
-      try {
-        await raf.setPosition(update.offset);
-        await raf.writeFrom(update.bytes);
-        await raf.flush();
-        if (await raf.length() != originalLength) {
-          await raf.truncate(originalLength);
-          throw const V3FormatException(
-            'WRITE_UNSUPPORTED',
-            '此平台无法原位安全改写名称，请改用其他客户端',
-          );
+
+      final file = File(video.encPath);
+      final originalLength = await file.length();
+
+      // 写入前以磁盘最新头为基线复检：另一实例（如桌面端）若已更新名称槽，
+      // 不再用旧 generation 覆盖，而是让本次操作失败、由用户刷新后重试。
+      final latestHeader = await V3HeaderReader.readHeaderFromFile(video.encPath);
+      final latest = EncV3Format.readMetadataFromHeader(
+        latestHeader.bytes,
+        keys.metadataKey,
+      );
+      if (latestHeader.fileIdHex != header.fileIdHex ||
+          latestHeader.isDefaultKey != header.isDefaultKey ||
+          latest == null ||
+          latest.generation != current.generation ||
+          latest.displayName != current.displayName) {
+        throw const V3FormatException(
+          'FILE_CHANGED',
+          '文件名称已被其他操作更新，请刷新后重试',
+        );
+      }
+
+      if (Platform.isAndroid) {
+        await FileIntentGateway.writeFileRange(
+          video.encPath,
+          update.offset,
+          update.bytes,
+        );
+      } else {
+        // Dart has no non-truncating read/write mode. Some POSIX Dart runtimes
+        // open FileMode.append with O_APPEND, which ignores setPosition. Detect
+        // that case, restore the original length and fail without corrupting
+        // the encrypted file. Android uses the native random-access call above.
+        final raf = await file.open(mode: FileMode.append);
+        try {
+          await raf.setPosition(update.offset);
+          await raf.writeFrom(update.bytes);
+          await raf.flush();
+          if (await raf.length() != originalLength) {
+            await raf.truncate(originalLength);
+            throw const V3FormatException(
+              'WRITE_UNSUPPORTED',
+              '此平台无法原位安全改写名称，请改用其他客户端',
+            );
+          }
+        } finally {
+          await raf.close();
         }
-      } finally {
-        await raf.close();
+      }
+      if (await file.length() != originalLength) {
+        throw const V3FormatException('WRITE_FAILED', '名称写入改变了文件大小，已中止');
+      }
+      final checkHeader = await V3HeaderReader.readHeaderFromFile(video.encPath);
+      final check = EncV3Format.readMetadataFromHeader(
+        checkHeader.bytes,
+        keys.metadataKey,
+      );
+      if (check == null ||
+          check.generation != update.generation ||
+          check.displayName != newDisplayName) {
+        throw const V3FormatException(
+          'WRITE_FAILED',
+          '名称写入后校验失败，请稍后重试',
+        );
+      }
+
+      V3AccessCache.updateMetadata(video.id, update.metadata);
+      _applyMetadata(video, update.metadata);
+      return update.metadata;
+    } finally {
+      if (ownsKeys) {
+        keys.clear();
       }
     }
-    if (await file.length() != originalLength) {
-      throw const V3FormatException('WRITE_FAILED', '名称写入改变了文件大小，已中止');
-    }
-    final checkHeader = await V3HeaderReader.readHeaderFromFile(video.encPath);
-    final check = EncV3Format.readMetadataFromHeader(
-      checkHeader.bytes,
-      keys.metadataKey,
-    );
-    if (check == null ||
-        check.generation != update.generation ||
-        check.displayName != newDisplayName) {
-      throw const V3FormatException('WRITE_FAILED', '名称写入后校验失败，请稍后重试');
-    }
-
-    V3AccessCache.updateMetadata(video.id, update.metadata);
-    _applyMetadata(video, update.metadata);
-    return update.metadata;
   }
 
   static void _applyMetadata(VideoItem video, V3Metadata metadata) {

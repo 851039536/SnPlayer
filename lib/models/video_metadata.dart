@@ -12,7 +12,10 @@ class VideoMetadata {
     required this.height,
   });
 
-  /// 校验并构建：字段类型不符或时长 <= 0 返回 null
+  /// 是否有效：时长必须 > 0 且宽高必须 > 0（0×0 等无效尺寸视为缺失并重试）
+  bool get isValid => duration.inMilliseconds > 0 && width > 0 && height > 0;
+
+  /// 校验并构建：字段类型不符、时长 <= 0 或宽高 <= 0 返回 null
   static VideoMetadata? tryBuild({
     required dynamic durationMs,
     required dynamic width,
@@ -21,7 +24,7 @@ class VideoMetadata {
     if (durationMs is! int || width is! int || height is! int) {
       return null;
     }
-    if (durationMs <= 0) {
+    if (durationMs <= 0 || width <= 0 || height <= 0) {
       return null;
     }
     return VideoMetadata(

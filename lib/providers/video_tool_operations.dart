@@ -1,6 +1,6 @@
 // lib/providers/video_tool_operations.dart — 视频工具操作编排（互斥/徽章/进度/列表刷新）
 
-import 'dart:async';
+import 'package:flutter/foundation.dart';
 
 import '../models/video_crop_range.dart';
 import '../models/video_item.dart';
@@ -20,7 +20,7 @@ class VideoToolOperations {
   final void Function(String videoId, String state) _setProcessingState;
   final void Function(String videoId) _removeProcessingState;
   final Future<void> Function() _reloadVideos;
-  final Future<void> Function() _reloadThumbnails;
+  final Future<void> Function()? _reloadThumbnails;
   final VideoToolPipeline _pipeline;
 
   bool _busy = false;
@@ -29,7 +29,7 @@ class VideoToolOperations {
     required void Function(String videoId, String state) setProcessingState,
     required void Function(String videoId) removeProcessingState,
     required Future<void> Function() reloadVideos,
-    required Future<void> Function() reloadThumbnails,
+    Future<void> Function()? reloadThumbnails,
     VideoToolPipeline? pipeline,
   })  : _setProcessingState = setProcessingState,
         _removeProcessingState = removeProcessingState,
@@ -153,8 +153,20 @@ class VideoToolOperations {
     }
     try {
       final outcome = await action(token);
-      await _reloadVideos();
-      unawaited(_reloadThumbnails());
+      // 提交后刷新为 best-effort：输出已成功落盘，刷新失败不翻转成功结果。
+      try {
+        await _reloadVideos();
+      } catch (e) {
+        debugPrint('[SnPlayer] VideoToolOperations: 提交后刷新列表失败（输出保持）: $e');
+      }
+      final reloadThumbnails = _reloadThumbnails;
+      if (reloadThumbnails != null) {
+        try {
+          await reloadThumbnails();
+        } catch (e) {
+          debugPrint('[SnPlayer] VideoToolOperations: 提交后刷新缩略图失败: $e');
+        }
+      }
       return outcome;
     } on VideoToolException {
       rethrow;

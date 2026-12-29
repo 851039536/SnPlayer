@@ -9,6 +9,7 @@ import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
 import '../services/permission_service.dart';
 import '../widgets/app_dialog.dart';
+import '../widgets/app_progress_dialog.dart';
 import '../widgets/app_snack_bar.dart';
 import '../widgets/crypto_progress_dialog.dart';
 import '../widgets/folder_manage_sheet.dart';
@@ -26,20 +27,25 @@ class ListActionsHandler {
   /// Android scoped storage 下若未授予此权限，FilePicker 会走 SAF 显示"安全访问"，
   /// 仅能看到媒体库中的视频。授予后直接浏览文件系统（"完全访问"）。
   static Future<void> pickAndEncryptVideos(BuildContext context) async {
-    final hasFullAccess = await PermissionService.hasManageExternalStorage();
+    final status = await PermissionService.checkStoragePermission();
+    if (!context.mounted) {
+      return;
+    }
+    if (status.granted) {
+      await importVideos(context);
+      return;
+    }
 
-    // 已有完全访问权限，直接选文件
-    if (hasFullAccess) {
-      if (context.mounted) {
-        await _importVideos(context);
+    // API<30：请求传统存储权限，不跳设置
+    if (status.requirement == StoragePermissionRequirement.legacyStorage) {
+      final granted = await PermissionService.requestStoragePermission();
+      if (granted && context.mounted) {
+        await importVideos(context);
       }
       return;
     }
 
-    // 需要完全访问 — 引导用户去设置页面开启
-    if (!context.mounted) {
-      return;
-    }
+    // Android 11+：引导用户去系统设置单次开启「所有文件访问」
     final goSettings = await VideoDialogs.showFullAccessGuide(context);
     if (goSettings == true) {
       await PermissionService.openPermissionSettings();
@@ -47,7 +53,9 @@ class ListActionsHandler {
   }
 
   /// 选择视频并批量加密（模态进度对话框显示文件名/第 n 个/百分比）
-  static Future<void> _importVideos(BuildContext context) async {
+  ///
+  /// 也供列表页在权限授予返回后继续待执行的导入流程使用。
+  static Future<void> importVideos(BuildContext context) async {
     final videoProvider = context.read<VideoListProvider>();
     final targetFolder = context.read<FolderProvider>().selectedFolder;
 
@@ -116,10 +124,8 @@ class ListActionsHandler {
       videoCounts: videoCounts,
       onCreate: (displayName, color) async {
         final created = await folderProvider.createFolder(displayName, color);
-        if (created == null) {
-          return null;
-        }
-        await videoProvider.loadVideos();
+        // 新建空文件夹不影响任何视频归属/筛选结果，无需全量重扫（避免重建缩略图
+        // 队列与覆盖在途状态）；FolderProvider 已通知标签栏刷新。
         return created;
       },
       onRename: (folderName, newName) async {
@@ -137,9 +143,16 @@ class ListActionsHandler {
   /// 显示存储统计弹窗
   static Future<void> showStorageStats(BuildContext context) async {
     final videoProvider = context.read<VideoListProvider>();
-    final stats = await videoProvider.getStorageStats();
-    if (context.mounted) {
-      StorageStatsDialog.show(context, stats);
+    try {
+      final stats = await videoProvider.getStorageStats();
+      if (context.mounted) {
+        StorageStatsDialog.show(context, stats);
+      }
+    } catch (e) {
+      debugPrint('[SnPlayer] ListActionsHandler.showStorageStats: $e');
+      if (context.mounted) {
+        AppSnackBar.show(context, '读取存储统计失败，请重试', isError: true);
+      }
     }
   }
 
@@ -155,32 +168,28 @@ class ListActionsHandler {
 
     final videoProvider = context.read<VideoListProvider>();
 
-    // 显示 loading
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const Center(child: CircularProgressIndicator()),
-    );
-
     int cacheCleaned = 0;
     bool failed = false;
     try {
-      cacheCleaned = await videoProvider.clearAllCache();
-      // 缩略图缓存文件名固定（按 videoId），删除磁盘文件后若不清内存缓存，
-      // 重新生成同名文件时 Image.file 会命中旧的解码图像，显示过期缩略图
-      PaintingBinding.instance.imageCache.clear();
-      PaintingBinding.instance.imageCache.clearLiveImages();
+      // 共享阻塞加载弹窗：只关闭自有路由，页面卸载/异常都不会留下卡死遮罩
+      cacheCleaned = await AppProgressDialog.runLoading<int>(
+        context,
+        label: '正在清理缓存',
+        action: () async {
+          final count = await videoProvider.clearAllCache();
+          // 缩略图缓存文件名固定（按 videoId），删除磁盘文件后若不清内存缓存，
+          // 重新生成同名文件时 Image.file 会命中旧的解码图像，显示过期缩略图
+          PaintingBinding.instance.imageCache.clear();
+          PaintingBinding.instance.imageCache.clearLiveImages();
+          return count;
+        },
+      );
     } catch (e) {
       failed = true;
       debugPrint('[SnPlayer] ListActionsHandler.cleanupCache: $e');
-    } finally {
-      // 无论成功失败都关闭 loading，避免 barrierDismissible:false 的圈永久卡死
-      if (context.mounted) {
-        Navigator.pop(context);
-      }
     }
 
-    // 重新加载缩略图
+    // 重新加载缩略图（loadVideos/clearAllCache 失效旧任务后全量恢复）
     onVisibleRangeReset();
     unawaited(videoProvider.loadThumbnails());
 
