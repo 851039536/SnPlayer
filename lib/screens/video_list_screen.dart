@@ -39,7 +39,7 @@ class _VideoListScreenState extends State<VideoListScreen> {
   /// 可见区缩略图调度器（滚动防抖 + 区间计算 + 去重请求）
   late final VisibleThumbnailScheduler _thumbnailScheduler;
 
-  /// 卡片操作分发器（含第三方播放的流式代理，dispose 时停止）
+  /// 卡片操作分发器
   final VideoActionsHandler _actions = VideoActionsHandler();
 
   /// 缓存的 Provider 引用
@@ -119,8 +119,6 @@ class _VideoListScreenState extends State<VideoListScreen> {
     _scrollController.dispose();
     // 用缓存的引用，避免在 dispose 中查找已失活的祖先 Provider
     _videoProvider?.cancelThumbnailLoading();
-    // 停止第三方播放器的流式解密代理
-    unawaited(_actions.dispose());
     super.dispose();
   }
 

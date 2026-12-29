@@ -23,6 +23,7 @@ typedef _CollectionData = ({
   VideoViewMode mode,
   VideoSortOption sort,
   bool searching,
+  int revision,
 });
 
 /// 视频集合
@@ -43,6 +44,7 @@ class VideoCollection extends StatelessWidget {
         mode: videoProvider.viewMode,
         sort: videoProvider.sortOption,
         searching: videoProvider.isSearching,
+        revision: videoProvider.listRevision,
       ),
       builder: (context, data, _) {
         if (data.videos.isEmpty) {

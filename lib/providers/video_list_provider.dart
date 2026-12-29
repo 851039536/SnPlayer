@@ -62,6 +62,9 @@ class VideoListProvider extends ChangeNotifier {
   String get searchQuery => _query.searchQuery;
   bool get isSearching => _query.isSearching;
 
+  /// 列表内容/筛选版本号：原地删除/移动后 Selector 仍能感知需要重建
+  int get listRevision => _query.revision;
+
   /// 设置搜索关键词（按显示名过滤，忽略大小写；空串清除搜索）
   void setSearchQuery(String query) {
     if (_query.setSearchQuery(query)) {

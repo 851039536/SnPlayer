@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.util.Rational
-import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -30,49 +29,7 @@ class MainActivity : FlutterActivity() {
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel = channel
         channel.setMethodCallHandler { call, result ->
-            if (call.method == "openFile") {
-                val path = call.argument<String>("path")
-                if (path == null) {
-                    result.error("NO_PATH", "path is null", null)
-                    return@setMethodCallHandler
-                }
-                try {
-                    val file = File(path)
-                    if (!file.exists()) {
-                        result.error("FILE_NOT_FOUND", "file not found: $path", null)
-                        return@setMethodCallHandler
-                    }
-
-                    // FileProvider first, fallback to file:// URI for public dirs
-                    var uri: Uri
-                    try {
-                        uri = FileProvider.getUriForFile(
-                            this,
-                            "${applicationContext.packageName}.fileprovider",
-                            file
-                        )
-                    } catch (e: IllegalArgumentException) {
-                        uri = Uri.fromFile(file)
-                    }
-
-                    val mime = call.argument<String>("mime") ?: "video/*"
-                    launchViewIntent(uri, mime, result)
-                } catch (e: Exception) {
-                    result.error("OPEN_FAILED", e.message, null)
-                }
-            } else if (call.method == "openUrl") {
-                // 通过 HTTP URL 打开第三方播放器（用于流式解密代理播放）
-                val url = call.argument<String>("url")
-                if (url == null) {
-                    result.error("NO_PATH", "url is null", null)
-                    return@setMethodCallHandler
-                }
-                try {
-                    launchViewIntent(Uri.parse(url), "video/*", result)
-                } catch (e: Exception) {
-                    result.error("OPEN_FAILED", e.message, null)
-                }
-            } else if (call.method == "openFolder") {
+            if (call.method == "openFolder") {
                 val path = call.argument<String>("path")
                 if (path == null) {
                     result.error("NO_PATH", "path is null", null)
@@ -317,23 +274,5 @@ class MainActivity : FlutterActivity() {
                 // 忽略释放异常
             }
         }
-    }
-
-    // ----------------------------------------------------------------
-    // 第三方播放器 intent（openFile / openUrl 共用）
-    // ----------------------------------------------------------------
-
-    private fun launchViewIntent(uri: Uri, mimeType: String, result: Result) {
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, mimeType)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) == null) {
-            result.error("NO_PLAYER", "no video player installed", null)
-            return
-        }
-        startActivity(Intent.createChooser(intent, "选择播放器"))
-        result.success(true)
     }
 }

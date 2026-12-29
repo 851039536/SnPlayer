@@ -1,4 +1,4 @@
-// lib/services/file_intent_gateway.dart — 原生通道网关（文件意图/元信息/名称槽写入/画中画 的唯一 MethodChannel 入口）
+// lib/services/file_intent_gateway.dart — 原生通道网关（打开目录/元信息/名称槽写入/画中画 的唯一 MethodChannel 入口）
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -23,16 +23,6 @@ class FileIntentGateway {
 
   static const MethodChannel _channel =
       MethodChannel('com.snplayer.sn_player/file');
-
-  /// 用第三方应用打开文件
-  ///
-  /// [mime] 由调用方按扩展名从 `proxy_protocol.mimeForPath` 取得（单一映射来源），
-  /// 原生侧不再维护第二份 MIME 表；为空时原生回退 `video/*`。
-  static Future<void> openFile(String path, {String? mime}) =>
-      _invoke('openFile', {'path': path, if (mime != null) 'mime': mime});
-
-  /// 用第三方应用打开 URL（流式解密代理地址）
-  static Future<void> openUrl(String url) => _invoke('openUrl', {'url': url});
 
   /// 打开文件管理器并定位到目录
   static Future<void> openFolder(String path) =>

@@ -24,6 +24,9 @@ class VideoListQuery {
   String get searchQuery => _searchQuery;
   bool get isSearching => _searchQuery.isNotEmpty;
 
+  /// 查询版本号（列表内容/筛选变化时自增，供 Selector 感知原地修改的列表）
+  int get revision => _version;
+
   /// 设置搜索关键词（按显示名过滤，忽略大小写；首尾空白忽略）
   ///
   /// 返回是否发生变化，变化时缓存已自动失效。

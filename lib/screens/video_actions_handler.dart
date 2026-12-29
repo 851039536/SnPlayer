@@ -1,4 +1,4 @@
-// lib/screens/video_actions_handler.dart — 视频卡片操作分发（动作面板/播放/第三方播放/导出/重命名/移动/详情/删除）
+// lib/screens/video_actions_handler.dart — 视频卡片操作分发（动作面板/播放/导出/重命名/移动/详情/删除）
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -14,18 +14,13 @@ import '../widgets/app_snack_bar.dart';
 import '../widgets/crypto_progress_dialog.dart';
 import '../widgets/video_detail_sheet.dart';
 import '../widgets/video_dialogs.dart';
-import 'external_play_flow.dart';
 import 'file_intent_error_mapper.dart';
 import 'video_player_screen.dart';
 
 /// 视频卡片操作分发器
 ///
-/// 承接列表页卡片点击后的动作面板及各项操作的执行。
-/// 持有第三方播放处理器（流式代理需页面存活期间保持运行），
-/// 宿主页面 dispose 时必须调用 [dispose]。
+/// 承接列表页卡片点击后的动作面板及各项操作的执行；页面销毁后由调用方丢弃。
 class VideoActionsHandler {
-  final ExternalPlayHandler _externalPlay = ExternalPlayHandler();
-
   /// 显示视频操作面板
   void showActions(
     BuildContext context,
@@ -54,13 +49,6 @@ class VideoActionsHandler {
         label: '播放',
         color: colorScheme.primary,
         onTap: () => _playVideo(context, video, videoProvider),
-      ),
-      // 第三方播放
-      ActionSheetItem(
-        icon: Icons.open_in_new_rounded,
-        label: '第三方播放',
-        color: AppColors.warningOf(context),
-        onTap: () => _externalPlayVideo(context, video, videoProvider),
       ),
       // 解密导出
       ActionSheetItem(
@@ -145,17 +133,6 @@ class VideoActionsHandler {
         ),
       ),
     );
-  }
-
-  Future<void> _externalPlayVideo(
-    BuildContext context,
-    VideoItem video,
-    VideoListProvider provider,
-  ) async {
-    if (!await _ensureUnlocked(context, video, provider) || !context.mounted) {
-      return;
-    }
-    await _externalPlay.play(context, video);
   }
 
   /// 解密导出（确认 → 模态进度对话框 → 结果 SnackBar）
@@ -280,7 +257,4 @@ class VideoActionsHandler {
       }
     }
   }
-
-  /// 停止第三方播放的流式解密代理（宿主页面 dispose 时调用）
-  Future<void> dispose() => _externalPlay.dispose();
 }
