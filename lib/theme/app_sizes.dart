@@ -97,4 +97,10 @@ class AppSizes {
 
   /// 36px — 工具条搜索框/控件高度
   static const double toolbarControlHeight = 36.0;
+
+  /// 32px — 紧凑数值输入框高度（视频工具起止秒数输入）
+  static const double compactFieldHeight = 32.0;
+
+  /// 76px — 起止秒数输入框宽度（可容纳 6 位小数秒）
+  static const double timeFieldWidth = 76.0;
 }

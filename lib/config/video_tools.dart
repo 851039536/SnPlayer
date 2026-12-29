@@ -10,7 +10,7 @@ class VideoToolsConfig {
   /// 合并最多片段数
   static const int mergeMaxClips = 64;
 
-  /// 压缩批量上限（预留）
+  /// 压缩批量上限
   static const int compressMaxBatch = 16;
 
   /// 支持直接处理的输入容器扩展名（Media3 可解码范围）
@@ -21,6 +21,18 @@ class VideoToolsConfig {
     'webm',
     '3gp',
   };
+
+  /// 步进定位可选秒数（对齐参考项目，仅保留 5/10/15/20 秒）
+  static const List<int> trimStepSecondsOptions = [5, 10, 15, 20];
+
+  /// 默认步进秒数
+  static const int defaultTrimStepSeconds = 5;
+
+  /// 长视频相对拖动阈值（秒/像素），超过后按相对增量拖动
+  static const double trimMaxSecondsPerPixel = 2.0;
+
+  /// 按住 Shift 精细拖动（秒/像素）
+  static const double trimFineSecondsPerPixel = 0.1;
 
   /// 压缩视频码率白名单（Kbps）
   static const List<int> videoBitrateOptions = [500, 380, 370, 360, 350, 340, 200];
