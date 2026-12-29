@@ -230,25 +230,37 @@ class PreviewPlayerBar extends StatelessWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 140),
-                child: Text(
-                  source.displayName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.playerOnSurface,
-                    fontSize: AppFontSize.xs,
+              // 文件名与元信息按约 3:2 让出宽度：窄屏/大字体会收缩省略，
+              // 避免把右侧「更换/清除」按钮挤出预览条。
+              Flexible(
+                flex: 3,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 140),
+                  child: Text(
+                    source.displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    softWrap: false,
+                    style: const TextStyle(
+                      color: AppColors.playerOnSurface,
+                      fontSize: AppFontSize.xs,
+                    ),
                   ),
                 ),
               ),
               if (meta.isNotEmpty) ...[
                 const SizedBox(width: AppSpacing.spacing2),
-                Text(
-                  meta,
-                  style: const TextStyle(
-                    color: AppColors.playerOnSurfaceMuted,
-                    fontSize: AppFontSize.xs,
+                Flexible(
+                  flex: 2,
+                  child: Text(
+                    meta,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    softWrap: false,
+                    style: const TextStyle(
+                      color: AppColors.playerOnSurfaceMuted,
+                      fontSize: AppFontSize.xs,
+                    ),
                   ),
                 ),
               ],
