@@ -27,6 +27,8 @@ class FileIntentGateway {
   static void Function(bool inPip)? _pipModeListener;
   static void Function(String method, dynamic arguments)?
       _videoTransformListener;
+  static final Map<String, void Function(double progress)>
+      _cryptoProgressListeners = <String, void Function(double progress)>{};
   static bool _handlerInstalled = false;
 
   static void _ensureHandler() {
@@ -44,6 +46,17 @@ class FileIntentGateway {
       }
       if (call.method.startsWith('videoTransform')) {
         _videoTransformListener?.call(call.method, call.arguments);
+        return;
+      }
+      if (call.method == 'cryptoProgress') {
+        final args = call.arguments;
+        if (args is Map) {
+          final taskId = args['taskId'];
+          final progress = args['progress'];
+          if (taskId is String && progress is num) {
+            _cryptoProgressListeners[taskId]?.call(progress.toDouble());
+          }
+        }
       }
     });
   }
@@ -111,6 +124,94 @@ class FileIntentGateway {
     if (listener != null) {
       _ensureHandler();
     }
+  }
+
+  /// 探测原生 AES-CTR 是否可用（通道缺失或设备不支持返回 false）
+  static Future<bool> cryptoProbe() async {
+    try {
+      final supported = await _channel.invokeMethod<bool>('cryptoProbe');
+      return supported == true;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 原生单遍 CTR 处理：按偏移搬运/加解密一段数据，可选先写文件头
+  ///
+  /// 进度经 `cryptoProgress` 回调；[FileIntentException] 保留 `CANCELLED` /
+  /// `CRYPTO_UNSUPPORTED` / `CRYPTO_FAILED` 等原生错误码。
+  static Future<void> cryptoProcessFile({
+    required String taskId,
+    required String inputPath,
+    required String outputPath,
+    required Uint8List key,
+    required Uint8List counterIv,
+    required int inputOffset,
+    required int writeOffset,
+    required int length,
+    Uint8List? header,
+    void Function(double progress)? onProgress,
+  }) async {
+    if (onProgress != null) {
+      _cryptoProgressListeners[taskId] = onProgress;
+      _ensureHandler();
+    }
+    try {
+      await _channel.invokeMethod<void>('cryptoProcessFile', {
+        'taskId': taskId,
+        'inputPath': inputPath,
+        'outputPath': outputPath,
+        'key': key,
+        'counterIv': counterIv,
+        'inputOffset': inputOffset,
+        'writeOffset': writeOffset,
+        'length': length,
+        if (header != null) 'header': header,
+      });
+    } on PlatformException catch (e) {
+      throw FileIntentException(e.code, e.message);
+    } finally {
+      _cryptoProgressListeners.remove(taskId);
+    }
+  }
+
+  /// 请求取消进行中的原生 CTR 文件任务（尽力而为，不抛异常）
+  static Future<void> cryptoCancelFile(String taskId) async {
+    try {
+      await _channel.invokeMethod<bool>('cryptoCancelFile', {'taskId': taskId});
+    } on PlatformException {
+      // 取消只用于超时兜底
+    } on MissingPluginException {
+      // 无原生通道
+    }
+  }
+
+  /// 原生区间解密：读取 [cipherOffset] 起的 [skipBytes]+[length] 字节并丢弃对齐前缀
+  static Future<Uint8List> cryptoReadRange({
+    required String inputPath,
+    required Uint8List key,
+    required Uint8List counterIv,
+    required int cipherOffset,
+    required int skipBytes,
+    required int length,
+  }) async {
+    final raw = await _channel.invokeMethod<dynamic>('cryptoReadRange', {
+      'inputPath': inputPath,
+      'key': key,
+      'counterIv': counterIv,
+      'cipherOffset': cipherOffset,
+      'skipBytes': skipBytes,
+      'length': length,
+    });
+    if (raw is Uint8List) {
+      return raw;
+    }
+    if (raw is List<int>) {
+      return Uint8List.fromList(raw);
+    }
+    throw StateError('cryptoReadRange returned unexpected payload');
   }
 
   static Future<void> _invoke(String method, Map<String, dynamic> args) async {

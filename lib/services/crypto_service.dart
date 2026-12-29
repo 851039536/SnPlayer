@@ -12,6 +12,7 @@ import '../config/crypto_tuning.dart';
 import '../config/media.dart';
 import '../utils/enc_v3_format.dart';
 import '../utils/temp_file_names.dart';
+import 'crypto_accelerator_resolver.dart';
 import 'crypto_isolate_runner.dart';
 import 'parallel_crypto_scheduler.dart';
 import 'path_provider_service.dart';
@@ -44,6 +45,13 @@ class CryptoService {
   /// 生产代码保持 null；测试结束后应恢复为 null。
   @visibleForTesting
   static CryptoWorkerRunner? debugWorkerRunner;
+
+  static int _taskSequence = 0;
+
+  static String _nextTaskId() {
+    _taskSequence++;
+    return 'crypto_${DateTime.now().microsecondsSinceEpoch}_$_taskSequence';
+  }
 
   /// 加密文件为 v3：写完整 4096 字节头（含初始名称槽）后写内容密文
   ///
@@ -93,7 +101,23 @@ class CryptoService {
       );
 
       started = true;
-      if (fileSize >= parallelDecryptMinFileSize) {
+      final accelerator = await CryptoAcceleratorResolver.resolve();
+      if (accelerator != null) {
+        await accelerator.processFile(
+          taskId: _nextTaskId(),
+          inputPath: inputPath,
+          outputPath: outputPath,
+          key: keys.contentKey,
+          counterIv: header.iv,
+          inputOffset: 0,
+          writeOffset: headerSize,
+          length: fileSize,
+          header: headerBytes,
+          onProgress: onProgress,
+          timeout: _isolateTimeout,
+          timeoutMessage: '原生加密超时 (${_isolateTimeout.inSeconds}s): $inputPath',
+        );
+      } else if (fileSize >= parallelDecryptMinFileSize) {
         await ParallelCryptoScheduler.run(
           isEncrypt: true,
           inputPath: inputPath,
@@ -157,7 +181,22 @@ class CryptoService {
     var started = false;
     try {
       started = true;
-      if (info.decryptedSize >= parallelDecryptMinFileSize) {
+      final accelerator = await CryptoAcceleratorResolver.resolve();
+      if (accelerator != null) {
+        await accelerator.processFile(
+          taskId: _nextTaskId(),
+          inputPath: inputPath,
+          outputPath: outputPath,
+          key: info.key,
+          counterIv: info.iv,
+          inputOffset: headerSize,
+          writeOffset: 0,
+          length: info.decryptedSize,
+          onProgress: onProgress,
+          timeout: _isolateTimeout,
+          timeoutMessage: '原生解密超时 (${_isolateTimeout.inSeconds}s): $inputPath',
+        );
+      } else if (info.decryptedSize >= parallelDecryptMinFileSize) {
         await ParallelCryptoScheduler.run(
           isEncrypt: false,
           inputPath: inputPath,
@@ -292,18 +331,35 @@ class CryptoService {
     }
     final limit =
         maxBytes < info.decryptedSize ? maxBytes : info.decryptedSize;
-    await _spawnAndManageIsolate(
-      message: {
-        'command': 'decrypt_partial',
-        'inputPath': encPath,
-        'outputPath': tempPath,
-        'keyBase64': base64.encode(info.key),
-        'ivBase64': base64.encode(info.iv),
-        'maxBytes': limit,
-        'plaintextSize': info.decryptedSize,
-      },
-      timeout: _partialTimeout,
-    );
+    final accelerator = await CryptoAcceleratorResolver.resolve();
+    if (accelerator != null) {
+      await accelerator.processFile(
+        taskId: _nextTaskId(),
+        inputPath: encPath,
+        outputPath: tempPath,
+        key: info.key,
+        counterIv: info.iv,
+        inputOffset: headerSize,
+        writeOffset: 0,
+        length: limit,
+        timeout: _partialTimeout,
+        timeoutMessage:
+            '原生部分解密超时 (${_partialTimeout.inSeconds}s): $encPath',
+      );
+    } else {
+      await _spawnAndManageIsolate(
+        message: {
+          'command': 'decrypt_partial',
+          'inputPath': encPath,
+          'outputPath': tempPath,
+          'keyBase64': base64.encode(info.key),
+          'ivBase64': base64.encode(info.iv),
+          'maxBytes': limit,
+          'plaintextSize': info.decryptedSize,
+        },
+        timeout: _partialTimeout,
+      );
+    }
     await _verifyProducedFile(tempPath, expectedSize: limit, label: '部分解密');
     await _verifySourceUnchanged(encPath, sourceStat);
   }

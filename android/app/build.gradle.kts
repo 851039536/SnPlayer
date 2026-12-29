@@ -45,6 +45,7 @@ dependencies {
     val media3Version = "1.9.2"
     implementation("androidx.media3:media3-transformer:$media3Version")
     implementation("androidx.media3:media3-effect:$media3Version")
+    testImplementation("junit:junit:4.13.2")
 }
 
 flutter {

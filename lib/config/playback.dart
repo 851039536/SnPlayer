@@ -1,25 +1,18 @@
-// lib/config/playback.dart — 播放链路配置（流式解密代理/内存块缓存/磁盘播放缓存上限）
+// lib/config/playback.dart — 播放链路配置（流式解密拉取块/磁盘播放缓存上限）
 
 // ═══════════════════════════════════════════════════════════
 // 流式解密配置
 // ═══════════════════════════════════════════════════════════
 
-/// 流式解密块大小（512KB）
+/// 流式解密首块大小（64KB）
 ///
-/// worker Isolate 解密与主线程内存 LRU 块缓存共用此粒度。
-/// 512KB 平衡了 Isolate 间数据传递开销和系统调用次数。
-const int streamingDecryptBlockSize = 512 * 1024;
+/// 只用于让起播/seek 尽快拿到第一批数据，不要求对齐、不进入缓存。
+const int streamingFirstChunkBytes = 64 * 1024;
 
-/// 内存块缓存上限（128 块 × 512KB = 64MB）
+/// 流式解密常规拉取块大小（256KB）
 ///
-/// LRU 策略淘汰最久未访问的块，控制内存占用。
-const int streamingMaxCacheBlocks = 128;
-
-/// 流式解密 ack 窗口大小（块数）
-///
-/// worker 每发此数量的块后等主线程 ack，最多积压 ~2MB，
-/// 防止超前解密导致内存积压，同时减少 seek 后的等待次数。
-const int streamingAckWindowSize = 4;
+/// 主线程每次向解密引擎拉一块、写一块，靠拉取形成背压。
+const int streamingReadChunkBytes = 256 * 1024;
 
 /// 流式解密代理 URL 路径
 const String streamingProxyPath = '/video';

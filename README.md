@@ -55,7 +55,7 @@ SnPlayer/
 │   │   ├── crypto.dart                       # 跨仓 .enc 契约常量（头布局/KDF/计数器）
 │   │   ├── crypto_tuning.dart                # 加密缓冲区/并行分块调参（非契约）
 │   │   ├── media.dart                        # 缩略图尺寸/质量/部分解密/缓存过期
-│   │   ├── playback.dart                     # 流式解密/内存块缓存/播放缓存上限
+│   │   ├── playback.dart                     # 流式解密拉取块/播放缓存上限
 │   │   ├── storage.dart                      # 目录名/文件夹元数据/安全删除
 │   │   └── grid_layout.dart                  # 网格列数/卡片宽高比/缩略图比例
 │   ├── models/
@@ -67,8 +67,9 @@ SnPlayer/
 │   │   ├── crypto_service.dart               # AES-256-CTR + PBKDF2 加解密核心
 │   │   ├── crypto_isolate.dart               # Isolate 后台加解密 Worker
 │   │   ├── parallel_crypto_scheduler.dart    # 多 Isolate 并行分块调度
-│   │   ├── streaming_decrypt_proxy.dart      # 本地 HTTP 流式解密代理
-│   │   ├── streaming_decrypt_worker.dart     # 流式解密长驻 Worker
+│   │   ├── streaming_decrypt_proxy.dart      # 本地 HTTP 流式解密代理（拉取模型）
+│   │   ├── native_crypto_accelerator.dart    # Android 原生 AES-CTR 加速
+│   │   ├── dart_crypto_range_source.dart     # 流式播放 Dart 区间兜底
 │   │   ├── playback_source_resolver.dart     # 三段式播放源解析（唯一实现）
 │   │   ├── playback_cache_writer.dart        # 播放缓存原子写入 + 并发赢家容忍
 │   │   ├── playback_cache_manager.dart       # 缓存校验/清理唯一入口

@@ -1,11 +1,7 @@
-// test/streaming_proxy_protocol_test.dart — 流式解密代理协议单测（v3 头扩展名 MIME / Range 解析 / 块缓存 LRU 上限）
-
-import 'dart:typed_data';
+// test/streaming_proxy_protocol_test.dart — 流式解密代理协议单测（v3 头扩展名 MIME / Range 解析）
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sn_player/config/playback.dart';
 import 'package:sn_player/services/streaming/proxy_protocol.dart';
-import 'package:sn_player/services/streaming/streaming_block_cache.dart';
 
 void main() {
   group('contentTypeForMediaExtension', () {
@@ -55,36 +51,6 @@ void main() {
       expect(parseProxyRange('bytes=1000-', 1000), isNull);
       expect(parseProxyRange('bytes=200-100', 1000), isNull);
       expect(parseProxyRange('bytes=-', 1000), isNull);
-    });
-  });
-
-  group('StreamingBlockCache', () {
-    test('put 后可 get，命中刷新 LRU 顺序', () {
-      final cache = StreamingBlockCache();
-      final a = Uint8List.fromList([1]);
-      final b = Uint8List.fromList([2]);
-      cache.put(0, a);
-      cache.put(1, b);
-      expect(cache.get(0), a);
-      cache.put(2, Uint8List.fromList([3]));
-      expect(cache.get(1), b);
-      expect(cache.get(0), a);
-      expect(cache.get(2), isNotNull);
-    });
-
-    test('超过上限时淘汰最久未访问块，clear 清空', () {
-      final cache = StreamingBlockCache();
-      for (int i = 0; i < streamingMaxCacheBlocks; i++) {
-        cache.put(i, Uint8List.fromList([i % 256]));
-      }
-      cache.get(0);
-      cache.put(9999, Uint8List.fromList([9]));
-      expect(cache.get(0), isNotNull);
-      expect(cache.get(1), isNull);
-      expect(cache.get(9999), isNotNull);
-
-      cache.clear();
-      expect(cache.get(0), isNull);
     });
   });
 }

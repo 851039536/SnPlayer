@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
 import android.util.Rational
+import com.snplayer.sn_player.crypto.NativeCryptoController
 import com.snplayer.sn_player.video.VideoMetadataException
 import com.snplayer.sn_player.video.VideoMetadataExtractor
 import com.snplayer.sn_player.video.VideoToolProbe
@@ -34,6 +35,7 @@ class MainActivity : FlutterActivity() {
     private var pendingFolderResult: Result? = null
     private var methodChannel: MethodChannel? = null
     private var videoTransformController: VideoTransformController? = null
+    private var cryptoController: NativeCryptoController? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -41,8 +43,33 @@ class MainActivity : FlutterActivity() {
         methodChannel = channel
         val transformController = VideoTransformController(this, channel)
         videoTransformController = transformController
+        val nativeCryptoController = NativeCryptoController(channel)
+        cryptoController = nativeCryptoController
         channel.setMethodCallHandler { call, result ->
-            if (call.method == "openFolder") {
+            if (call.method == "cryptoProbe") {
+                result.success(nativeCryptoController.isSupported())
+            } else if (call.method == "cryptoProcessFile") {
+                val args = call.arguments as? Map<String, Any?>
+                if (args == null) {
+                    result.error("INVALID_ARGS", "arguments required", null)
+                } else {
+                    nativeCryptoController.processFile(args, result)
+                }
+            } else if (call.method == "cryptoCancelFile") {
+                val args = call.arguments as? Map<String, Any?>
+                if (args == null) {
+                    result.error("INVALID_ARGS", "arguments required", null)
+                } else {
+                    nativeCryptoController.cancelFile(args, result)
+                }
+            } else if (call.method == "cryptoReadRange") {
+                val args = call.arguments as? Map<String, Any?>
+                if (args == null) {
+                    result.error("INVALID_ARGS", "arguments required", null)
+                } else {
+                    nativeCryptoController.readRange(args, result)
+                }
+            } else if (call.method == "openFolder") {
                 val path = call.argument<String>("path")
                 if (path == null) {
                     result.error("NO_PATH", "path is null", null)
@@ -124,6 +151,8 @@ class MainActivity : FlutterActivity() {
         metadataExecutor.shutdownNow()
         videoTransformController?.release()
         videoTransformController = null
+        cryptoController?.release()
+        cryptoController = null
         super.onDestroy()
     }
 
