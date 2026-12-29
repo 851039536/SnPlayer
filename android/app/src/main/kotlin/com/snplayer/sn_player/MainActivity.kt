@@ -1,13 +1,16 @@
 package com.snplayer.sn_player
 
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
+import android.util.Rational
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -20,10 +23,13 @@ class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.snplayer.sn_player/file"
     private val REQUEST_OPEN_FOLDER = 1001
     private var pendingFolderResult: Result? = null
+    private var methodChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+        methodChannel = channel
+        channel.setMethodCallHandler { call, result ->
             if (call.method == "openFile") {
                 val path = call.argument<String>("path")
                 if (path == null) {
@@ -101,10 +107,33 @@ class MainActivity : FlutterActivity() {
                 } catch (e: Exception) {
                     result.error("WRITE_FAILED", e.message, null)
                 }
+            } else if (call.method == "enterPip") {
+                val width = call.argument<Number>("width")?.toInt() ?: 16
+                val height = call.argument<Number>("height")?.toInt() ?: 9
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    result.success(false)
+                    return@setMethodCallHandler
+                }
+                try {
+                    val params = PictureInPictureParams.Builder()
+                        .setAspectRatio(Rational(maxOf(width, 1), maxOf(height, 1)))
+                        .build()
+                    result.success(enterPictureInPictureMode(params))
+                } catch (e: Exception) {
+                    result.error("PIP_FAILED", e.message, null)
+                }
             } else {
                 result.notImplemented()
             }
         }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        methodChannel?.invokeMethod("pipModeChanged", isInPictureInPictureMode)
     }
 
     // ----------------------------------------------------------------

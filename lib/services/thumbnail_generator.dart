@@ -19,6 +19,7 @@ typedef ThumbnailOutcome = ({String? cachePath, VideoMetadata? metadata});
 ///
 /// 从 v3 加密视频生成缩略图并保存为明文 JPEG `.tenc`：
 /// 先部分解密（前 30MB）提取帧并顺带读取元信息，失败回退全量解密。
+/// 取帧按 0 秒优先、失败回退 1 秒（对齐 fnEncryptedPlayer）；宽度 320px。
 /// 帧提取、`.tenc` 存储与缓存物化复用 [ThumbnailService]。
 class ThumbnailGenerator {
   ThumbnailGenerator._();
@@ -43,7 +44,8 @@ class ThumbnailGenerator {
 
       metadata = await VideoMetadataService.readFromFile(tempPath);
 
-      final jpegBytes = await ThumbnailService.extractThumbnail(tempPath);
+      final jpegBytes =
+          await ThumbnailService.extractThumbnailWithFallback(tempPath);
       if (jpegBytes == null) {
         debugPrint(
             '[SnPlayer] ThumbnailGenerator.generateThumbnailFromEncrypted: '
@@ -89,7 +91,8 @@ class ThumbnailGenerator {
         videoId,
         (tempPath) async {
           final meta = await VideoMetadataService.readFromFile(tempPath);
-          final bytes = await ThumbnailService.extractThumbnail(tempPath);
+          final bytes =
+              await ThumbnailService.extractThumbnailWithFallback(tempPath);
           return (metadata: meta, jpegBytes: bytes);
         },
       );

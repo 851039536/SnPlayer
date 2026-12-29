@@ -1,4 +1,4 @@
-// lib/services/file_intent_gateway.dart — 原生文件意图网关（openFile/openUrl/openFolder/getVideoMetadata 的唯一 MethodChannel 入口）
+// lib/services/file_intent_gateway.dart — 原生通道网关（文件意图/元信息/名称槽写入/画中画 的唯一 MethodChannel 入口）
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -68,6 +68,30 @@ class FileIntentGateway {
       throw FileIntentException(e.code, e.message);
     }
   }
+
+
+  /// 注册画中画模式变化监听（原生 onPictureInPictureModeChanged 回调）
+  ///
+  /// 传 null 移除监听；与原生共用唯一 MethodChannel。
+  static void setPipModeListener(void Function(bool inPip)? listener) {
+    if (listener == null) {
+      _channel.setMethodCallHandler(null);
+      return;
+    }
+    _channel.setMethodCallHandler((call) async {
+      if (call.method != 'pipModeChanged') {
+        return;
+      }
+      final args = call.arguments;
+      final inPip =
+          args is bool ? args : (args is Map && args['inPip'] == true);
+      listener(inPip);
+    });
+  }
+
+  /// 进入系统画中画（Android PictureInPictureMode）
+  static Future<void> enterPip({required int width, required int height}) =>
+      _invoke('enterPip', {'width': width, 'height': height});
 
   /// 原地覆写已有的字节范围，不截断、不追加；Android 上通过原生
   /// RandomAccessFile 避免 Dart append 模式在 POSIX 的 O_APPEND 语义。

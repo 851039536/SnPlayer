@@ -8,13 +8,13 @@ import 'json_map_store.dart';
 /// 播放位置存储
 ///
 /// 以 videoId 为键记录上次播放位置与总时长，JSON 持久化在应用支持目录。
-/// 位置过于靠近开头（< [resumeMinPosition]）或结尾（剩余 < [resumeEdgeGap]）
-/// 视为无需续播，直接移除条目；条目按 60 天过期 + 最多 [maxEntries] 条修剪。
+/// 续播阈值对齐 fnEncryptedPlayer：时长 ≥ 20 秒、位置 ≥ 10 秒且距结尾 ≥ 10 秒，
+/// 否则视为无需续播并移除条目；条目按 60 天过期 + 最多 [maxEntries] 条修剪。
 class PlaybackPositionStore {
-  /// 少于该位置视为尚未真正开始观看，不记录
-  static const Duration resumeMinPosition = Duration(seconds: 5);
+  /// 可续播的最短总时长
+  static const Duration resumeMinDuration = Duration(seconds: 20);
 
-  /// 距结尾小于该值视为已看完，不记录
+  /// 距开头/结尾的最小安全间隔
   static const Duration resumeEdgeGap = Duration(seconds: 10);
 
   /// 条目上限与过期时间（防止文件无限增长）
@@ -32,13 +32,10 @@ class PlaybackPositionStore {
 
   /// 位置是否值得续播（纯函数，便于单元测试）
   static bool isResumable(Duration position, Duration duration) {
-    if (position < resumeMinPosition) {
+    if (duration < resumeMinDuration) {
       return false;
     }
-    if (duration > Duration.zero && duration - position < resumeEdgeGap) {
-      return false;
-    }
-    return true;
+    return position >= resumeEdgeGap && position <= duration - resumeEdgeGap;
   }
 
   /// 读取续播位置；无需续播时返回 null

@@ -1,38 +1,34 @@
-// lib/widgets/player/player_gesture.dart — 播放器手势层（单击/双击/横竖滑动 seek）
+// lib/widgets/player/player_gesture.dart — 播放器手势层（长按 1s 3x 快进 / 横滑 seek 预览，单击与双击不切播放）
 
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../config/playback.dart';
 import '../../theme/app_colors.dart';
-import '../../theme/app_duration.dart';
 import '../../theme/app_font_size.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 import '../../utils/file_utils.dart';
+import '../../utils/player_gesture_model.dart';
 import 'player_playback_helpers.dart';
 
-/// 手势检测层
+/// 播放器手势层（对齐 fnEncryptedPlayer 核心手势）
 ///
-/// 包裹视频画面，处理触摸手势交互：
-/// - 单击：控制栏隐藏时先唤出控制栏；显示时切换播放/暂停
-/// - 双击左半区：后退 10 秒
-/// - 双击右半区：快进 10 秒
-/// - 水平滑动：快速 seek
+/// - 长按 1 秒进入 3x 快进，松手/取消/转拖动时恢复原倍速
+/// - 单指横滑 seek：拖动中仅显示目标时间预览，松手才真正 seek
+/// - 单击画面不切播放/暂停，双击不切全屏（显式按钮负责操作）
 class PlayerGesture extends StatefulWidget {
   final Widget child;
   final VideoPlayerController controller;
-  final VoidCallback onTap;
-  final bool controlsVisible;
 
   const PlayerGesture({
     super.key,
     required this.child,
     required this.controller,
-    required this.onTap,
-    required this.controlsVisible,
   });
 
   @override
@@ -40,25 +36,18 @@ class PlayerGesture extends StatefulWidget {
 }
 
 class _PlayerGestureState extends State<PlayerGesture> {
-  // 双击检测
-  DateTime? _lastTapTime;
-  static const _doubleTapInterval = Duration(milliseconds: 300);
+  int? _pointerId;
+  Offset? _downPosition;
+  DateTime? _downAt;
+  Timer? _longPressTimer;
 
-  // 跳过反馈
-  bool _showSkipIndicator = false;
-  String _skipText = '';
-  Timer? _skipTimer;
+  bool _dragging = false;
+  bool _ignoringPointer = false;
+  bool _fastForwarding = false;
+  double _previousSpeed = 1.0;
+  double _viewportWidth = 1;
 
-  // 水平拖动 seek
-  Duration? _dragStartTime;
-
-  // 垂直拖动 seek（细粒度）
-  Duration? _verticalDragStartTime;
-  double _accumulatedDrag = 0;
-  static const double _seekPixelsPerSecond = 8.0; // 每像素对应多少毫秒的 seek
-
-  // 拖动 seek 预览（松手才真正 seek，避免加密视频频繁 seek 卡死）
-  bool _isDragSeeking = false;
+  Duration? _dragStartPosition;
   Duration? _dragTargetPosition;
   late final PlayAfterSeekScheduler _playAfterSeek;
 
@@ -73,215 +62,219 @@ class _PlayerGestureState extends State<PlayerGesture> {
 
   @override
   void dispose() {
-    _skipTimer?.cancel();
+    _longPressTimer?.cancel();
     _playAfterSeek.dispose();
     super.dispose();
   }
 
-  void _handleTapUp(TapUpDetails details) {
-    final now = DateTime.now();
-    if (_lastTapTime != null &&
-        now.difference(_lastTapTime!) < _doubleTapInterval) {
-      // 双击
-      _handleDoubleTap(details);
+  void _onPointerDown(PointerDownEvent event) {
+    if (_pointerId != null) {
+      return;
+    }
+    _pointerId = event.pointer;
+    _downPosition = event.localPosition;
+    _downAt = DateTime.now();
+    _dragging = false;
+    _ignoringPointer = false;
+    _longPressTimer?.cancel();
+    _longPressTimer = Timer(playerLongPressDelay, _handleLongPressTimer);
+  }
+
+  void _handleLongPressTimer() {
+    final downAt = _downAt;
+    if (!mounted || _pointerId == null || downAt == null) {
+      return;
+    }
+    final held = DateTime.now().difference(downAt);
+    if (!shouldTriggerLongPressFastForward(held: held, dragged: _dragging)) {
+      return;
+    }
+    final controller = widget.controller;
+    if (!controller.value.isInitialized) {
+      return;
+    }
+    _previousSpeed = controller.value.playbackSpeed;
+    controller.setPlaybackSpeed(playerLongPressSpeed);
+    setState(() => _fastForwarding = true);
+  }
+
+  void _cancelLongPressTimer() {
+    _longPressTimer?.cancel();
+    _longPressTimer = null;
+  }
+
+  void _exitFastForward() {
+    if (!_fastForwarding) {
+      return;
+    }
+    widget.controller.setPlaybackSpeed(_previousSpeed);
+    if (mounted) {
+      setState(() => _fastForwarding = false);
     } else {
-      // 延迟触发单击，以便区分双击；页面已销毁时丢弃回调
-      _lastTapTime = now;
-      Future.delayed(_doubleTapInterval, () {
-        if (mounted && _lastTapTime == now) {
-          widget.onTap();
-        }
+      _fastForwarding = false;
+    }
+  }
+
+  void _onPointerMove(PointerMoveEvent event) {
+    if (event.pointer != _pointerId || _ignoringPointer) {
+      return;
+    }
+    final down = _downPosition;
+    if (down == null) {
+      return;
+    }
+    final dx = event.localPosition.dx - down.dx;
+    final dy = event.localPosition.dy - down.dy;
+
+    if (!_dragging) {
+      if (dx.abs() < kTouchSlop && dy.abs() < kTouchSlop) {
+        return;
+      }
+      _cancelLongPressTimer();
+      _exitFastForward();
+      // 仅支持水平滑动 seek（对齐 fn）；垂直移动忽略本次手势
+      if (dx.abs() <= dy.abs()) {
+        _ignoringPointer = true;
+        return;
+      }
+      _dragging = true;
+      _dragStartPosition = widget.controller.value.position;
+      _dragTargetPosition = _dragStartPosition;
+    }
+
+    final start = _dragStartPosition;
+    if (start == null) {
+      return;
+    }
+    final duration = widget.controller.value.duration;
+    final targetSeconds = seekTargetSeconds(
+      startSeconds: start.inMilliseconds / 1000.0,
+      dragDx: dx,
+      viewportWidth: _viewportWidth,
+      durationSeconds: duration.inMilliseconds / 1000.0,
+    );
+    final target = Duration(milliseconds: (targetSeconds * 1000).round());
+    if (target != _dragTargetPosition) {
+      setState(() => _dragTargetPosition = target);
+    }
+  }
+
+  void _onPointerUp(PointerUpEvent event) {
+    _endPointer(event.pointer, commit: true);
+  }
+
+  void _onPointerCancel(PointerCancelEvent event) {
+    _endPointer(event.pointer, commit: false);
+  }
+
+  void _endPointer(int pointer, {required bool commit}) {
+    if (pointer != _pointerId) {
+      return;
+    }
+    _cancelLongPressTimer();
+    final wasFastForwarding = _fastForwarding;
+    _exitFastForward();
+    final target = _dragTargetPosition;
+    final didDrag = _dragging;
+    if (didDrag && commit && target != null) {
+      widget.controller.seekTo(target);
+      _playAfterSeek.schedule();
+    }
+    if (wasFastForwarding || didDrag) {
+      setState(() {
+        _dragging = false;
+        _dragStartPosition = null;
+        _dragTargetPosition = null;
       });
     }
-  }
-
-  void _handleDoubleTap(TapUpDetails details) {
-    _lastTapTime = null;
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isRightHalf = details.globalPosition.dx > screenWidth / 2;
-
-    final currentPos = widget.controller.value.position;
-    const seekAmount = Duration(seconds: 10);
-    final newPos = isRightHalf
-        ? currentPos + seekAmount
-        : currentPos - seekAmount;
-
-    final clamped = clampSeekPosition(
-      newPos,
-      widget.controller.value.duration,
-    );
-    widget.controller.seekTo(clamped);
-
-    // 流式代理下 seek 后可能进入 buffering 状态暂停，延迟恢复播放
-    _playAfterSeek.schedule();
-
-    // 显示跳过提示
-    _showSkipFeedback(isRightHalf);
-  }
-
-  void _showSkipFeedback(bool isForward) {
-    _skipTimer?.cancel();
-    setState(() {
-      _showSkipIndicator = true;
-      _skipText = isForward ? '+10s' : '-10s';
-    });
-    _skipTimer = Timer(const Duration(milliseconds: 800), () {
-      if (mounted) {
-        setState(() {
-          _showSkipIndicator = false;
-        });
-      }
-    });
-  }
-
-  void _onHorizontalDragStart(DragStartDetails details) {
-    _dragStartTime = widget.controller.value.position;
-    _accumulatedDrag = 0;
-    _isDragSeeking = true;
-    _dragTargetPosition = _dragStartTime;
-    setState(() {});
-  }
-
-  void _onHorizontalDragUpdate(DragUpdateDetails details) {
-    if (_dragStartTime == null) { return; }
-    _accumulatedDrag += details.primaryDelta ?? 0;
-    final seekMs = (_accumulatedDrag * _seekPixelsPerSecond).round();
-    final newMs = (_dragStartTime!.inMilliseconds + seekMs).clamp(
-      0,
-      widget.controller.value.duration.inMilliseconds,
-    );
-    // 仅更新预览，不 seek（避免加密视频频繁 seek 卡死）
-    setState(() {
-      _dragTargetPosition = Duration(milliseconds: newMs);
-    });
-  }
-
-  void _onHorizontalDragEnd(DragEndDetails details) {
-    if (_dragTargetPosition != null) {
-      widget.controller.seekTo(_dragTargetPosition!);
-    }
-    setState(() {
-      _isDragSeeking = false;
-      _dragTargetPosition = null;
-    });
-    _playAfterSeek.schedule();
-  }
-
-  void _onVerticalDragStart(DragStartDetails details) {
-    _verticalDragStartTime = widget.controller.value.position;
-    _accumulatedDrag = 0;
-    _isDragSeeking = true;
-    _dragTargetPosition = _verticalDragStartTime;
-    setState(() {});
-  }
-
-  void _onVerticalDragUpdate(DragUpdateDetails details) {
-    if (_verticalDragStartTime == null) { return; }
-    _accumulatedDrag += details.primaryDelta ?? 0;
-    final seekMs =
-        (_accumulatedDrag * _seekPixelsPerSecond * 2).round(); // 垂直更快
-    final newMs = (_verticalDragStartTime!.inMilliseconds + seekMs).clamp(
-      0,
-      widget.controller.value.duration.inMilliseconds,
-    );
-    // 仅更新预览，不 seek
-    setState(() {
-      _dragTargetPosition = Duration(milliseconds: newMs);
-    });
-  }
-
-  void _onVerticalDragEnd(DragEndDetails details) {
-    if (_dragTargetPosition != null) {
-      widget.controller.seekTo(_dragTargetPosition!);
-    }
-    setState(() {
-      _isDragSeeking = false;
-      _dragTargetPosition = null;
-    });
-    _playAfterSeek.schedule();
+    _pointerId = null;
+    _downPosition = null;
+    _downAt = null;
+    _ignoringPointer = false;
   }
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        // 手势层
-        GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onTapUp: _handleTapUp,
-          onHorizontalDragStart: _onHorizontalDragStart,
-          onHorizontalDragUpdate: _onHorizontalDragUpdate,
-          onHorizontalDragEnd: _onHorizontalDragEnd,
-          onVerticalDragStart: _onVerticalDragStart,
-          onVerticalDragUpdate: _onVerticalDragUpdate,
-          onVerticalDragEnd: _onVerticalDragEnd,
-          child: widget.child,
-        ),
-
-        // 跳过提示叠加层
-        if (_showSkipIndicator)
-          Center(
-            child: AnimatedOpacity(
-              opacity: _showSkipIndicator ? 1.0 : 0.0,
-              duration: AppDuration.standard,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.spacing7,
-                  vertical: AppSpacing.spacing4,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.playerOverlay,
-                  borderRadius: BorderRadius.circular(AppRadius.xl),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      _skipText.startsWith('+')
-                          ? Icons.fast_forward_rounded
-                          : Icons.fast_rewind_rounded,
-                      color: AppColors.playerOnAccent,
-                      size: AppSizes.iconLg,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _viewportWidth = constraints.maxWidth;
+        return Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: _onPointerDown,
+          onPointerMove: _onPointerMove,
+          onPointerUp: _onPointerUp,
+          onPointerCancel: _onPointerCancel,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              widget.child,
+              if (_fastForwarding)
+                Center(
+                  child: _OverlayPill(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.fast_forward_rounded,
+                          color: AppColors.playerOnAccent,
+                          size: AppSizes.iconLg,
+                        ),
+                        const SizedBox(width: AppSpacing.spacing2),
+                        Text(
+                          '${playerLongPressSpeed.toInt()}x 快进中',
+                          style: const TextStyle(
+                            color: AppColors.playerOnAccent,
+                            fontSize: AppFontSize.sm,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: AppSpacing.spacing3),
-                    Text(
-                      _skipText,
+                  ),
+                ),
+              if (_dragging && _dragTargetPosition != null)
+                Center(
+                  child: _OverlayPill(
+                    color: AppColors.playerOverlayStrong,
+                    child: Text(
+                      FileUtils.formatPlaybackTime(_dragTargetPosition!),
                       style: const TextStyle(
                         color: AppColors.playerOnAccent,
-                        fontSize: AppFontSize.lg,
+                        fontSize: AppFontSize.xxl,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
+            ],
           ),
+        );
+      },
+    );
+  }
+}
 
-        // 拖动 seek 预览浮层（松手才真正 seek）
-        if (_isDragSeeking && _dragTargetPosition != null)
-          Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.spacing6,
-                vertical: AppSpacing.spacing3,
-              ),
-              decoration: BoxDecoration(
-                color: AppColors.playerOverlayStrong,
-                borderRadius: BorderRadius.circular(AppRadius.lg),
-              ),
-              child: Text(
-                FileUtils.formatDuration(_dragTargetPosition!),
-                style: const TextStyle(
-                  color: AppColors.playerOnAccent,
-                  fontSize: AppFontSize.xxl,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ),
-      ],
+class _OverlayPill extends StatelessWidget {
+  final Widget child;
+  final Color color;
+
+  const _OverlayPill({
+    required this.child,
+    this.color = AppColors.playerOverlay,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.spacing5,
+        vertical: AppSpacing.spacing3,
+      ),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+      ),
+      child: child,
     );
   }
 }

@@ -1,174 +1,90 @@
-// lib/widgets/video_list_tile.dart — 列表视图行（缩略图/标题/大小/文件夹标签/处理状态）
-
-import 'dart:io';
+// lib/widgets/video_list_tile.dart — 紧凑列表行（44px 高、无缩略图，名称 + 大小·时间）
 
 import 'package:flutter/material.dart';
 
 import '../config/list_layout.dart';
-import '../config/media.dart';
 import '../models/video_item.dart';
 import '../theme/app_colors.dart';
-import '../theme/app_radius.dart';
-import '../theme/app_sizes.dart';
+import '../theme/app_font_size.dart';
 import '../theme/app_spacing.dart';
-import 'folder_tag.dart';
+import '../utils/file_utils.dart';
 import 'processing_badge.dart';
 
-/// 列表视图单行
+/// 紧凑列表单行（对齐 fnEncryptedPlayer 紧凑行）
 class VideoListTile extends StatelessWidget {
   final VideoItem video;
   final String? processingState;
   final VoidCallback onTap;
-
-  /// 所属文件夹显示名（null = 根目录或不显示）
-  final String? folderLabel;
-
-  /// 所属文件夹颜色（十六进制）
-  final String? folderColor;
 
   const VideoListTile({
     super.key,
     required this.video,
     required this.onTap,
     this.processingState,
-    this.folderLabel,
-    this.folderColor,
   });
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final titleStyle = textTheme.bodyMedium?.copyWith(
+      fontSize: AppFontSize.compact,
+      color: AppColors.textPrimary,
+    );
+    final meta =
+        '${video.formattedSize} · ${FileUtils.formatDateTimeMinute(video.encryptedAt)}';
 
     return SizedBox(
       height: ListLayout.itemExtent,
       child: InkWell(
         onTap: onTap,
-        child: Padding(
+        child: Container(
           padding: const EdgeInsets.symmetric(
             horizontal: ListLayout.horizontalPadding,
-            vertical: ListLayout.verticalPadding,
+          ),
+          decoration: const BoxDecoration(
+            border: Border(
+              bottom: BorderSide(color: AppColors.borderMuted, width: 1),
+            ),
           ),
           child: Row(
             children: [
-              _buildThumbnail(colorScheme),
-              const SizedBox(width: AppSpacing.spacing4),
               Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      video.displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.titleSmall,
-                    ),
-                    const SizedBox(height: AppSpacing.spacing1),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.movie_outlined,
-                          size: AppSizes.iconXs,
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: AppSpacing.spacing1),
-                        Flexible(
-                          child: Text(
-                            video.formattedSize,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: textTheme.bodySmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: video.nameLocked ? '名称已锁定' : video.displayName,
+                        style: titleStyle,
+                      ),
+                      if (video.nameLocked)
+                        TextSpan(
+                          text: '（解锁后显示原名称）',
+                          style: titleStyle?.copyWith(
+                            color: AppColors.textMuted,
+                            fontSize: AppFontSize.xs,
                           ),
                         ),
-                        if (video.durationLabel != null) ...[
-                          const SizedBox(width: AppSpacing.spacing2),
-                          Text(
-                            video.durationLabel!,
-                            style: textTheme.bodySmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                        if (folderLabel != null) ...[
-                          const SizedBox(width: AppSpacing.spacing2),
-                          Flexible(
-                            child: FolderTag(
-                              label: folderLabel!,
-                              colorHex: folderColor,
-                            ),
-                          ),
-                        ],
-                        if (processingState != null) ...[
-                          const SizedBox(width: AppSpacing.spacing2),
-                          ProcessingBadge(state: processingState!),
-                        ],
-                      ],
-                    ),
-                  ],
+                    ],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
-              Icon(
-                Icons.chevron_right_rounded,
-                size: AppSizes.iconSm,
-                color: colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+              if (processingState != null) ...[
+                const SizedBox(width: AppSpacing.spacing2),
+                ProcessingBadge(state: processingState!),
+              ],
+              const SizedBox(width: AppSpacing.spacing3),
+              Text(
+                meta,
+                maxLines: 1,
+                style: textTheme.bodySmall?.copyWith(
+                  color: AppColors.textMuted,
+                ),
               ),
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildThumbnail(ColorScheme colorScheme) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(AppRadius.md),
-      child: SizedBox(
-        width: ListLayout.thumbnailWidth,
-        height: ListLayout.thumbnailHeight,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (video.thumbCachePath != null)
-              Image.file(
-                File(video.thumbCachePath!),
-                fit: BoxFit.cover,
-                cacheWidth: thumbnailWidth,
-                cacheHeight: thumbnailHeight,
-                errorBuilder: (_, __, ___) => _buildPlaceholder(colorScheme),
-              )
-            else
-              _buildPlaceholder(colorScheme),
-            Center(
-              child: Container(
-                width: AppSizes.iconButtonXs,
-                height: AppSizes.iconButtonXs,
-                decoration: const BoxDecoration(
-                  color: AppColors.playerOverlay,
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.play_arrow_rounded,
-                  color: AppColors.playerOnAccent,
-                  size: AppSizes.iconXs,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPlaceholder(ColorScheme colorScheme) {
-    return Container(
-      color: colorScheme.surfaceContainerHighest,
-      child: Icon(
-        Icons.video_library_rounded,
-        size: AppSizes.iconMd,
-        color: colorScheme.onSurface.withValues(alpha: 0.2),
       ),
     );
   }

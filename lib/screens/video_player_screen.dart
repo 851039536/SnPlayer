@@ -1,29 +1,29 @@
-// lib/screens/video_player_screen.dart — 视频播放页面（三段式降级播放 + 全量解密百分比进度）
+// lib/screens/video_player_screen.dart — 视频播放页面（深色 GitHub 风格，对齐 fnEncryptedPlayer）
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
 import '../models/video_metadata.dart';
+import '../services/file_intent_gateway.dart';
+import '../services/v3_file_service.dart';
 import '../theme/app_colors.dart';
-import '../theme/app_duration.dart';
 import '../utils/percent.dart';
 import '../widgets/player/player_controls.dart';
+import '../widgets/player/player_error_view.dart';
 import '../widgets/player/player_gesture.dart';
-import '../widgets/status_view.dart';
-import 'player_controls_visibility.dart';
+import '../widgets/player/player_loading_view.dart';
+import '../widgets/player/player_top_bar.dart';
+import '../widgets/video_dialogs.dart';
 import 'player_page_actions.dart';
 import 'player_session.dart';
 
-/// 视频播放页面
+/// 视频播放页面：三段式播放（磁盘缓存 → 流式解密代理 → 全量解密回退）。
 ///
-/// 播放策略（三段式，逐级降级）：
-/// 1. 磁盘缓存命中 → 直接播放缓存文件（零解密等待）
-/// 2. 流式解密代理 → 按需 Range 解密，秒级起播（首次播放）
-/// 3. 全量解密回退 → 代理异常时使用 PlaybackCacheWriter 路径
-///
-/// 支持手势控制（双击跳过、滑动 seek）、控制按钮、倍速、断点续播等功能。
+/// 视觉与核心交互对齐 fnEncryptedPlayer：深色底 + 顶栏 + 常驻控制栏、
+/// 长按 1s 3x 快进、横滑 seek；保留解密进度、密码解锁与 PiP。
 class VideoPlayerScreen extends StatefulWidget {
   /// 视频唯一标识（续播位置按此键持久化）
   final String videoId;
@@ -46,16 +46,22 @@ class VideoPlayerScreen extends StatefulWidget {
 }
 
 class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
+  static const SystemUiOverlayStyle _overlayStyle = SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.light,
+    statusBarBrightness: Brightness.dark,
+    systemNavigationBarColor: AppColors.playerBackground,
+    systemNavigationBarIconBrightness: Brightness.light,
+  );
+
   /// 播放会话（源解析/降级/续播/位置保存由会话承载）
   late final PlayerPlaybackSession _session;
 
   bool _isLoading = true;
   String? _error;
-
   bool _isFullscreen = false;
-
-  /// 控制栏显隐状态机（播放中 3 秒自动隐藏，单击视频区唤出）
-  late final PlayerControlsVisibility _controlsVisibility;
+  bool _isDefaultKey = true;
+  bool _inPip = false;
 
   /// 全量解密回退的进度（0.0~1.0），null = 未进入全量解密阶段
   double? _decryptProgress;
@@ -63,34 +69,67 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   @override
   void initState() {
     super.initState();
-    _controlsVisibility = PlayerControlsVisibility(
-      isPlaying: () => _session.controller?.value.isPlaying ?? false,
-      onChanged: () {
-        if (mounted) {
-          setState(() {});
-        }
-      },
-    );
     _session = PlayerPlaybackSession(
       videoId: widget.videoId,
       encPath: widget.encPath,
       onDecryptProgress: _onDecryptProgress,
       onMetadata: (metadata) => widget.onMetadata?.call(metadata),
-      onControllerChanged: _controlsVisibility.syncPlaybackState,
     );
+    FileIntentGateway.setPipModeListener(_onPipModeChanged);
     _initPlayer();
   }
 
   Future<void> _initPlayer() async {
     try {
       final result = await _session.open();
-      _setLoading(false);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _isLoading = false;
+        _isDefaultKey = _session.isDefaultKey;
+      });
       final resumedFrom = result.resumedFrom;
-      if (resumedFrom != null && mounted) {
+      if (resumedFrom != null) {
         showResumeSnackBar(context, resumedFrom, _session.restartFromBeginning);
       }
     } catch (e) {
       debugPrint('[SnPlayer] VideoPlayerScreen._initPlayer: $e');
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _error = '播放失败: $e';
+        });
+      }
+    }
+  }
+
+  /// 更换密码：校验并更新本次运行解锁缓存后重建播放源
+  Future<void> _changePassword() async {
+    final unlocked = await VideoDialogs.showPasswordDialog(
+      context,
+      onSubmit: (password) =>
+          V3FileService.unlockByPath(widget.encPath, password),
+    );
+    if (!unlocked || !mounted) {
+      return;
+    }
+    setState(() {
+      _isLoading = true;
+      _error = null;
+      _decryptProgress = null;
+    });
+    try {
+      await _session.reload();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _isLoading = false;
+        _isDefaultKey = _session.isDefaultKey;
+      });
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoPlayerScreen._changePassword: $e');
       if (mounted) {
         setState(() {
           _isLoading = false;
@@ -112,21 +151,30 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     }
   }
 
-  void _setLoading(bool loading) {
-    if (mounted) {
-      setState(() {
-        _isLoading = loading;
-      });
+  void _onPipModeChanged(bool inPip) {
+    if (!mounted || _inPip == inPip) {
+      return;
     }
+    setState(() => _inPip = inPip);
   }
 
-  // --- 全屏 ---
+  Future<void> _enterPip() async {
+    final value = _session.controller?.value;
+    final width =
+        value != null && value.size.width > 0 ? value.size.width.round() : 16;
+    final height =
+        value != null && value.size.height > 0 ? value.size.height.round() : 9;
+    try {
+      await FileIntentGateway.enterPip(width: width, height: height);
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoPlayerScreen._enterPip: $e');
+    }
+  }
 
   /// 切换全屏：隐藏系统栏 + 横屏；退出时恢复系统栏 + 竖屏
   Future<void> _toggleFullscreen() async {
     final entering = !_isFullscreen;
     setState(() => _isFullscreen = entering);
-    _controlsVisibility.showTemporarily();
     if (entering) {
       await PlayerSystemUi.enterFullscreen();
     } else {
@@ -134,145 +182,116 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     }
   }
 
-  // --- 手势回调 ---
-
-  void _onGestureTap() {
-    final controller = _session.controller;
-    if (controller == null) { return; }
-
-    // 控制栏隐藏时，单击先唤出控制栏，不改变播放状态
-    if (!_controlsVisibility.visible) {
-      _controlsVisibility.showTemporarily();
-      return;
-    }
-
-    if (controller.value.isPlaying) {
-      controller.pause();
-    } else {
-      controller.play();
-    }
-    setState(() {});
-  }
-
   @override
   void dispose() {
+    FileIntentGateway.setPipModeListener(null);
     // 退出页面时务必恢复系统栏与方向，否则会残留全屏态影响列表页
     unawaited(PlayerSystemUi.restore());
-
-    _controlsVisibility.dispose();
     _session.dispose();
-
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.playerBackground,
-      // 全屏时隐藏 AppBar，把整屏交给视频
-      appBar: _isFullscreen ? null : _buildAppBar(),
-      body: SafeArea(
-        // 非全屏时 AppBar 已占据顶部，无需再让出安全区
-        top: _isFullscreen,
-        child: Center(
-          child: _buildContent(),
+    if (_inPip) {
+      return Scaffold(
+        backgroundColor: AppColors.playerStage,
+        body: _buildPipContent(),
+      );
+    }
+
+    final controller = _session.controller;
+    final showControls = !_isLoading &&
+        _error == null &&
+        controller != null &&
+        controller.value.isInitialized;
+    final canChangePassword =
+        !_isDefaultKey && !_isLoading && _error == null;
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: _overlayStyle,
+      child: Scaffold(
+        backgroundColor: AppColors.playerBackground,
+        body: SafeArea(
+          top: !_isFullscreen,
+          bottom: false,
+          child: Column(
+            children: [
+              if (!_isFullscreen)
+                PlayerTopBar(
+                  title: widget.title,
+                  onBack: () => Navigator.of(context).pop(),
+                  onChangePassword:
+                      canChangePassword ? _changePassword : null,
+                ),
+              Expanded(
+                child: ColoredBox(
+                  color: AppColors.playerStage,
+                  child: _buildStage(),
+                ),
+              ),
+              if (showControls)
+                PlayerControls(
+                  key: ValueKey(controller),
+                  controller: controller,
+                  isFullscreen: _isFullscreen,
+                  onToggleFullscreen: _toggleFullscreen,
+                  onEnterPip: _enterPip,
+                ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  PreferredSizeWidget? _buildAppBar() {
-    return AppBar(
-      backgroundColor: AppColors.playerBackground,
-      foregroundColor: AppColors.playerOnAccent,
-      elevation: 0,
-      title: Text(
-        widget.title,
-        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              color: AppColors.playerOnAccent,
-            ),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-    );
-  }
-
-  Widget _buildContent() {
+  Widget _buildStage() {
     if (_isLoading) {
-      return _buildLoadingView();
+      return PlayerLoadingView(progress: _decryptProgress);
     }
-    if (_error != null) {
-      return _buildErrorView(_error!);
+    final error = _error;
+    if (error != null) {
+      return PlayerErrorView(
+        message: error,
+        onBack: () => Navigator.of(context).pop(),
+      );
     }
     final controller = _session.controller;
-    if (controller != null && controller.value.isInitialized) {
-      return _buildPlayer(controller);
+    if (controller == null || !controller.value.isInitialized) {
+      return const SizedBox.shrink();
     }
-    return const SizedBox.shrink();
-  }
-
-  /// 加载视图：无法预估进度时转圈，全量解密阶段显示百分比
-  Widget _buildLoadingView() {
-    final progress = _decryptProgress;
-    return StatusView(
-      loading: true,
-      progress: progress,
-      foregroundColor: AppColors.playerOnSurface,
-      title: progress == null
-          ? '准备播放...'
-          : '正在解密 ${PercentFormat.label(progress)}',
-    );
-  }
-
-  /// 错误视图
-  Widget _buildErrorView(String message) {
-    return StatusView(
-      icon: Icons.error_outline,
-      foregroundColor: AppColors.playerOnSurface,
-      title: message,
-      action: FilledButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('返回'),
-      ),
-    );
-  }
-
-  Widget _buildPlayer(VideoPlayerController controller) {
     return PlayerGesture(
+      key: ValueKey(controller),
       controller: controller,
-      onTap: _onGestureTap,
-      controlsVisible: true,
       child: Stack(
         fit: StackFit.expand,
-        alignment: Alignment.center,
         children: [
-          // 视频画面
           Center(
             child: AspectRatio(
-              aspectRatio: controller.value.aspectRatio,
+              aspectRatio: _aspectRatioOf(controller),
               child: VideoPlayer(controller),
-            ),
-          ),
-
-          // 底部控制栏（播放中自动隐藏，隐藏时不拦截手势）
-          Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            child: IgnorePointer(
-              ignoring: !_controlsVisibility.visible,
-              child: AnimatedOpacity(
-                opacity: _controlsVisibility.visible ? 1.0 : 0.0,
-                duration: AppDuration.standard,
-                child: PlayerControls(
-                  controller: controller,
-                  onToggleFullscreen: _toggleFullscreen,
-                ),
-              ),
             ),
           ),
         ],
       ),
     );
+  }
+
+  Widget _buildPipContent() {
+    final controller = _session.controller;
+    if (controller == null || !controller.value.isInitialized) {
+      return const SizedBox.shrink();
+    }
+    return Center(
+      child: AspectRatio(
+        aspectRatio: _aspectRatioOf(controller),
+        child: VideoPlayer(controller),
+      ),
+    );
+  }
+
+  double _aspectRatioOf(VideoPlayerController controller) {
+    final ratio = controller.value.aspectRatio;
+    return ratio > 0 ? ratio : 16 / 9;
   }
 }

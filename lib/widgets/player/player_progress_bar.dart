@@ -1,4 +1,4 @@
-// lib/widgets/player/player_progress_bar.dart — 播放器进度条（缓冲分段/点击跳转/拖动 seek）
+// lib/widgets/player/player_progress_bar.dart — 播放器进度条（缓冲分段/点击跳转/拖动预览后松手 seek）
 
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
@@ -7,82 +7,44 @@ import '../../theme/app_colors.dart';
 import '../../theme/app_duration.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
-import '../../utils/file_utils.dart';
 
-/// 增强进度条
+/// 播放器进度条
 ///
-/// 支持：
-/// - 点击跳转到指定位置
-/// - 拖动 seek
-/// - 显示缓冲进度
-/// - 显示当前时间和总时长
+/// 深色 GitHub 风格：轨道/缓冲/已播分层 + 滑块；点击跳转，拖动仅更新
+/// 预览（通过 [onPreviewChanged] 通知外部显示目标时间），松手才真正 seek。
 class PlayerProgressBar extends StatelessWidget {
   final VideoPlayerController controller;
-  final bool isVisible;
+
+  /// 拖动预览回调：拖动中传目标时间，松手/取消传 null
+  final ValueChanged<Duration?>? onPreviewChanged;
 
   const PlayerProgressBar({
     super.key,
     required this.controller,
-    required this.isVisible,
+    this.onPreviewChanged,
   });
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder(
+    return ValueListenableBuilder<VideoPlayerValue>(
       valueListenable: controller,
-      builder: (context, VideoPlayerValue value, child) {
+      builder: (context, value, _) {
         if (!value.isInitialized) {
-          return const SizedBox.shrink();
+          return const SizedBox(height: AppSizes.playerControlHitHeight);
         }
-
         final duration = value.duration;
-        final position = value.position;
         final totalMs = duration.inMilliseconds.toDouble();
-        final posMs = position.inMilliseconds.toDouble();
+        final posMs = value.position.inMilliseconds.toDouble();
         final progress = totalMs > 0 ? posMs / totalMs : 0.0;
 
-        return AnimatedOpacity(
-          opacity: isVisible ? 1.0 : 0.0,
-          duration: AppDuration.standard,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.spacing3),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  height: AppSizes.playerControlHitHeight,
-                  child: Center(
-                    child: _BufferedSlider(
-                      progress: progress,
-                      bufferedRanges: value.buffered,
-                      duration: duration,
-                      onSeek: controller.seekTo,
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.spacing3, 0, AppSpacing.spacing3, AppSpacing.spacing2),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        FileUtils.formatDuration(position),
-                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                              color: AppColors.playerOnSurface,
-                            ),
-                      ),
-                      Text(
-                        FileUtils.formatDuration(duration),
-                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                              color: AppColors.playerOnSurfaceMuted,
-                            ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.spacing3),
+          child: _BufferedSlider(
+            progress: progress,
+            bufferedRanges: value.buffered,
+            duration: duration,
+            onSeek: controller.seekTo,
+            onPreviewChanged: onPreviewChanged,
           ),
         );
       },
@@ -90,18 +52,19 @@ class PlayerProgressBar extends StatelessWidget {
   }
 }
 
-/// 带缓冲区域显示的滑块
 class _BufferedSlider extends StatefulWidget {
   final double progress;
   final List<DurationRange> bufferedRanges;
   final Duration duration;
   final ValueChanged<Duration> onSeek;
+  final ValueChanged<Duration?>? onPreviewChanged;
 
   const _BufferedSlider({
     required this.progress,
     required this.bufferedRanges,
     required this.duration,
     required this.onSeek,
+    this.onPreviewChanged,
   });
 
   @override
@@ -114,6 +77,52 @@ class _BufferedSliderState extends State<_BufferedSlider> {
 
   double get _displayProgress => _isDragging ? _dragValue : widget.progress;
 
+  Duration _durationAt(double fraction) {
+    final ms = (fraction * widget.duration.inMilliseconds).round();
+    return Duration(milliseconds: ms);
+  }
+
+  double _fractionAt(Offset globalPosition) {
+    final box = context.findRenderObject() as RenderBox;
+    final localPos = box.globalToLocal(globalPosition);
+    if (box.size.width <= 0) {
+      return 0;
+    }
+    return (localPos.dx / box.size.width).clamp(0.0, 1.0);
+  }
+
+  void _onTapDown(TapDownDetails details) {
+    final fraction = _fractionAt(details.globalPosition);
+    widget.onSeek(_durationAt(fraction));
+  }
+
+  void _onDragStart(DragStartDetails details) {
+    final fraction = _fractionAt(details.globalPosition);
+    setState(() {
+      _isDragging = true;
+      _dragValue = fraction;
+    });
+    widget.onPreviewChanged?.call(_durationAt(fraction));
+  }
+
+  void _onDragUpdate(DragUpdateDetails details) {
+    final fraction = _fractionAt(details.globalPosition);
+    setState(() => _dragValue = fraction);
+    widget.onPreviewChanged?.call(_durationAt(fraction));
+  }
+
+  void _onDragEnd(DragEndDetails details) {
+    final target = _durationAt(_dragValue);
+    setState(() => _isDragging = false);
+    widget.onPreviewChanged?.call(null);
+    widget.onSeek(target);
+  }
+
+  void _onDragCancel() {
+    setState(() => _isDragging = false);
+    widget.onPreviewChanged?.call(null);
+  }
+
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
@@ -122,120 +131,77 @@ class _BufferedSliderState extends State<_BufferedSlider> {
       onHorizontalDragStart: _onDragStart,
       onHorizontalDragUpdate: _onDragUpdate,
       onHorizontalDragEnd: _onDragEnd,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          return Stack(
-            alignment: Alignment.centerLeft,
-            children: [
-              // 轨道背景
-              _track(
-                height: AppSizes.playerTrackHeight,
-                color: AppColors.playerTrack,
-              ),
-              // 缓冲区域
-              ..._buildBufferedRects(constraints.maxWidth),
-              // 已播放轨道
-              FractionallySizedBox(
-                widthFactor: _displayProgress.clamp(0.0, 1.0),
-                child: _track(
-                  height: AppSizes.playerTrackHeight,
-                  color: AppColors.brand,
+      onHorizontalDragCancel: _onDragCancel,
+      child: SizedBox(
+        height: AppSizes.playerControlHitHeight,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            final display = _displayProgress.clamp(0.0, 1.0);
+            return Stack(
+              alignment: Alignment.centerLeft,
+              clipBehavior: Clip.none,
+              children: [
+                _track(AppColors.playerTrack),
+                ..._buildBufferedRects(width),
+                FractionallySizedBox(
+                  widthFactor: display,
+                  child: _track(AppColors.playerAccent),
                 ),
-              ),
-              // 滑块
-              Positioned(
-                left: (_displayProgress.clamp(0.0, 1.0) * constraints.maxWidth) -
-                    AppSizes.playerThumbIdleSize / 2,
-                child: AnimatedContainer(
-                  duration: AppDuration.standard,
-                  width: _isDragging
-                      ? AppSizes.playerThumbActiveSize
-                      : AppSizes.playerThumbIdleSize,
-                  height: _isDragging
-                      ? AppSizes.playerThumbActiveSize
-                      : AppSizes.playerThumbIdleSize,
-                  decoration: const BoxDecoration(
-                    color: AppColors.playerOnAccent,
-                    shape: BoxShape.circle,
+                Positioned(
+                  left: (display * width) - AppSizes.playerThumbIdleSize / 2,
+                  child: AnimatedContainer(
+                    duration: AppDuration.standard,
+                    width: _isDragging
+                        ? AppSizes.playerThumbActiveSize
+                        : AppSizes.playerThumbIdleSize,
+                    height: _isDragging
+                        ? AppSizes.playerThumbActiveSize
+                        : AppSizes.playerThumbIdleSize,
+                    decoration: const BoxDecoration(
+                      color: AppColors.playerAccent,
+                      shape: BoxShape.circle,
+                    ),
                   ),
                 ),
-              ),
-              // 触摸热区：轨道视觉上只有 4px，但点击/拖动需要更宽松的命中范围
-              // （Material 建议 ≥48px；此处 40px 与上下按钮留白配合，避免误触）
-              SizedBox(
-                height: AppSizes.playerControlHitHeight,
-                width: constraints.maxWidth,
-              ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
     );
   }
 
   List<Widget> _buildBufferedRects(double totalWidth) {
     final totalMs = widget.duration.inMilliseconds.toDouble();
-    if (totalMs <= 0) { return []; }
-
+    if (totalMs <= 0) {
+      return [];
+    }
     final rects = <Widget>[];
     for (final range in widget.bufferedRanges) {
       final startFrac = (range.start.inMilliseconds / totalMs).clamp(0.0, 1.0);
       final endFrac = (range.end.inMilliseconds / totalMs).clamp(0.0, 1.0);
-      if (endFrac <= startFrac) { continue; }
-
+      if (endFrac <= startFrac) {
+        continue;
+      }
       rects.add(
         Positioned(
           left: startFrac * totalWidth,
           width: (endFrac - startFrac) * totalWidth,
-          child: _track(
-            height: AppSizes.playerTrackHeight,
-            color: AppColors.playerBuffered,
-          ),
+          child: _track(AppColors.playerBuffered),
         ),
       );
     }
     return rects;
   }
 
-  /// 进度条轨道（背景/缓冲/已播放共用高度与圆角）
-  Widget _track({required double height, required Color color}) {
+  Widget _track(Color color) {
     return Container(
-      height: height,
+      height: AppSizes.playerTrackHeight,
       decoration: BoxDecoration(
         color: color,
-        borderRadius: BorderRadius.circular(height / 2),
+        borderRadius: BorderRadius.circular(AppSizes.playerTrackHeight / 2),
       ),
     );
-  }
-
-  void _onTapDown(TapDownDetails details) {
-    final box = context.findRenderObject() as RenderBox;
-    final localPos = details.localPosition;
-    final fraction = (localPos.dx / box.size.width).clamp(0.0, 1.0);
-    final seekMs = (fraction * widget.duration.inMilliseconds).round();
-    widget.onSeek(Duration(milliseconds: seekMs));
-  }
-
-  void _onDragStart(DragStartDetails details) {
-    final box = context.findRenderObject() as RenderBox;
-    final localPos = box.globalToLocal(details.globalPosition);
-    final fraction = (localPos.dx / box.size.width).clamp(0.0, 1.0);
-    setState(() {
-      _isDragging = true;
-      _dragValue = fraction;
-    });
-  }
-
-  void _onDragUpdate(DragUpdateDetails details) {
-    final box = context.findRenderObject() as RenderBox;
-    final localPos = box.globalToLocal(details.globalPosition);
-    final fraction = (localPos.dx / box.size.width).clamp(0.0, 1.0);
-    setState(() => _dragValue = fraction);
-  }
-
-  void _onDragEnd(DragEndDetails details) {
-    final seekMs = (_dragValue * widget.duration.inMilliseconds).round();
-    setState(() => _isDragging = false);
-    widget.onSeek(Duration(milliseconds: seekMs));
   }
 }

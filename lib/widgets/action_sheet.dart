@@ -86,21 +86,26 @@ class ActionSheet extends StatelessWidget {
         Navigator.pop(context);
         item.onTap();
       },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sheetHorizontal, vertical: AppSpacing.spacing3),
-        child: Row(
-          children: [
-            // 图标底板保留各项语义色，文字统一 onSurface（字体大小颜色一致）
-            AppIconTile(icon: item.icon, color: tint),
-            const SizedBox(width: AppSpacing.spacing3),
-            Text(
-              item.label,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: colorScheme.onSurface,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sheetHorizontal,
+            vertical: AppSpacing.spacing2,
+          ),
+          child: Row(
+            children: [
+              // 图标底板保留各项语义色，文字统一 onSurface
+              AppIconTile(icon: item.icon, color: tint),
+              const SizedBox(width: AppSpacing.spacing3),
+              Text(
+                item.label,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurface,
+                    ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

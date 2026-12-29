@@ -3,6 +3,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../config/playback.dart';
+import '../theme/app_colors.dart';
 import '../utils/file_utils.dart';
 import '../widgets/app_snack_bar.dart';
 
@@ -41,14 +43,19 @@ class PlayerSystemUi {
 }
 
 /// 显示断点续播提示；点击「从头开始」时回调 [onRestart]
-void showResumeSnackBar(BuildContext context, Duration saved, VoidCallback onRestart) {
+void showResumeSnackBar(
+  BuildContext context,
+  Duration saved,
+  VoidCallback onRestart,
+) {
   ScaffoldMessenger.of(context).hideCurrentSnackBar();
   AppSnackBar.show(
     context,
-    '已从 ${FileUtils.formatDuration(saved)} 继续播放',
-    duration: const Duration(seconds: 4),
+    '已从 ${FileUtils.formatPlaybackTime(saved)} 继续播放',
+    duration: playerResumeNoticeDuration,
     action: SnackBarAction(
       label: '从头开始',
+      textColor: AppColors.playerAccent,
       onPressed: onRestart,
     ),
   );

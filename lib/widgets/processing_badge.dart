@@ -23,9 +23,9 @@ class ProcessingBadge extends StatelessWidget {
           vertical: AppSpacing.badgeVertical),
       decoration: BoxDecoration(
         color: isError
-            ? colorScheme.errorContainer.withValues(alpha: 0.8)
-            : colorScheme.primaryContainer.withValues(alpha: 0.8),
-        borderRadius: BorderRadius.circular(AppRadius.sm),
+            ? colorScheme.errorContainer.withValues(alpha: 0.9)
+            : colorScheme.primaryContainer.withValues(alpha: 0.9),
+        borderRadius: BorderRadius.circular(AppRadius.card),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

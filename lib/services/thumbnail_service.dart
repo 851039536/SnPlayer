@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:video_thumbnail/video_thumbnail.dart';
 
 import '../config/media.dart';
+import '../utils/thumbnail_policy.dart';
 import 'directory_walker.dart';
 
 /// 缩略图服务
@@ -15,23 +16,34 @@ import 'directory_walker.dart';
 /// 旧 v2 时代遗留的 .tenc 无法作为 JPEG 读取时会被删除并由后台队列重建。
 /// 加密视频的生成编排（部分解密/全量回退）见 [ThumbnailGenerator]。
 class ThumbnailService {
-  /// 从视频文件中提取缩略图（JPEG 字节）
-  static Future<Uint8List?> extractThumbnail(String videoPath) async {
+  /// 从视频文件的指定时间点提取缩略图（JPEG 字节，宽度 320px 等比）
+  static Future<Uint8List?> extractThumbnail(
+    String videoPath, {
+    int timeMs = thumbnailPrimaryTimeMs,
+  }) async {
     try {
-      final thumbnailBytes = await VideoThumbnail.thumbnailData(
+      return await VideoThumbnail.thumbnailData(
         video: videoPath,
         imageFormat: ImageFormat.JPEG,
         maxWidth: thumbnailWidth,
-        maxHeight: thumbnailHeight,
         quality: thumbnailQuality,
-        timeMs: 1000, // 取视频第 1 秒的帧作为封面
+        timeMs: timeMs,
       );
-
-      return thumbnailBytes;
     } catch (e) {
       debugPrint('[SnPlayer] ThumbnailService.extractThumbnail: $e');
       return null;
     }
+  }
+
+  /// 提取缩略图：按候选时间依次尝试（0 秒失败回退 1 秒）
+  static Future<Uint8List?> extractThumbnailWithFallback(String videoPath) async {
+    for (final timeMs in thumbnailCandidateTimes()) {
+      final bytes = await extractThumbnail(videoPath, timeMs: timeMs);
+      if (bytes != null && bytes.isNotEmpty) {
+        return bytes;
+      }
+    }
+    return null;
   }
 
   /// 从普通视频生成并保存缩略图 JPEG 到 .tenc（不依赖视频加密格式）
@@ -40,7 +52,7 @@ class ThumbnailService {
     String thumbPath,
   ) async {
     try {
-      final jpegBytes = await extractThumbnail(videoPath);
+      final jpegBytes = await extractThumbnailWithFallback(videoPath);
       if (jpegBytes == null) {
         return null;
       }
@@ -54,7 +66,7 @@ class ThumbnailService {
     }
   }
 
-  /// 加载缩略图 JPEG 字节；旧格式/损坏 .tenc 会被删除并返回 null（可重建）
+  /// 加载缩略图 JPEG 字节；旧格式/损坏/旧规格 .tenc 会被删除并返回 null（可重建）
   static Future<Uint8List?> loadThumbnail(String thumbPath) async {
     try {
       final thumbFile = File(thumbPath);
@@ -65,17 +77,26 @@ class ThumbnailService {
       final bytes = await thumbFile.readAsBytes();
       if (bytes.length < 2 || bytes[0] != 0xFF || bytes[1] != 0xD8) {
         // 旧 v2 .tenc（旧加密格式）不是 JPEG：按"旧缩略图可重建"约定删除
-        try {
-          await thumbFile.delete();
-        } catch (_) {
-          // 删除失败不阻断返回 null
-        }
+        await _deleteQuietly(thumbFile);
+        return null;
+      }
+      if (isOutdatedThumbnail(bytes)) {
+        // 历史 480px 规格缩略图：惰性删除，由后台队列按 320px/0s→1s 重建
+        await _deleteQuietly(thumbFile);
         return null;
       }
       return bytes;
     } catch (e) {
       debugPrint('[SnPlayer] ThumbnailService.loadThumbnail: $e');
       return null;
+    }
+  }
+
+  static Future<void> _deleteQuietly(File file) async {
+    try {
+      await file.delete();
+    } catch (_) {
+      // 删除失败不阻断返回 null
     }
   }
 

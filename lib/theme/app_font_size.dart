@@ -8,6 +8,9 @@ class AppFontSize {
   /// 12px — 元信息、提示、标签
   static const double xs = 12.0;
 
+  /// 13px — 紧凑行名称/按钮文字
+  static const double compact = 13.0;
+
   /// 14px — 次级文本
   static const double sm = 14.0;
 

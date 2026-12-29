@@ -1,15 +1,15 @@
-// lib/widgets/video_collection.dart — 视频集合（网格/列表双视图 + 空态 + 单项订阅，避免整集合重建）
+// lib/widgets/video_collection.dart — 视频集合（网格/紧凑双视图 + 空态 + 单项订阅，避免整集合重建）
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../config/grid_layout.dart';
 import '../config/list_layout.dart';
-import '../models/video_folder.dart';
 import '../models/video_item.dart';
 import '../models/video_sort.dart';
 import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
+import '../utils/grid_geometry.dart';
 import 'status_view.dart';
 import 'video_card.dart';
 import 'video_list_tile.dart';
@@ -20,7 +20,6 @@ import 'video_list_tile.dart';
 /// 选择器输出，否则 Selector 会判定值未变而跳过重建。
 typedef _CollectionData = ({
   List<VideoItem> videos,
-  List<VideoFolder> folders,
   VideoViewMode mode,
   VideoSortOption sort,
   bool searching,
@@ -41,8 +40,6 @@ class VideoCollection extends StatelessWidget {
     return Selector2<VideoListProvider, FolderProvider, _CollectionData>(
       selector: (_, videoProvider, folderProvider) => (
         videos: videoProvider.getVideosInFolder(folderProvider.selectedFolder),
-        // 文件夹改名/改色会替换列表实例，纳入选择器才能刷新卡片标签
-        folders: folderProvider.folders,
         mode: videoProvider.viewMode,
         sort: videoProvider.sortOption,
         searching: videoProvider.isSearching,
@@ -55,78 +52,69 @@ class VideoCollection extends StatelessWidget {
                 ? const StatusView(
                     icon: Icons.search_off_rounded,
                     title: '没有匹配的视频',
-                    message: '试试其他关键词，或清空搜索',
+                    message: '换个关键词，或清除搜索查看全部内容',
                   )
                 : const StatusView(
                     icon: Icons.video_library_outlined,
-                    title: '还没有加密视频',
-                    message: '点击右上角 + 开始加密',
+                    title: '此目录为空',
+                    message: '点击右上角导入加密视频',
                   ),
           );
         }
 
-        // 物理目录名 -> VideoFolder，供条目渲染文件夹显示名与颜色
-        final folderByName = <String, VideoFolder>{
-          for (final f in data.folders) f.name: f,
-        };
-
         return data.mode == VideoViewMode.grid
-            ? _buildGrid(context, data.videos, folderByName)
-            : _buildList(data.videos, folderByName);
+            ? _buildGrid(data.videos)
+            : _buildList(data.videos);
       },
     );
   }
 
-  Widget _buildGrid(
-    BuildContext context,
-    List<VideoItem> videos,
-    Map<String, VideoFolder> folderByName,
-  ) {
-    // 列数与间距走 GridLayout 单一来源，和 GridGeometry 的可见区估算保持一致
-    final columns =
-        GridLayout.columnsForWidth(MediaQuery.sizeOf(context).width);
+  Widget _buildGrid(List<VideoItem> videos) {
+    // 列数、间距与项高走 GridLayout/GridGeometry 单一来源，与可见区估算保持一致
+    return SliverLayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.crossAxisExtent;
+        final columns = GridLayout.columnsForWidth(width);
+        const paddingTotal = GridLayout.gridPadding * 2;
+        final spacingTotal = GridLayout.gridSpacing * (columns - 1);
+        final itemWidth = (width - paddingTotal - spacingTotal) / columns;
 
-    return SliverPadding(
-      padding: const EdgeInsets.all(GridLayout.gridPadding),
-      sliver: SliverGrid(
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: columns,
-          mainAxisSpacing: GridLayout.gridSpacing,
-          crossAxisSpacing: GridLayout.gridSpacing,
-          childAspectRatio: GridLayout.cardAspectRatio,
-        ),
-        delegate: SliverChildBuilderDelegate(
-          (context, index) {
-            final video = videos[index];
-            final folder = folderByName[video.folderName];
-            return _VideoSlot(
-              key: ValueKey(video.id),
-              video: video,
-              builder: (context, processingState) => VideoCard(
-                video: video,
-                processingState: processingState,
-                onTap: () => onTap(video),
-                folderLabel: folder?.displayName,
-                folderColor: folder?.color,
-              ),
-            );
-          },
-          childCount: videos.length,
-        ),
-      ),
+        return SliverPadding(
+          padding: const EdgeInsets.all(GridLayout.gridPadding),
+          sliver: SliverGrid(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              mainAxisSpacing: GridLayout.gridSpacing,
+              crossAxisSpacing: GridLayout.gridSpacing,
+              mainAxisExtent: GridGeometry.itemHeight(itemWidth),
+            ),
+            delegate: SliverChildBuilderDelegate(
+              (context, index) {
+                final video = videos[index];
+                return _VideoSlot(
+                  key: ValueKey(video.id),
+                  video: video,
+                  builder: (context, processingState) => VideoCard(
+                    video: video,
+                    processingState: processingState,
+                    onTap: () => onTap(video),
+                  ),
+                );
+              },
+              childCount: videos.length,
+            ),
+          ),
+        );
+      },
     );
   }
 
-  Widget _buildList(
-    List<VideoItem> videos,
-    Map<String, VideoFolder> folderByName,
-  ) {
+  Widget _buildList(List<VideoItem> videos) {
     return SliverFixedExtentList(
       itemExtent: ListLayout.itemExtent,
       delegate: SliverChildBuilderDelegate(
         (context, index) {
           final video = videos[index];
-          final folder = folderByName[video.folderName];
           return _VideoSlot(
             key: ValueKey(video.id),
             video: video,
@@ -134,8 +122,6 @@ class VideoCollection extends StatelessWidget {
               video: video,
               processingState: processingState,
               onTap: () => onTap(video),
-              folderLabel: folder?.displayName,
-              folderColor: folder?.color,
             ),
           );
         },
@@ -147,8 +133,8 @@ class VideoCollection extends StatelessWidget {
 
 /// 单项槽位
 ///
-/// 只订阅"本视频的缩略图路径 + 处理状态 + 时长"，使缩略图就绪的高频通知
-/// 仅重建对应条目，而非整个集合。
+/// 只订阅"本视频的缩略图路径 + 处理状态 + 名称/锁定态"，使缩略图就绪、
+/// 改名、解锁等变化仅重建对应条目，而非整个集合。
 class _VideoSlot extends StatelessWidget {
   final VideoItem video;
   final Widget Function(BuildContext context, String? processingState) builder;
@@ -161,13 +147,17 @@ class _VideoSlot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Selector<VideoListProvider,
-        ({String? thumb, String? state, String? duration})>(
+    return Selector<VideoListProvider, ({
+      String displayName,
+      bool locked,
+      String? thumb,
+      String? state,
+    })>(
       selector: (_, provider) => (
+        displayName: video.displayName,
+        locked: video.nameLocked,
         thumb: video.thumbCachePath,
         state: provider.processingState[video.id],
-        // 元信息（时长）异步补全，纳入选择器才能刷新角标
-        duration: video.durationLabel,
       ),
       builder: (context, data, _) => builder(context, data.state),
     );

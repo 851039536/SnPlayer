@@ -1,13 +1,16 @@
-// lib/config/media.dart — 缩略图与媒体处理配置（尺寸/质量/部分解密/缓存过期）
+// lib/config/media.dart — 缩略图与媒体处理配置（尺寸/取帧时间/质量/部分解密/缓存过期）
 
-/// 缩略图宽度（像素，匹配网格卡片显示宽度）
-const int thumbnailWidth = 480;
+/// 缩略图宽度（像素，对齐 fnEncryptedPlayer 的 320px 等比缩放）
+const int thumbnailWidth = 320;
 
-/// 缩略图高度（像素，16:9 比例）
-const int thumbnailHeight = 270;
-
-/// 缩略图 JPEG 质量（0-100，60 在 480×270 分辨率下与 95 肉眼无差异，文件体积缩减约 60%）
+/// 缩略图 JPEG 质量（0-100，320px 宽下 60 体积小且肉眼观感接近）
 const int thumbnailQuality = 60;
+
+/// 主取帧时间（毫秒）：优先取第 0 秒帧（对齐 fnEncryptedPlayer）
+const int thumbnailPrimaryTimeMs = 0;
+
+/// 回退取帧时间（毫秒）：0 秒提帧失败/为空时取第 1 秒帧
+const int thumbnailFallbackTimeMs = 1000;
 
 /// 部分解密提取缩略图的最大字节数（30MB）
 ///

@@ -54,7 +54,7 @@ utils/            # 纯函数工具（文件工具、加密工具、颜色工具
 - **FolderProvider** — 文件夹 CRUD、当前选中文件夹、筛选逻辑
 - **VideoListProvider** — 列表状态门面：列表 CRUD/筛选缓存/处理状态，导入导出与缩略图队列分别委托 `services/video_import_service.dart`、`video_export_service.dart`、`providers/thumbnail_loader.dart`（元信息后台补全拆至 `providers/metadata_backfill_loader.dart`）
 
-首页为 `VideoListScreen`，支持 Material 3 双主题（light/dark），跟随系统 `ThemeMode.system`。主列表页已按职责拆分：卡片操作分发在 `screens/video_actions_handler.dart`，列表页交互流程在 `screens/list_actions_handler.dart`，视频集合（网格/列表双视图）与底栏在 `widgets/video_collection.dart`、`widgets/video_list_bottom_bar.dart`；视图模式、排序与搜索关键词由 `VideoListProvider` 持有（`models/video_sort.dart` 定义规则；搜索按显示名忽略大小写，与文件夹筛选叠加；切换/排序/搜索后重置可见区并重载缩略图，搜索框在 `widgets/video_list_app_bar.dart` 内自持搜索态并拦截返回键）；三段式播放策略统一在 `services/playback_source_resolver.dart`，第三方播放仅保留 UI 流程 `screens/external_play_flow.dart`，详情弹窗与确认/输入对话框分别在 `widgets/video_detail_sheet.dart`、`widgets/video_dialogs.dart`。播放页 `screens/video_player_screen.dart` 的播放生命周期拆至 `screens/player_session.dart`（源解析降级/控制器/续播），系统 UI 与续播提示拆至 `screens/player_page_actions.dart`；流式解密代理按 HTTP 层（`streaming_decrypt_proxy.dart`）、协议工具（`services/streaming/proxy_protocol.dart`）、LRU 块缓存（`services/streaming/streaming_block_cache.dart`）、worker 会话（`services/streaming/streaming_worker_session.dart`）分层。通用确认/输入弹窗统一走 `widgets/app_dialog.dart`，语义色图标底板统一走 `widgets/app_icon_tile.dart`，临时文件命名契约统一走 `utils/temp_file_names.dart`。
+首页为 `VideoListScreen`，固定浅色 GitHub Primer 风格（对齐参考项目 fnEncryptedPlayer，不再跟随系统暗色），播放页固定深色 GitHub Dark 风格。主列表页已按职责拆分：卡片操作分发在 `screens/video_actions_handler.dart`，列表页交互流程在 `screens/list_actions_handler.dart`，顶部工具栏（搜索输入/排序下拉/卡片·紧凑切换）在 `widgets/video_list_toolbar.dart`，视频集合（网格/紧凑双视图，2 列 16:9 无圆角缩略图；紧凑行为无缩略图 44px 行）与底栏在 `widgets/video_collection.dart`、`widgets/video_list_bottom_bar.dart`，缩略图展示状态在 `widgets/video_thumbnail.dart`；视图模式、排序与搜索关键词由 `VideoListProvider` 持有（`models/video_sort.dart` 定义规则；搜索按显示名忽略大小写，与文件夹筛选叠加；切换/排序/搜索后重置可见区并重载缩略图）；三段式播放策略统一在 `services/playback_source_resolver.dart`，第三方播放仅保留 UI 流程 `screens/external_play_flow.dart`，详情弹窗与确认/输入对话框分别在 `widgets/video_detail_sheet.dart`、`widgets/video_dialogs.dart`。播放页 `screens/video_player_screen.dart`（深色顶栏/常驻控制栏/PiP/加载与错误视图）的播放生命周期拆至 `screens/player_session.dart`（源解析降级/控制器/续播/更换密码重载），系统 UI 与续播提示拆至 `screens/player_page_actions.dart`；流式解密代理按 HTTP 层（`streaming_decrypt_proxy.dart`）、协议工具（`services/streaming/proxy_protocol.dart`）、LRU 块缓存（`services/streaming/streaming_block_cache.dart`）、worker 会话（`services/streaming/streaming_worker_session.dart`）分层。通用确认/输入弹窗统一走 `widgets/app_dialog.dart`，语义色图标底板统一走 `widgets/app_icon_tile.dart`，临时文件命名契约统一走 `utils/temp_file_names.dart`。
 
 ### 加密核心（services/crypto_service.dart）
 
@@ -156,20 +156,21 @@ utils/            # 纯函数工具（文件工具、加密工具、颜色工具
 
 - **`StorageService`** — 管理加密视频目录（`MewTool/LockVideo/`）和解密导出目录（`MewTool/UnLockVideo/`），扫描 `.enc` 文件，统计存储使用量。支持视频移动/重命名、孤儿缩略图清理。文件夹元数据（`.folders.json` + 物理目录一致性）已拆分到 `FolderMetadataService`。加密文件命名契约（v3 磁盘名 `sn3_<fileId>.enc` 生成、`.enc↔.tenc` 路径后缀转换）统一在 `utils/encrypted_file_naming.dart`；显示名称与创建时间只存在于文件头名称槽，不再从文件名解析 `原始名称_yyyyMMdd`
 - **`PlaybackCacheManager` / `PlaybackCacheWriter`** — 播放缓存清理策略与读/写单元：缓存路径/完整性校验（文件大小比对 = enc 大小 − headerSize，+ 前 64 字节非全零防御性验证）与原子写入在 `PlaybackCacheWriter`（命中 touch mtime 真 LRU / 并发赢家容忍 / 写后容量清理）；`PlaybackCacheManager` 负责单次目录遍历完成过期清理（3 天）+ LRU 总量淘汰（上限 500MB，支持 exemptPath 豁免）+ 孤儿临时文件回收（1 小时阈值）+ 用户清空，过滤按 basename 双条件判定
-- **`ThumbnailService`** — 生成缩略图（明文 JPEG 存于 `.tenc`；旧 v2 加密 `.tenc` 无法按 JPEG 读取时自动删除重建；GIF 格式检测），提取视频首帧，磁盘缓存管理。后台通过部分解密（前 30MB）从加密视频生成缩略图，避免全量解密开销；部分解密失败（moov 在尾部）回退全量解密
-- **视频元信息（时长/分辨率）** — 缩略图生成时在同一次部分解密中顺带读取元信息（`services/video_metadata_service.dart` → 原生 `getVideoMetadata`）；缩略图已缓存但缺元信息的视频由 `ThumbnailLoader` 在缩略图队列之后串行经 `MetadataBackfillLoader` 独立部分解密补全。结果由 `services/video_metadata_store.dart` 持久化到应用支持目录的 `video_metadata.json`，扫描时回填到 `VideoItem`（`durationMs`/`videoWidth`/`videoHeight`）。部分解密无法解析（moov 在尾部）的视频在应用内播放时由播放器 `onMetadata` 回调补全。卡片/列表行的时长角标与详情页的时长/分辨率随元信息就绪刷新
+- **`ThumbnailService`** — 生成缩略图（对齐 fnEncryptedPlayer：宽度 320px 等比、优先取第 0 秒帧、失败/为空回退第 1 秒帧；明文 JPEG 存于 `.tenc`；旧 v2 加密 `.tenc` 无法按 JPEG 读取时自动删除重建；历史 480px 旧规格通过 `utils/jpeg_dimensions.dart` 宽度校验惰性删除并由后台队列按新规格重建），磁盘缓存管理。后台通过部分解密（前 30MB）从加密视频生成缩略图，避免全量解密开销；部分解密失败（moov 在尾部）回退全量解密
+- **视频元信息（时长/分辨率）** — 缩略图生成时在同一次部分解密中顺带读取元信息（`services/video_metadata_service.dart` → 原生 `getVideoMetadata`）；缩略图已缓存但缺元信息的视频由 `ThumbnailLoader` 在缩略图队列之后串行经 `MetadataBackfillLoader` 独立部分解密补全。结果由 `services/video_metadata_store.dart` 持久化到应用支持目录的 `video_metadata.json`，扫描时回填到 `VideoItem`（`durationMs`/`videoWidth`/`videoHeight`）。部分解密无法解析（moov 在尾部）的视频在应用内播放时由播放器 `onMetadata` 回调补全。详情页的时长/分辨率随元信息就绪刷新
 - **`PathProviderService`** — 统一路径管理，提供 LockVideo / UnLockVideo / Cache / ThumbCache 四个目录的路径
 - **`SafeDeleteHelper`** — 安全删除：零覆写（1MB 块，append 模式打开避免 O_TRUNC 截断导致覆写失效）+ 指数退避重试（3s→6s→12s→24s→30s），另有快速删除模式（3 次简单重试）用于播放缓存临时文件
 
 ### Android 原生通信
 
-`MainActivity.kt` 通过 `MethodChannel("com.snplayer.sn_player/file")` 提供五个原生通道（Dart 侧唯一入口 `services/file_intent_gateway.dart`）：
+`MainActivity.kt` 通过 `MethodChannel("com.snplayer.sn_player/file")` 提供文件意图/元信息/名称槽写入/画中画等原生方法（Dart 侧唯一入口 `services/file_intent_gateway.dart`）：
 
 - **openFile** — 使用第三方播放器打开文件：FileProvider → `Uri.fromFile` fallback，精确 MIME 映射（10 种视频格式），`Intent.createChooser` 弹出播放器选择
 - **openUrl** — 用 `video/*` 意图打开流式解密代理地址
 - **openFolder** — 打开文件管理器到指定目录：三级降级策略（`file://` URI → SAF `content://` URI → `ACTION_OPEN_DOCUMENT_TREE` + `EXTRA_INITIAL_URI`）
 - **getVideoMetadata** — `MediaMetadataRetriever` 读取明文视频的时长/宽高（按旋转角归一竖屏宽高）；失败返回原生错误码，Dart 侧降级为 null
 - **writeFileRange** — 原生 `RandomAccessFile` 原地覆写指定字节范围（不截断、不追加，越界报错），用于名称槽写入，规避 Dart `FileMode.append` 在 POSIX 的 O_APPEND 语义
+- **enterPip** — 进入系统画中画（`PictureInPictureParams` + 视频宽高比）；`onPictureInPictureModeChanged` 经同一通道回调 `pipModeChanged` 通知 Dart 隐藏/恢复顶栏与控制栏（`AndroidManifest.xml` 已声明 `supportsPictureInPicture` / `resizeableActivity`）
 
 权限模型：声明 `MANAGE_EXTERNAL_STORAGE` 用于完全文件访问，`file_paths.xml` 配置 FileProvider 共享路径。
 
@@ -186,24 +187,26 @@ Android 三级权限回退策略：
 
 | Token 文件 | 内容 |
 |-----------|------|
-| `app_colors.dart` | 语义化颜色（brand/success/warning/error/background/surface）+ 8 种文件夹预设色 |
+| `app_colors.dart` | 固定浅色 GitHub Primer 列表色板（brand `#0969da`/success/warning/error/background `#f6f8fa`/surface/border）+ 8 种文件夹预设色 + 播放器深色 GitHub Dark token（`playerBackground #0d1117`/`playerSurface #161b22`/`playerAccent #58a6ff` 等） |
 | `app_spacing.dart` | 8 级间距（4/6/8/12/16/20/24/32px） |
-| `app_radius.dart` | 7 级圆角（4/6/8/12/16/20/24/9999px） |
-| `app_font_size.dart` | 5 级字号（12/14/16/18/20px） |
+| `app_radius.dart` | 圆角 token（sm/md/lg/xl/xxl + GitHub 风格 card/button 6px、menu 8px、modal 12px） |
+| `app_font_size.dart` | 字号 token（12/13/14/16/18/20/22px） |
 | `app_duration.dart` | 动画时长（standard 120ms） |
-| `app_sizes.dart` | 图标和按钮尺寸 |
-| `app_theme.dart` | Indigo 蓝紫双主题（Material 3），Card 无阴影用 border 替代 |
+| `app_sizes.dart` | 图标、按钮、顶栏高度与播放器触控尺寸 |
+| `app_theme.dart` | 固定浅色 GitHub Primer 主题（Material 3 显式 ColorScheme；Card 6px 圆角 + border；Dialog/BottomSheet 12px 白色；SnackBar 深色） |
 
 ### 播放器组件架构
 
-播放器由四个自建组件构成（未引入 chewie 等第三方播放器 UI 库，以保持加密工作流兼容性）：
+播放器视觉与核心交互对齐 fnEncryptedPlayer（不引入 chewie 等第三方播放器 UI 库）：
 
-- **PlayerControls** — 底部控制栏（播放中 3 秒自动隐藏，单击视频区唤出；暂停时保持显示）：倍速切换（左侧）、播放/暂停（中心圆形按钮）+ ±10s 图标跳过、全屏（右侧）。播放按钮含 500ms 重试机制（流式代理下 seek 后可能暂停）
-- **PlayerGesture** — 手势层：单击（控制栏隐藏时先唤出控制栏，显示时切换播放/暂停）、双击左右半区 ±10s 跳过（带反馈动画）、水平滑动粗粒度 seek、垂直滑动细粒度 seek（2x 速度）。拖动时不实时 seek（避免加密视频频繁 seek 卡死），仅显示位置预览浮层，松手才真正 seek。seek 后 100ms 延迟恢复播放
-- **PlayerProgressBar** — 进度条：ExoPlayer 缓冲区域显示（灰色分段）、点击跳转、拖动 seek（实时预览）、时间显示含小时格式（h:mm:ss）
-- **SpeedSelector** — 倍速选择底部弹窗（0.5x / 0.75x / 1.0x / 1.25x / 1.5x / 2.0x 六档），当前速度高亮，选中自动关闭
+- **PlayerTopBar** — 顶栏（48px、`#161b22`、底部细边）：返回按钮 36×36、标题单行 16/600；自定义密码文件显示「更换密码」按钮（校验后更新 `V3AccessCache` 并重建播放源）
+- **PlayerControls** — 常驻底部控制栏（不再自动隐藏）：进度条 + 操作行（播放/暂停、时间 `m:ss / m:ss`、−10s/+10s 文本按钮、倍速、画中画、全屏）。播放按钮含 500ms 重试机制（流式代理下 seek 后可能暂停）
+- **PlayerGesture** — 手势层（对齐 fn）：长按 1s 进入 3x 快进（松手/取消/转拖动恢复原倍速）；单指横滑 seek（按画面宽度 × 时长 × 0.5 比例映射，拖动中仅显示目标时间预览，松手才 seek，避免加密视频频繁 seek 卡死，seek 后 100ms 延迟恢复播放）；单击不切播放、双击不切全屏
+- **PlayerProgressBar** — 深色进度条：轨道/缓冲/已播（`#58a6ff`）分层、滑块、点击跳转；拖动时把目标时间回传控制栏时间标签预览，松手提交；时长格式 `m:ss`（超 1 小时 `h:mm:ss`）
+- **SpeedSelector** — 倍速选择底部弹窗（8 档 0.5x / 0.75x / 1.0x / 1.25x / 1.5x / 2.0x / 2.5x / 3.0x，`config/playback.dart` 单一定义），选中高亮
+- **PlayerLoadingView / PlayerErrorView** — 深色加载态（准备播放/全量解密 xx% 进度）与错误卡片（`#161b22` 圆角 12px + 返回）
 
-断点续播：`services/playback_position_store.dart` 以 `VideoItem.id` 为键把播放位置与总时长持久化到应用支持目录的 `playback_positions.json`（内存缓存 + 串行化写盘，60 天过期、最多 200 条）。播放页初始化后自动跳转到上次位置并提示「已从 mm:ss 继续播放」（可点「从头开始」清除记录）；播放中每 5 秒及退出页面时保存，位置 <5 秒或距结尾 <10 秒视为无需续播并删除条目；视频删除时同步清除记录。
+断点续播：`services/playback_position_store.dart` 以 `VideoItem.id` 为键把播放位置与总时长持久化到应用支持目录的 `playback_positions.json`（内存缓存 + 串行化写盘，60 天过期、最多 200 条）。续播阈值对齐 fn：时长 ≥ 20 秒且位置 ∈ [10 秒, 时长−10 秒] 才可续播/保存，否则移除条目；播放页初始化后自动跳转到上次位置并提示「已从 m:ss 继续播放」（可点「从头开始」清除记录）；播放中每 5 秒、暂停时及退出页面时保存；视频删除时同步清除记录。
 
 ### 关键代码规范
 

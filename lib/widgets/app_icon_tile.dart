@@ -32,7 +32,7 @@ class AppIconTile extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         color: color.withValues(alpha: alpha),
-        borderRadius: BorderRadius.circular(AppRadius.md),
+        borderRadius: BorderRadius.circular(AppRadius.card),
       ),
       child: Icon(icon, color: color, size: iconSize),
     );

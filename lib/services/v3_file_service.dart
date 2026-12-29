@@ -122,6 +122,32 @@ class V3FileService {
     }
   }
 
+  /// 按路径校验自定义密码并更新本次运行解锁缓存（播放页「更换密码」用）
+  ///
+  /// 成功返回 null；失败返回用户可见错误文本。不修改列表模型。
+  static Future<String?> unlockByPath(String encPath, String password) async {
+    if (password.isEmpty) {
+      return '请输入密码';
+    }
+    try {
+      final header = await V3HeaderReader.readHeaderFromFile(encPath);
+      final keys = EncV3Format.deriveKeys(password, header.salt);
+      final metadata =
+          EncV3Format.readMetadataFromHeader(header.bytes, keys.metadataKey);
+      if (metadata == null) {
+        keys.clear();
+        return '密码不正确，或名称信息已损坏';
+      }
+      V3AccessCache.remember(header, keys, metadata);
+      return null;
+    } on V3FormatException catch (e) {
+      return e.message;
+    } catch (e) {
+      debugPrint('[SnPlayer] V3FileService.unlockByPath: $e');
+      return '解锁失败，请检查文件是否可用';
+    }
+  }
+
   /// 只更新另一个名称槽（generation+1，创建时间不变），不重写视频密文
   static Future<V3Metadata> renameDisplayName(
     VideoItem video,

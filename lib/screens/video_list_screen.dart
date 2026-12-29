@@ -15,6 +15,7 @@ import '../widgets/status_view.dart';
 import '../widgets/video_collection.dart';
 import '../widgets/video_list_app_bar.dart';
 import '../widgets/video_list_bottom_bar.dart';
+import '../widgets/video_list_toolbar.dart';
 import 'list_actions_handler.dart';
 import 'video_actions_handler.dart';
 import 'visible_thumbnail_scheduler.dart';
@@ -154,15 +155,18 @@ class _VideoListScreenState extends State<VideoListScreen> {
       // 不用 extendBody：内容不再绘制到底部栏之下，避免末尾卡片被遮挡
       appBar: _buildAppBar(),
       body: RefreshIndicator(
-        onRefresh: () async {
-          await context.read<VideoListProvider>().loadVideos();
-          // 列表内容已变，重置区间跟踪并重新加载可见区缩略图
-          _resetVisibleRangeTracking();
-          if (mounted) { _loadThumbnailsForVisibleRange(); }
-        },
+        onRefresh: _refresh,
         child: CustomScrollView(
           controller: _scrollController,
           slivers: [
+            // 工具条（搜索 / 排序 / 卡片·紧凑视图切换）
+            SliverToBoxAdapter(
+              child: VideoListToolbar(
+                onSearchChanged: _onSearchChanged,
+                onSortSelected: _applySort,
+                onToggleViewMode: _toggleViewMode,
+              ),
+            ),
             // 文件夹标签栏
             SliverToBoxAdapter(child: _buildFolderTabs()),
             // 视频列表（网格/列表视图）
@@ -183,12 +187,19 @@ class _VideoListScreenState extends State<VideoListScreen> {
     );
   }
 
+  /// 下拉/顶栏刷新：重扫列表并重新加载可见区缩略图
+  Future<void> _refresh() async {
+    await context.read<VideoListProvider>().loadVideos();
+    _resetVisibleRangeTracking();
+    if (mounted) {
+      _loadThumbnailsForVisibleRange();
+    }
+  }
+
   PreferredSizeWidget _buildAppBar() {
     return VideoListAppBar(
+      onRefresh: _refresh,
       onImport: () => ListActionsHandler.pickAndEncryptVideos(context),
-      onToggleViewMode: _toggleViewMode,
-      onSortSelected: _applySort,
-      onSearchChanged: _onSearchChanged,
       onCleanupCache: () => ListActionsHandler.cleanupCache(
         context,
         onVisibleRangeReset: _resetVisibleRangeTracking,

@@ -1,7 +1,8 @@
-// lib/widgets/status_view.dart — 统一状态视图（加载/进度/空态/错误），供列表页与播放页复用
+// lib/widgets/status_view.dart — 统一状态视图（加载/进度/空态/错误，GitHub Primer 浅色风格）
 
 import 'package:flutter/material.dart';
 
+import '../theme/app_colors.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
@@ -45,10 +46,12 @@ class StatusView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final foreground = foregroundColor ?? colorScheme.onSurface;
-    final muted = foreground.withValues(alpha: 0.7);
+    final foreground = foregroundColor ?? AppColors.textPrimary;
+    final muted = foregroundColor == null
+        ? AppColors.textMuted
+        : foreground.withValues(alpha: 0.72);
+    final accent = foregroundColor ?? AppColors.brand;
 
     return Center(
       child: Padding(
@@ -57,14 +60,14 @@ class StatusView extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (loading)
-              _buildLoading(foreground)
+              _buildLoading(accent)
             else if (icon != null)
               Icon(
                 icon,
-                size: AppSizes.emptyListIcon,
-                color: foreground.withValues(alpha: 0.35),
+                size: AppSizes.iconXxl,
+                color: AppColors.textMuted.withValues(alpha: 0.55),
               ),
-            const SizedBox(height: AppSpacing.spacing5),
+            const SizedBox(height: AppSpacing.spacing4),
             Text(
               title,
               textAlign: TextAlign.center,
@@ -79,7 +82,7 @@ class StatusView extends StatelessWidget {
               ),
             ],
             if (action != null) ...[
-              const SizedBox(height: AppSpacing.spacing6),
+              const SizedBox(height: AppSpacing.spacing5),
               action!,
             ],
           ],
@@ -88,14 +91,14 @@ class StatusView extends StatelessWidget {
     );
   }
 
-  Widget _buildLoading(Color foreground) {
+  Widget _buildLoading(Color color) {
     if (progress == null) {
       return SizedBox(
-        width: AppSizes.iconXl,
-        height: AppSizes.iconXl,
+        width: AppSizes.iconSm,
+        height: AppSizes.iconSm,
         child: CircularProgressIndicator(
-          strokeWidth: 2.5,
-          color: foreground,
+          strokeWidth: 2,
+          color: color,
         ),
       );
     }
@@ -106,8 +109,10 @@ class StatusView extends StatelessWidget {
         child: LinearProgressIndicator(
           value: progress,
           minHeight: AppSizes.progressBarHeight,
-          color: foreground,
-          backgroundColor: foreground.withValues(alpha: 0.18),
+          color: color,
+          backgroundColor: foregroundColor == null
+              ? AppColors.borderMuted
+              : color.withValues(alpha: 0.18),
         ),
       ),
     );

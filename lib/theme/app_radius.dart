@@ -19,4 +19,16 @@ class AppRadius {
 
   /// 20px — 弹窗/Sheet 顶部圆角扩展
   static const double xxl = 20.0;
+
+  /// 6px — GitHub 风格卡片/按钮/标签圆角（对齐 fnEncryptedPlayer）
+  static const double card = 6.0;
+
+  /// 6px — 按钮圆角（对齐 fnEncryptedPlayer）
+  static const double button = 6.0;
+
+  /// 8px — 弹出菜单圆角（对齐 fnEncryptedPlayer）
+  static const double menu = 8.0;
+
+  /// 12px — 模态对话框/底部弹窗圆角（对齐 fnEncryptedPlayer）
+  static const double modal = 12.0;
 }

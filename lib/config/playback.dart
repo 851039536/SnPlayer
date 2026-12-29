@@ -35,3 +35,37 @@ const int playCacheMaxSize = 500 * 1024 * 1024;
 
 /// 磁盘播放缓存过期天数（3 天）
 const int playCacheExpireDays = 3;
+
+// ═══════════════════════════════════════════════════════════
+// 播放器 UI / 交互（对齐 fnEncryptedPlayer）
+// ═══════════════════════════════════════════════════════════
+
+/// 倍速档位（8 档，0.5x ~ 3.0x）
+const List<double> playbackSpeeds = [
+  0.5,
+  0.75,
+  1.0,
+  1.25,
+  1.5,
+  2.0,
+  2.5,
+  3.0,
+];
+
+/// ±N 秒跳转步长
+const int playerSkipSeconds = 10;
+
+/// 长按进入快进的触发延迟
+const Duration playerLongPressDelay = Duration(seconds: 1);
+
+/// 长按快进倍速
+const double playerLongPressSpeed = 3.0;
+
+/// 播放按钮 500ms 重试间隔（流式代理 seek 后可能被暂停）
+const Duration playerPlayRetryDelay = Duration(milliseconds: 500);
+
+/// 横滑 seek 映射：滑过整个画面宽度对应的时长比例（Artplayer 默认约 0.5）
+const double playerSeekDragFullWidthRatio = 0.5;
+
+/// 续播提示展示时长
+const Duration playerResumeNoticeDuration = Duration(seconds: 4);

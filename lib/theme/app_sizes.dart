@@ -70,4 +70,31 @@ class AppSizes {
 
   /// 18px — 播放器进度条滑块拖动直径
   static const double playerThumbActiveSize = 18.0;
+
+  /// 36px — 标准按钮/顶栏小按钮高度（GitHub 风格）
+  static const double buttonHeight = 36.0;
+
+  /// 48px — 播放器顶栏高度
+  static const double playerTopBarHeight = 48.0;
+
+  /// 36px — 播放器顶栏返回/更换密码按钮尺寸
+  static const double playerTopBarButton = 36.0;
+
+  /// 18px — 播放器顶栏返回图标
+  static const double playerTopBarIcon = 18.0;
+
+  /// 44px — 播放器触控按钮命中高度
+  static const double playerTouchHeight = 44.0;
+
+  /// 44px — 紧凑列表行高度
+  static const double compactRowHeight = 44.0;
+
+  /// 32px — 缩略图占位图标尺寸
+  static const double thumbnailPlaceholderIcon = 32.0;
+
+  /// 52px — 列表工具条（搜索/排序/视图切换）高度
+  static const double toolbarHeight = 52.0;
+
+  /// 36px — 工具条搜索框/控件高度
+  static const double toolbarControlHeight = 36.0;
 }

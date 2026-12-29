@@ -1,4 +1,4 @@
-// lib/main.dart — 应用入口（MultiProvider 注入 + MaterialApp 双主题）
+// lib/main.dart — 应用入口（MultiProvider 注入 + 固定浅色 GitHub Primer 主题）
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -26,8 +26,6 @@ class SnPlayerApp extends StatelessWidget {
         title: 'SnPlayer',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light,
-        darkTheme: AppTheme.dark,
-        themeMode: ThemeMode.system,
         home: const VideoListScreen(),
       ),
     );

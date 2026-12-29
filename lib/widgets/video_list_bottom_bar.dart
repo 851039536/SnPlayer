@@ -1,15 +1,15 @@
-// lib/widgets/video_list_bottom_bar.dart — 列表底部统计条（视频数量与占用空间汇总）
+// lib/widgets/video_list_bottom_bar.dart — 列表底部统计条（白色扁平底栏 + 顶部边线）
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/video_list_provider.dart';
-import '../theme/app_radius.dart';
+import '../theme/app_colors.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 import '../utils/file_utils.dart';
 
-/// 列表底部统计条
+/// 列表底部统计条（对齐 fnEncryptedPlayer 的浅色平面风格，保留存储统计入口）
 class VideoListBottomBar extends StatelessWidget {
   final VoidCallback onTap;
 
@@ -21,31 +21,31 @@ class VideoListBottomBar extends StatelessWidget {
       builder: (context, videoProvider, _) {
         final videos = videoProvider.videos;
         final totalSize = videos.fold<int>(0, (sum, v) => sum + v.fileSize);
-        final colorScheme = Theme.of(context).colorScheme;
 
-        return GestureDetector(
+        return InkWell(
           onTap: onTap,
           child: Container(
-            margin: EdgeInsets.fromLTRB(
-              AppSpacing.spacing4,
-              0,
-              AppSpacing.spacing4,
-              // 叠加系统手势条高度，避免被遮挡或误触
-              AppSpacing.spacing2 + MediaQuery.viewPaddingOf(context).bottom,
+            decoration: const BoxDecoration(
+              color: AppColors.surface,
+              border: Border(
+                top: BorderSide(color: AppColors.borderMuted, width: 1),
+              ),
             ),
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.spacing4, vertical: AppSpacing.spacing1),
-            decoration: BoxDecoration(
-              color: colorScheme.surfaceContainerHigh.withValues(alpha: 0.9),
-              borderRadius: BorderRadius.circular(AppRadius.xl),
-              border: Border.all(color: colorScheme.outlineVariant),
+            padding: EdgeInsets.only(
+              left: AppSpacing.spacing4,
+              right: AppSpacing.spacing4,
+              top: AppSpacing.spacing3,
+              bottom:
+                  AppSpacing.spacing3 + MediaQuery.viewPaddingOf(context).bottom,
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.videocam_rounded,
-                  size: AppSizes.iconSm,
-                  color: colorScheme.primary),
+                const Icon(
+                  Icons.videocam_rounded,
+                  size: AppSizes.iconXs,
+                  color: AppColors.textMuted,
+                ),
                 const SizedBox(width: AppSpacing.spacing2),
                 Flexible(
                   child: Text(
@@ -53,8 +53,8 @@ class VideoListBottomBar extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      fontWeight: FontWeight.w500,
-                    ),
+                          color: AppColors.textMuted,
+                        ),
                   ),
                 ),
               ],

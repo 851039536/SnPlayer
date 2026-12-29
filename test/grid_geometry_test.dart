@@ -13,8 +13,12 @@ void main() {
     expect(GridLayout.columnsForWidth(900), 4);
   });
 
-  test('项高按卡片宽高比换算', () {
-    expect(GridGeometry.itemHeight(100), closeTo(125, 0.001));
+  test('项高 = 16:9 缩略图高度 + 固定信息区高度', () {
+    const itemWidth = 100.0;
+    expect(
+      GridGeometry.itemHeight(itemWidth),
+      closeTo(itemWidth * 9 / 16 + GridLayout.cardInfoHeight, 0.001),
+    );
   });
 
   test('首屏可见区间从 0 开始且不超过总数', () {
@@ -55,16 +59,17 @@ void main() {
   });
 
   group('列表视图可见区间', () {
-    test('按固定行高（80）计算首屏区间', () {
+    test('按固定行高（44）计算首屏区间', () {
       final range = GridGeometry.visibleRangeForList(
         scrollOffset: 0,
         viewportHeight: 800,
-        itemCount: 20,
+        itemCount: 40,
         preloadItems: 2,
       );
 
       expect(range.first, 0);
-      expect(range.last, 13); // (0 + 11 + 2)
+      // visibleRows = ceil(800 / 44) + 1 = 20，last = 0 + 20 + 2 = 22
+      expect(range.last, 22);
     });
 
     test('滚动后 last 被 clamp 到总数', () {
@@ -74,7 +79,8 @@ void main() {
         itemCount: 20,
       );
 
-      expect(range.first, 2); // 10 - 8
+      // firstVisibleRow = floor(800 / 44) = 18，first = 18 - 8 = 10
+      expect(range.first, 10);
       expect(range.last, 20);
     });
   });

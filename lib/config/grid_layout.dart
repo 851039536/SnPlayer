@@ -1,4 +1,4 @@
-// lib/config/grid_layout.dart — 视频网格布局参数（响应式列数/单元间距/卡片与缩略图宽高比）
+// lib/config/grid_layout.dart — 视频网格布局参数（响应式列数/间距/16:9 缩略图 + 固定信息区高度）
 
 /// 视频网格布局常量
 ///
@@ -7,8 +7,8 @@
 class GridLayout {
   GridLayout._();
 
-  /// 网格单元横/纵间距（与 AppSpacing.spacing2 对齐；config 层不反向依赖 theme）
-  static const double gridSpacing = 6.0;
+  /// 网格单元横/纵间距（与 AppSpacing.spacing4 对齐；config 层不反向依赖 theme）
+  static const double gridSpacing = 12.0;
 
   /// 网格四周内边距（与 AppSpacing.spacing4 对齐）
   static const double gridPadding = 12.0;
@@ -22,6 +22,12 @@ class GridLayout {
   /// 平板/桌面宽屏列数
   static const int expandedColumns = 4;
 
+  /// 卡片缩略图宽高比（对齐 fnEncryptedPlayer 的 16:9）
+  static const double thumbnailAspectRatio = 16 / 9;
+
+  /// 卡片信息区固定高度（名称最多 2 行 14px + 元信息 12px + 内边距）
+  static const double cardInfoHeight = 78.0;
+
   /// 按可用宽度返回列数
   ///
   /// 断点：< 600 两列、600~900 三列、≥ 900 四列。
@@ -30,11 +36,4 @@ class GridLayout {
     if (width >= 600) { return mediumColumns; }
     return compactColumns;
   }
-
-  /// 视频卡片宽高比（< 1 表示竖向长卡片）
-  ///
-  /// 缩略图固定 16:9，信息区需容纳 3 行（标题/大小/文件夹标签）。
-  /// 正方形(1.0)时信息区仅剩约 44% 高度，在窄屏临界溢出；
-  /// 0.8 让信息区约占 55%，可容纳标题/大小/文件夹标签三行
-  static const double cardAspectRatio = 0.8;
 }

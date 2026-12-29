@@ -42,6 +42,29 @@ class FileUtils {
     return '$minutes:$seconds';
   }
 
+  /// 格式化播放时间（对齐 fnEncryptedPlayer）
+  ///
+  /// 输出格式：
+  /// - 少于 1 小时：`m:ss`（如 `0:00`、`12:34`）
+  /// - 1 小时以上：`h:mm:ss`
+  static String formatPlaybackTime(Duration d) {
+    final total = d.isNegative ? 0 : d.inSeconds;
+    final hours = total ~/ 3600;
+    final minutes = (total % 3600) ~/ 60;
+    final seconds = (total % 60).toString().padLeft(2, '0');
+    if (hours > 0) {
+      return '$hours:${minutes.toString().padLeft(2, '0')}:$seconds';
+    }
+    return '$minutes:$seconds';
+  }
+
+  /// 格式化日期时间为 `yyyy-MM-dd HH:mm`（列表元信息用，不含秒）
+  static String formatDateTimeMinute(DateTime dt) {
+    final date = '${dt.year}-${_two(dt.month)}-${_two(dt.day)}';
+    final time = '${_two(dt.hour)}:${_two(dt.minute)}';
+    return '$date $time';
+  }
+
   /// 格式化日期时间为 `yyyy-MM-dd HH:mm:ss`（本地时区，展示用）
   static String formatDateTime(DateTime dt) {
     final date = '${dt.year}-${_two(dt.month)}-${_two(dt.day)}';

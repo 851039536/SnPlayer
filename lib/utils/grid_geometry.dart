@@ -7,12 +7,10 @@ import '../config/list_layout.dart';
 class GridGeometry {
   GridGeometry._();
 
-  /// 单个网格项的高度（与 SliverGrid 的 childAspectRatio 保持一致）
+  /// 单个网格项的高度（16:9 缩略图 + 固定信息区，与 SliverGrid 的 mainAxisExtent 一致）
   static double itemHeight(double itemWidth) {
-    if (GridLayout.cardAspectRatio == 0) {
-      return itemWidth;
-    }
-    return itemWidth / GridLayout.cardAspectRatio;
+    return itemWidth / GridLayout.thumbnailAspectRatio +
+        GridLayout.cardInfoHeight;
   }
 
   /// 计算可见索引区间（含上下预加载行），结果已 clamp 到 [itemCount]
