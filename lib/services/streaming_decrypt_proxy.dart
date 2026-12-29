@@ -33,8 +33,8 @@ class StreamingDecryptProxy {
   /// 长驻解密 worker 会话（Isolate 生命周期 + 流控 + LRU 块缓存）
   final StreamingWorkerSession _session = StreamingWorkerSession();
 
-  /// 启动代理服务器，返回分配的端口号。
-  Future<int> start(String encPath) async {
+  /// 启动代理服务器（端口通过 [proxyUrl] 获取）。
+  Future<void> start(String encPath) async {
     // 1. 读取加密文件元信息
     final fileInfo = await CryptoService.getEncryptedFileInfo(encPath);
     _decryptedSize = fileInfo.decryptedSize;
@@ -65,8 +65,6 @@ class StreamingDecryptProxy {
 
     // 5. 开始监听请求
     _serveRequests();
-
-    return _port!;
   }
 
   /// 获取代理 URL（供 VideoPlayerController.networkUrl 使用）
@@ -95,12 +93,12 @@ class StreamingDecryptProxy {
 
   void _serveRequests() {
     _server!.listen((request) {
-      _handleRequest(request).catchError((e) {
+      _handleRequest(request).catchError((e) async {
         debugPrint('[SnPlayer] StreamingDecryptProxy: 请求处理异常: $e');
         try {
           request.response.statusCode = HttpStatus.internalServerError;
-          request.response.close();
         } catch (_) {}
+        await closeResponseQuietly(request.response);
       });
     });
   }
@@ -108,13 +106,13 @@ class StreamingDecryptProxy {
   Future<void> _handleRequest(HttpRequest request) async {
     if (_session.isStopped) {
       request.response.statusCode = HttpStatus.serviceUnavailable;
-      await request.response.close();
+      await closeResponseQuietly(request.response);
       return;
     }
 
     if (request.uri.path != streamingProxyPath) {
       request.response.statusCode = HttpStatus.notFound;
-      await request.response.close();
+      await closeResponseQuietly(request.response);
       return;
     }
 
@@ -123,13 +121,13 @@ class StreamingDecryptProxy {
       writeCommonProxyHeaders(request.response, _contentType);
       request.response.headers.contentLength = _decryptedSize;
       request.response.statusCode = HttpStatus.ok;
-      await request.response.close();
+      await closeResponseQuietly(request.response);
       return;
     }
 
     if (request.method != 'GET') {
       request.response.statusCode = HttpStatus.methodNotAllowed;
-      await request.response.close();
+      await closeResponseQuietly(request.response);
       return;
     }
 
@@ -184,16 +182,12 @@ class StreamingDecryptProxy {
           final socket = await request.response.detachSocket();
           socket.destroy();
         } catch (_) {
-          try {
-            await request.response.close();
-          } catch (_) {}
+          await closeResponseQuietly(request.response);
         }
       }
     } catch (e) {
       debugPrint('[SnPlayer] StreamingDecryptProxy: 请求处理异常: $e');
-      try {
-        await request.response.close();
-      } catch (_) {}
+      await closeResponseQuietly(request.response);
     }
   }
 }

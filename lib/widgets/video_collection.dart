@@ -99,12 +99,16 @@ class VideoCollection extends StatelessWidget {
           (context, index) {
             final video = videos[index];
             final folder = folderByName[video.folderName];
-            return _VideoCardSlot(
+            return _VideoSlot(
               key: ValueKey(video.id),
               video: video,
-              folderLabel: folder?.displayName,
-              folderColor: folder?.color,
-              onTap: () => onTap(video),
+              builder: (context, processingState) => VideoCard(
+                video: video,
+                processingState: processingState,
+                onTap: () => onTap(video),
+                folderLabel: folder?.displayName,
+                folderColor: folder?.color,
+              ),
             );
           },
           childCount: videos.length,
@@ -123,12 +127,16 @@ class VideoCollection extends StatelessWidget {
         (context, index) {
           final video = videos[index];
           final folder = folderByName[video.folderName];
-          return _VideoListSlot(
+          return _VideoSlot(
             key: ValueKey(video.id),
             video: video,
-            folderLabel: folder?.displayName,
-            folderColor: folder?.color,
-            onTap: () => onTap(video),
+            builder: (context, processingState) => VideoListTile(
+              video: video,
+              processingState: processingState,
+              onTap: () => onTap(video),
+              folderLabel: folder?.displayName,
+              folderColor: folder?.color,
+            ),
           );
         },
         childCount: videos.length,
@@ -137,22 +145,18 @@ class VideoCollection extends StatelessWidget {
   }
 }
 
-/// 网格卡片槽位
+/// 单项槽位
 ///
-/// 只订阅"本视频的缩略图路径 + 处理状态"，使缩略图就绪的高频通知
-/// 仅重建对应卡片，而非整个集合。
-class _VideoCardSlot extends StatelessWidget {
+/// 只订阅"本视频的缩略图路径 + 处理状态 + 时长"，使缩略图就绪的高频通知
+/// 仅重建对应条目，而非整个集合。
+class _VideoSlot extends StatelessWidget {
   final VideoItem video;
-  final VoidCallback onTap;
-  final String? folderLabel;
-  final String? folderColor;
+  final Widget Function(BuildContext context, String? processingState) builder;
 
-  const _VideoCardSlot({
+  const _VideoSlot({
     super.key,
     required this.video,
-    required this.onTap,
-    this.folderLabel,
-    this.folderColor,
+    required this.builder,
   });
 
   @override
@@ -165,52 +169,7 @@ class _VideoCardSlot extends StatelessWidget {
         // 元信息（时长）异步补全，纳入选择器才能刷新角标
         duration: video.durationLabel,
       ),
-      builder: (context, data, _) {
-        return VideoCard(
-          video: video,
-          processingState: data.state,
-          onTap: onTap,
-          folderLabel: folderLabel,
-          folderColor: folderColor,
-        );
-      },
-    );
-  }
-}
-
-/// 列表行槽位（订阅粒度与卡片槽位一致）
-class _VideoListSlot extends StatelessWidget {
-  final VideoItem video;
-  final VoidCallback onTap;
-  final String? folderLabel;
-  final String? folderColor;
-
-  const _VideoListSlot({
-    super.key,
-    required this.video,
-    required this.onTap,
-    this.folderLabel,
-    this.folderColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Selector<VideoListProvider,
-        ({String? thumb, String? state, String? duration})>(
-      selector: (_, provider) => (
-        thumb: video.thumbCachePath,
-        state: provider.processingState[video.id],
-        duration: video.durationLabel,
-      ),
-      builder: (context, data, _) {
-        return VideoListTile(
-          video: video,
-          processingState: data.state,
-          onTap: onTap,
-          folderLabel: folderLabel,
-          folderColor: folderColor,
-        );
-      },
+      builder: (context, data, _) => builder(context, data.state),
     );
   }
 }

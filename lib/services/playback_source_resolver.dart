@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 
 import '../models/playback_source.dart';
 import 'path_provider_service.dart';
-import 'playback_cache_manager.dart';
 import 'playback_cache_writer.dart';
 import 'safe_delete_helper.dart';
 import 'streaming_decrypt_proxy.dart';
@@ -34,7 +33,7 @@ class PlaybackSourceResolver {
     FullDecrypt? fullDecrypt,
     CacheDiscard? discardCache,
   })  : _cacheDirProvider = cacheDirProvider ?? PathProviderService.getCacheDir,
-        _cacheLookup = cacheLookup ?? PlaybackCacheManager.getCachedFile,
+        _cacheLookup = cacheLookup ?? PlaybackCacheWriter.getCachedFile,
         _proxyFactory = proxyFactory ?? StreamingDecryptProxy.new,
         _fullDecrypt = fullDecrypt ?? PlaybackCacheWriter.decryptToCache,
         _discardCache = discardCache ?? SafeDeleteHelper.fastDelete;

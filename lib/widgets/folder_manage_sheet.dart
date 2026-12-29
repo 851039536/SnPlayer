@@ -175,7 +175,9 @@ class _FolderManageSheetState extends State<FolderManageSheet> {
   Future<void> _showCreateDialog(BuildContext context) async {
     final created = await FolderEditDialogs.showCreate(
       context,
-      isDuplicate: _isDuplicateName,
+      isDuplicate: (name, {excludeName}) =>
+          VideoFolder.hasDuplicateDisplayName(_folders, name,
+              excludeName: excludeName),
       onCreate: widget.onCreate,
     );
     if (!mounted || created == null) {
@@ -191,7 +193,9 @@ class _FolderManageSheetState extends State<FolderManageSheet> {
     final newName = await FolderEditDialogs.showRename(
       context,
       folder,
-      isDuplicate: _isDuplicateName,
+      isDuplicate: (name, {excludeName}) =>
+          VideoFolder.hasDuplicateDisplayName(_folders, name,
+              excludeName: excludeName),
       onRename: widget.onRename,
     );
     if (!mounted || newName == null) {
@@ -248,21 +252,9 @@ class _FolderManageSheetState extends State<FolderManageSheet> {
     }
   }
 
-  /// 名称是否与现有文件夹重复（忽略首尾空格；用于创建与重命名查重）
-  ///
-  /// [excludeName] 用于重命名场景排除文件夹自身，避免"改成同名"被误判为重复。
-  bool _isDuplicateName(String name, {String? excludeName}) {
-    return _folders.any(
-      (f) => f.name != excludeName && f.displayName == name,
-    );
-  }
-
   /// 显示错误提示（弹窗关闭后仍可见）
   void _showError(String message) {
-    if (!mounted) {
-      return;
-    }
-    AppSnackBar.show(context, message, isError: true);
+    AppSnackBar.showError(context, message);
   }
 
   /// 就地替换某文件夹的显示名/颜色并刷新弹窗列表

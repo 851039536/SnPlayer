@@ -34,10 +34,5 @@ void main() {
         '/a/sn3_abc.enc',
       );
     });
-
-    test('id 仅去掉 .enc（不解析日期/原名）', () {
-      expect(EncryptedFileNaming.idOf('sn3_abcdef.enc'), 'sn3_abcdef');
-      expect(EncryptedFileNaming.idOf('电影_20260702.enc'), '电影_20260702');
-    });
   });
 }

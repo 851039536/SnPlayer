@@ -10,7 +10,6 @@ import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
 import '../services/permission_service.dart';
 import '../theme/app_spacing.dart';
-import '../utils/grid_geometry.dart';
 import '../widgets/folder_tabs.dart';
 import '../widgets/status_view.dart';
 import '../widgets/video_collection.dart';
@@ -18,6 +17,7 @@ import '../widgets/video_list_app_bar.dart';
 import '../widgets/video_list_bottom_bar.dart';
 import 'list_actions_handler.dart';
 import 'video_actions_handler.dart';
+import 'visible_thumbnail_scheduler.dart';
 
 /// 视频列表主页面
 ///
@@ -34,18 +34,9 @@ class _VideoListScreenState extends State<VideoListScreen> {
   bool _isInitializing = true;
 
   final ScrollController _scrollController = ScrollController();
-  static const int _preloadRows = 2; // 上下各预加载 2 行
 
-  /// 滚动防抖计时器（避免每帧触发缩略图加载）
-  Timer? _scrollDebounce;
-
-  /// 上次已请求的区间与筛选条件，用于跳过重复请求
-  int _lastRangeStart = -1;
-  int _lastRangeEnd = -1;
-
-  /// 筛选条件 + 视图模式组合键（切换视图必须重新计算可见区）
-  String? _lastFolderKey;
-  bool _lastFolderKeySet = false;
+  /// 可见区缩略图调度器（滚动防抖 + 区间计算 + 去重请求）
+  late final VisibleThumbnailScheduler _thumbnailScheduler;
 
   /// 卡片操作分发器（含第三方播放的流式代理，dispose 时停止）
   final VideoActionsHandler _actions = VideoActionsHandler();
@@ -59,7 +50,15 @@ class _VideoListScreenState extends State<VideoListScreen> {
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_onScroll);
+    _thumbnailScheduler = VisibleThumbnailScheduler(
+      scrollController: _scrollController,
+      isMounted: () => mounted,
+      trigger: () {
+        if (mounted) {
+          _thumbnailScheduler.loadVisibleForContext(context);
+        }
+      },
+    )..attach();
     _initApp();
   }
 
@@ -69,70 +68,14 @@ class _VideoListScreenState extends State<VideoListScreen> {
     _videoProvider = context.read<VideoListProvider>();
   }
 
-  /// 滚动监听：防抖后计算可见区间并请求缩略图
-  ///
-  /// 每帧直接触发会让同一区间被重复请求（导致同一视频并发重复解密），
-  /// 故用 [_scrollDebounce] 合并连续滚动事件。
-  void _onScroll() {
-    _scrollDebounce?.cancel();
-    _scrollDebounce = Timer(
-      const Duration(milliseconds: 80),
-      _loadThumbnailsForVisibleRange,
-    );
-  }
-
   /// 重置可见区间跟踪（列表内容变化后必须调用，否则去重会跳过应有的加载）
   void _resetVisibleRangeTracking() {
-    _lastRangeStart = -1;
-    _lastRangeEnd = -1;
-    _lastFolderKeySet = false;
-    _lastFolderKey = null;
+    _thumbnailScheduler.resetTracking();
   }
 
   /// 计算可见区间并请求缩略图
-  ///
-  /// 关键：区间索引必须基于**网格实际渲染的列表**（[getVideosInFolder]），
-  /// 否则选中文件夹时索引会与全量列表错位，导致加载到错误的视频缩略图。
   void _loadThumbnailsForVisibleRange() {
-    if (!mounted) { return; }
-    final provider = context.read<VideoListProvider>();
-    final folderProvider = context.read<FolderProvider>();
-    final selectedFolder = folderProvider.selectedFolder;
-    final videos = provider.getVideosInFolder(selectedFolder);
-    if (videos.isEmpty) { return; }
-
-    final viewportHeight = _scrollController.position.viewportDimension;
-    final mode = provider.viewMode;
-    final range = mode == VideoViewMode.grid
-        ? GridGeometry.visibleRange(
-            viewportWidth: MediaQuery.of(context).size.width,
-            scrollOffset: _scrollController.offset,
-            viewportHeight: viewportHeight,
-            itemCount: videos.length,
-            preloadRows: _preloadRows,
-          )
-        : GridGeometry.visibleRangeForList(
-            scrollOffset: _scrollController.offset,
-            viewportHeight: viewportHeight,
-            itemCount: videos.length,
-          );
-    if (range.first >= range.last) { return; }
-
-    // 区间、筛选条件与视图模式均未变化：跳过重复请求
-    final rangeKey =
-        '${selectedFolder ?? ''}|${mode.name}|${provider.searchQuery}';
-    if (_lastFolderKeySet &&
-        _lastFolderKey == rangeKey &&
-        _lastRangeStart == range.first &&
-        _lastRangeEnd == range.last) {
-      return;
-    }
-    _lastFolderKeySet = true;
-    _lastFolderKey = rangeKey;
-    _lastRangeStart = range.first;
-    _lastRangeEnd = range.last;
-
-    unawaited(provider.loadVisibleThumbnails(videos, range.first, range.last));
+    _thumbnailScheduler.loadVisibleForContext(context);
   }
 
   Future<void> _initApp() async {
@@ -171,8 +114,7 @@ class _VideoListScreenState extends State<VideoListScreen> {
 
   @override
   void dispose() {
-    _scrollDebounce?.cancel();
-    _scrollController.removeListener(_onScroll);
+    _thumbnailScheduler.dispose();
     _scrollController.dispose();
     // 用缓存的引用，避免在 dispose 中查找已失活的祖先 Provider
     _videoProvider?.cancelThumbnailLoading();
@@ -288,10 +230,7 @@ class _VideoListScreenState extends State<VideoListScreen> {
           onSelect: (folderName) {
             folderProvider.selectFolder(folderName);
             // 切换筛选后列表内容变化，需重新计算可见区间缩略图
-            _resetVisibleRangeTracking();
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) { _loadThumbnailsForVisibleRange(); }
-            });
+            _reloadVisibleThumbnails();
           },
           onManage: () => ListActionsHandler.showFolderManagement(
               context, folderProvider),

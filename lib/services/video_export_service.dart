@@ -7,7 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../models/video_item.dart';
 import '../utils/export_file_naming.dart';
-import '../utils/file_utils.dart';
+import 'atomic_file_writer.dart';
 import 'crypto_service.dart';
 import 'path_provider_service.dart';
 
@@ -26,7 +26,6 @@ class VideoExportService {
     VideoItem video, {
     void Function(double progress)? onProgress,
   }) async {
-    String? tempPath;
     try {
       if (video.nameLocked) {
         debugPrint('[SnPlayer] VideoExportService: 文件名称尚未解锁，拒绝导出');
@@ -40,28 +39,21 @@ class VideoExportService {
       final preferredName =
           ExportFileNaming.sanitize(video.displayName, extension);
       final exportPath = await _pickAvailablePath(unlockDir, preferredName);
-      final tmpPath = FileUtils.buildTempSiblingPath(exportPath);
-      tempPath = tmpPath;
 
-      await CryptoService.decryptFile(
-        video.encPath,
-        tmpPath,
-        onProgress: onProgress,
+      await AtomicFileWriter.write(
+        targetPath: exportPath,
+        writeTemp: (tmpPath) => CryptoService.decryptFile(
+          video.encPath,
+          tmpPath,
+          onProgress: onProgress,
+        ),
+        // 解密期间若目标被占用，重新选一个序号名，绝不覆盖
+        resolveFinalPath: (_, __) =>
+            _pickAvailablePath(unlockDir, preferredName),
       );
-      // 解密期间若目标被占用，重新选一个序号名，绝不覆盖
-      final finalPath = await _pickAvailablePath(unlockDir, preferredName);
-      await File(tmpPath).rename(finalPath);
-      tempPath = null;
 
       return true;
     } catch (e) {
-      if (tempPath != null) {
-        try {
-          await File(tempPath).delete();
-        } catch (_) {
-          // 临时文件可能尚未创建
-        }
-      }
       debugPrint('[SnPlayer] VideoExportService.exportDecrypted: $e');
       return false;
     }

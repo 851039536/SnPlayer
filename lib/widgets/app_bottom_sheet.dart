@@ -23,17 +23,16 @@ class AppBottomSheet extends StatelessWidget {
   /// 弹窗内容
   final Widget child;
 
-  /// 最大高度占屏比
-  final double maxHeightFactor;
-
   const AppBottomSheet({
     super.key,
     this.title,
     this.leading,
     this.trailing,
     required this.child,
-    this.maxHeightFactor = 0.8,
   });
+
+  /// 最大高度占屏比
+  static const double _maxHeightFactor = 0.8;
 
   /// 统一弹出入口（isScrollControlled 让内容可超过半屏，再由外壳限制高度）
   ///
@@ -61,7 +60,7 @@ class AppBottomSheet extends StatelessWidget {
     return SafeArea(
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * maxHeightFactor,
+          maxHeight: MediaQuery.sizeOf(context).height * _maxHeightFactor,
         ),
         child: SingleChildScrollView(
           padding: const EdgeInsets.only(bottom: AppSpacing.spacing2),

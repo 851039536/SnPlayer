@@ -12,7 +12,7 @@ class AppDialog {
   AppDialog._();
 
   /// 危险操作按钮样式（删除/清空等不可撤销动作）
-  static ButtonStyle destructiveButtonStyle(ColorScheme colorScheme) {
+  static ButtonStyle _destructiveButtonStyle(ColorScheme colorScheme) {
     return FilledButton.styleFrom(
       backgroundColor: colorScheme.error,
       foregroundColor: colorScheme.onError,
@@ -120,7 +120,7 @@ class AppDialog {
           ),
           FilledButton(
             style: destructive
-                ? destructiveButtonStyle(Theme.of(ctx).colorScheme)
+                ? _destructiveButtonStyle(Theme.of(ctx).colorScheme)
                 : null,
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(confirmText),

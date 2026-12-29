@@ -1,31 +1,32 @@
-// lib/providers/video_list_provider.dart — 视频列表状态门面（列表/筛选/处理状态，导入导出与缩略图委托协作对象）
+// lib/providers/video_list_provider.dart — 视频列表状态门面（列表/筛选/处理状态，加密操作与缩略图委托协作对象）
 
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../config/crypto.dart';
 import '../models/storage_stats.dart';
 import '../models/video_item.dart';
 import '../models/video_metadata.dart';
 import '../models/video_sort.dart';
+import '../services/path_provider_service.dart';
 import '../services/playback_cache_manager.dart';
 import '../services/playback_position_store.dart';
 import '../services/safe_delete_helper.dart';
 import '../services/storage_service.dart';
+import '../services/thumbnail_service.dart';
 import '../services/v3_access_cache.dart';
 import '../services/v3_file_service.dart';
-import '../services/video_export_service.dart';
-import '../services/video_file_picker.dart';
-import '../services/video_import_service.dart';
 import '../services/video_metadata_store.dart';
+import 'crypto_operations.dart';
 import 'crypto_progress_controller.dart';
 import 'thumbnail_loader.dart';
+import 'video_list_query.dart';
 
 /// 视频列表状态门面
 ///
-/// 保留列表状态、筛选缓存与处理状态；加密导入、解密导出、文件选择与
-/// 缩略图队列分别委托给服务/协作对象，对外公开 API 保持不变。
+/// 保留列表状态、筛选缓存与处理状态；加密导入/解密导出委托
+/// [CryptoOperations]，查询/筛选/排序缓存委托 [VideoListQuery]，缩略图队列
+/// 委托 [ThumbnailLoader]，对外公开 API 保持不变。
 class VideoListProvider extends ChangeNotifier {
   VideoListProvider() {
     _thumbnails.addListener(notifyListeners);
@@ -34,16 +35,14 @@ class VideoListProvider extends ChangeNotifier {
   List<VideoItem> _videos = [];
   final Map<String, String> _processingState = {}; // id -> status text
   final ThumbnailLoader _thumbnails = ThumbnailLoader();
+  final VideoListQuery _query = VideoListQuery();
 
-  /// 筛选结果缓存：folderName -> 该文件夹下的视频列表
-  ///
-  /// 避免每次 build 都 `.toList()` 产生新列表实例（会让 SliverGrid 每帧重建）。
-  /// key 用 [String?] 表示根目录（null）。
-  final Map<String?, List<VideoItem>> _folderCache = {};
-
-  /// 缓存版本号：[_videos] 或视频的 folderName 变化时自增，用于让 [_folderCache] 失效
-  int _folderCacheVersion = 0;
-  int _folderCacheBuiltVersion = -1;
+  late final CryptoOperations _cryptoOperations = CryptoOperations(
+    setProcessingState: _setProcessingState,
+    removeProcessingState: _removeProcessingState,
+    reloadVideos: loadVideos,
+    reloadThumbnails: loadThumbnails,
+  );
 
   /// 启动缓存清理是否已触发（仅首次 loadVideos 时执行一次）
   bool _startupCleanupDone = false;
@@ -54,31 +53,20 @@ class VideoListProvider extends ChangeNotifier {
   /// 当前排序规则（默认与扫描顺序一致：加密时间新→旧）
   VideoSortOption _sortOption = VideoSortOption.encryptedAtDesc;
 
-  /// 搜索关键词（已 trim），空串表示未搜索
-  String _searchQuery = '';
-
-  /// 关键词小写形式，避免每次过滤都重复转换
-  String _searchLower = '';
-
   // --- 公开 getters ---
 
   List<VideoItem> get videos => _videos;
   Map<String, String> get processingState => _processingState;
   VideoViewMode get viewMode => _viewMode;
   VideoSortOption get sortOption => _sortOption;
-  String get searchQuery => _searchQuery;
-  bool get isSearching => _searchQuery.isNotEmpty;
+  String get searchQuery => _query.searchQuery;
+  bool get isSearching => _query.isSearching;
 
   /// 设置搜索关键词（按显示名过滤，忽略大小写；空串清除搜索）
   void setSearchQuery(String query) {
-    final trimmed = query.trim();
-    if (trimmed == _searchQuery) {
-      return;
+    if (_query.setSearchQuery(query)) {
+      notifyListeners();
     }
-    _searchQuery = trimmed;
-    _searchLower = trimmed.toLowerCase();
-    _invalidateFolderCache();
-    notifyListeners();
   }
 
   /// 切换网格/列表视图
@@ -96,7 +84,7 @@ class VideoListProvider extends ChangeNotifier {
     }
     _sortOption = option;
     _applySort();
-    _invalidateFolderCache();
+    _query.invalidate();
     notifyListeners();
   }
 
@@ -117,17 +105,20 @@ class VideoListProvider extends ChangeNotifier {
     _videos = await StorageService.scanEncryptedVideos();
     // 扫描结果默认已按加密时间倒序，这里再按当前规则兜底一次
     _applySort();
-    _invalidateFolderCache();
+    _query.invalidate();
     notifyListeners();
   }
 
   /// 启动时的缓存清理（失败不影响主流程）
   ///
-  /// 延迟 5 秒执行，避免与首屏扫描/缩略图批量加载竞争 IO
+  /// 延迟 5 秒执行，避免与首屏扫描/缩略图批量加载竞争 IO。
+  /// 编排在此层完成：播放缓存清理 + 缩略图缓存过期清理。
   Future<void> _runStartupCacheCleanup() async {
     try {
       await Future.delayed(const Duration(seconds: 5));
-      await PlaybackCacheManager.performStartupCleanup();
+      await PlaybackCacheManager.cleanupPlayCache();
+      final thumbCacheDir = await PathProviderService.getThumbCacheDir();
+      await ThumbnailService.cleanupExpiredCache(thumbCacheDir);
     } catch (e) {
       debugPrint('[SnPlayer] VideoListProvider: 启动缓存清理失败: $e');
     }
@@ -135,49 +126,21 @@ class VideoListProvider extends ChangeNotifier {
 
   /// 获取指定文件夹下（且匹配搜索关键词）的视频
   ///
-  /// 结果按文件夹缓存，仅在 [_videos]、文件夹归属或搜索关键词变化后重建，
+  /// 结果按文件夹缓存，仅在列表内容、文件夹归属或搜索关键词变化后重建，
   /// 保证同一筛选条件下返回**同一列表实例**（SliverGrid 据此避免无谓重建）。
   List<VideoItem> getVideosInFolder(String? folderName) {
-    if (_folderCacheBuiltVersion != _folderCacheVersion) {
-      _folderCache.clear();
-      _folderCacheBuiltVersion = _folderCacheVersion;
-    }
-
-    // 无搜索且为根目录：直接复用原列表，避免无谓复制
-    if (_searchLower.isEmpty && folderName == null) {
-      return _videos;
-    }
-
-    final cached = _folderCache[folderName];
-    if (cached != null) {
-      return cached;
-    }
-
-    final filtered = _videos.where((v) {
-      if (folderName != null && v.folderName != folderName) {
-        return false;
-      }
-      return _searchLower.isEmpty ||
-          v.displayName.toLowerCase().contains(_searchLower);
-    }).toList();
-    _folderCache[folderName] = filtered;
-    return filtered;
-  }
-
-  /// 让筛选缓存失效（列表内容或视频归属变化后必须调用）
-  void _invalidateFolderCache() {
-    _folderCacheVersion++;
+    return _query.filter(_videos, folderName);
   }
 
   /// 直接注入视频列表（仅供单元测试使用）
   @visibleForTesting
   void debugSetVideos(List<VideoItem> videos) {
     _videos = videos;
-    _invalidateFolderCache();
+    _query.invalidate();
   }
 
   /// 选择要加密的视频文件，返回路径列表（空列表 = 用户取消）
-  Future<List<String>> pickVideoFiles() => VideoFilePicker.pickVideos();
+  Future<List<String>> pickVideoFiles() => _cryptoOperations.pickVideoFiles();
 
   /// 批量加密视频文件，返回成功/失败计数
   ///
@@ -188,32 +151,13 @@ class VideoListProvider extends ChangeNotifier {
     String? targetFolder,
     String? password,
     CryptoProgressController? controller,
-  }) async {
-    final result = await VideoImportService.importVideos(
-      paths,
-      targetFolder: targetFolder,
-      password: password ?? defaultPassword,
-      onFileStart: ({
-        required String fileName,
-        required int current,
-        required int total,
-      }) {
-        controller?.nextFile(
-          fileName: fileName,
-          current: current,
-          total: total,
-        );
-      },
-      onProgress: (progress) => controller?.updateProgress(progress),
-    );
-
-    // 循环结束后只扫描一次
-    await loadVideos();
-    // 立即加载缩略图，让新添加的视频可见时就有封面
-    unawaited(loadThumbnails());
-
-    return result;
-  }
+  }) =>
+      _cryptoOperations.encryptVideos(
+        paths,
+        targetFolder: targetFolder,
+        password: password,
+        controller: controller,
+      );
 
   /// 解密视频到导出目录
   ///
@@ -221,28 +165,8 @@ class VideoListProvider extends ChangeNotifier {
   Future<bool> decryptAndExport(
     VideoItem video, {
     CryptoProgressController? controller,
-  }) async {
-    final videoId = video.id;
-    _setProcessingState(videoId, '正在解密...');
-
-    try {
-      final success = await VideoExportService.exportDecrypted(
-        video,
-        onProgress: (progress) {
-          controller?.updateProgress(progress);
-          _setProcessingState(
-              videoId, '解密中 ${(progress * 100).toStringAsFixed(0)}%');
-        },
-      );
-      if (!success) {
-        _setProcessingState(videoId, '解密失败');
-        await Future.delayed(const Duration(seconds: 3));
-      }
-      return success;
-    } finally {
-      _removeProcessingState(videoId);
-    }
-  }
+  }) =>
+      _cryptoOperations.decryptAndExport(video, controller: controller);
 
   /// 删除视频
   Future<bool> deleteVideo(VideoItem video) async {
@@ -255,7 +179,7 @@ class VideoListProvider extends ChangeNotifier {
       unawaited(PlaybackPositionStore.remove(video.id));
       unawaited(VideoMetadataStore.remove(video.id));
       _videos.removeWhere((v) => v.id == video.id);
-      _invalidateFolderCache();
+      _query.invalidate();
       notifyListeners();
     }
     return success;
@@ -268,7 +192,7 @@ class VideoListProvider extends ChangeNotifier {
       // 直接更新现有对象，避免全量重扫
       video.displayName = newName;
       // 搜索按显示名过滤，改名后筛选缓存必须失效
-      _invalidateFolderCache();
+      _query.invalidate();
       notifyListeners();
     }
     return success;
@@ -281,7 +205,7 @@ class VideoListProvider extends ChangeNotifier {
   Future<String?> unlockVideo(VideoItem video, String password) async {
     final error = await V3FileService.unlockVideo(video, password);
     if (error == null) {
-      _invalidateFolderCache();
+      _query.invalidate();
       notifyListeners();
     }
     return error;
@@ -293,7 +217,7 @@ class VideoListProvider extends ChangeNotifier {
     if (success) {
       video.folderName = targetFolder;
       // 归属变化影响筛选结果
-      _invalidateFolderCache();
+      _query.invalidate();
       notifyListeners();
     }
     return success;

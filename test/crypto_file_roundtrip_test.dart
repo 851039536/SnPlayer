@@ -12,6 +12,7 @@ import 'package:sn_player/services/crypto_isolate_runner.dart';
 import 'package:sn_player/services/crypto_service.dart';
 import 'package:sn_player/services/v3_access_cache.dart';
 import 'package:sn_player/services/v3_file_service.dart';
+import 'package:sn_player/services/v3_header_reader.dart';
 import 'package:sn_player/utils/crypto_utils.dart';
 import 'package:sn_player/utils/enc_v3_format.dart';
 
@@ -172,7 +173,7 @@ void main() {
     expect(video.encryptedAt, oldCreated);
 
     final v = vectors['default'] as Map<String, dynamic>;
-    final header = await V3FileService.readHeaderFromFile(f.path);
+    final header = await V3HeaderReader.readHeaderFromFile(f.path);
     final keys = EncV3Format.deriveKeys(
       v['password'] as String,
       header.salt,
@@ -186,7 +187,7 @@ void main() {
 
     // 再次改名写回槽 1 generation 4
     await V3FileService.renameDisplayName(video, '再次改名.mp4');
-    final second = await V3FileService.readHeaderFromFile(f.path);
+    final second = await V3HeaderReader.readHeaderFromFile(f.path);
     final metadata2 =
         EncV3Format.readMetadataFromHeader(second.bytes, keys.metadataKey);
     expect(metadata2!.displayName, '再次改名.mp4');

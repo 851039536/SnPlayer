@@ -2,6 +2,8 @@
 
 import 'package:flutter/foundation.dart';
 
+import '../utils/percent.dart';
+
 /// 加解密进度控制器
 ///
 /// 持有当前操作的标签/文件名/批量计数/进度值，供 CryptoProgressDialog 监听。
@@ -60,10 +62,9 @@ class CryptoProgressController extends ChangeNotifier {
 
   /// 更新进度值（整数百分比变化才通知）
   void updateProgress(double value) {
-    final oldPercent = _progress == null ? -1 : (_progress! * 100).floor();
-    final newPercent = (value * 100).floor();
+    final changed = PercentFormat.changedAtIntegerPercent(_progress, value);
     _progress = value;
-    if (newPercent != oldPercent) {
+    if (changed) {
       notifyListeners();
     }
   }

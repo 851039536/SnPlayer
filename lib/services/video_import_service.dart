@@ -9,7 +9,7 @@ import '../config/crypto.dart';
 import '../utils/crypto_utils.dart';
 import '../utils/enc_v3_format.dart';
 import '../utils/encrypted_file_naming.dart';
-import '../utils/file_utils.dart';
+import 'atomic_file_writer.dart';
 import 'crypto_service.dart';
 import 'storage_service.dart';
 import 'thumbnail_service.dart';
@@ -48,7 +48,6 @@ class VideoImportService {
         total: paths.length,
       );
 
-      String? tempPath;
       try {
         final folderName = targetFolder ?? '';
         String? encPath;
@@ -70,22 +69,23 @@ class VideoImportService {
         }
 
         final thumbPath = StorageService.buildThumbPath(encPath);
-        final tmpPath = FileUtils.buildTempSiblingPath(encPath);
-        tempPath = tmpPath;
-
-        await CryptoService.encryptFile(
-          path,
-          tmpPath,
-          displayName: baseName,
-          password: password,
-          fileId: fileId,
-          onProgress: onProgress,
+        await AtomicFileWriter.write(
+          targetPath: encPath,
+          writeTemp: (tmpPath) => CryptoService.encryptFile(
+            path,
+            tmpPath,
+            displayName: baseName,
+            password: password,
+            fileId: fileId,
+            onProgress: onProgress,
+          ),
+          resolveFinalPath: (tmpPath, targetPath) async {
+            if (await File(targetPath).exists()) {
+              throw FileSystemException('目标已存在，不覆盖已有文件', targetPath);
+            }
+            return targetPath;
+          },
         );
-        if (await File(encPath).exists()) {
-          throw FileSystemException('目标已存在，不覆盖已有文件', encPath);
-        }
-        await File(tmpPath).rename(encPath);
-        tempPath = null;
 
         // 缩略图源独立于 v3 视频格式（明文 JPEG），失败可后台重建
         final thumbResult =
@@ -96,23 +96,11 @@ class VideoImportService {
         }
         success++;
       } catch (e) {
-        if (tempPath != null) {
-          await _deleteTempOutputQuietly(tempPath);
-        }
         debugPrint('[SnPlayer] VideoImportService.importVideos: $e');
         failed++;
       }
     }
 
     return (success: success, failed: failed);
-  }
-
-  /// 静默删除失败留下的临时输出
-  static Future<void> _deleteTempOutputQuietly(String tempPath) async {
-    try {
-      await File(tempPath).delete();
-    } catch (_) {
-      // 临时文件可能尚未创建
-    }
   }
 }

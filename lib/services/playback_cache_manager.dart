@@ -1,31 +1,21 @@
-// lib/services/playback_cache_manager.dart — 播放磁盘缓存管理（完整性校验/路径生成/过期与 LRU 清理）
-
-import 'dart:io';
+// lib/services/playback_cache_manager.dart — 播放磁盘缓存清理策略（过期 / LRU 超量 / 孤儿临时文件 / 用户清空）
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
-import '../config/crypto.dart';
 import '../config/playback.dart';
 import '../utils/temp_file_names.dart';
+import 'directory_walker.dart';
 import 'path_provider_service.dart';
 import 'safe_delete_helper.dart';
-import 'thumbnail_service.dart';
 
-/// 播放磁盘缓存管理器
+/// 播放磁盘缓存清理策略
 ///
-/// 管理解密后视频文件的磁盘缓存，支持：
-/// - 缓存完整性校验（文件大小比对 + 文件头内容验证）
-/// - 缓存路径生成
-/// - 过期清理
-/// - 总量管理（LRU 淘汰）
+/// 读侧校验与命名见 [PlaybackCacheWriter]（缓存读/写单元）。
+/// 本类负责：过期清理（3 天）、LRU 总量淘汰（上限 500MB）、
+/// 孤儿临时文件回收（1 小时阈值）与用户主动清空。
 class PlaybackCacheManager {
-  /// 文件头校验读取字节数
-  ///
-  /// 任何有效视频文件的前 64 字节必然包含非零数据（文件签名 + 元数据）。
-  /// 全零头校验是防御性措施：拦截文件系统稀疏分配等异常产物
-  /// （历史上流式代理曾预分配磁盘文件，现已是纯内存实现，不再落盘）。
-  static const int _headerCheckSize = 64;
+  PlaybackCacheManager._();
 
   /// 孤儿临时文件回收阈值（1 小时）
   ///
@@ -38,86 +28,6 @@ class PlaybackCacheManager {
   /// 与 [_orphanTempMaxAge] 语义不同：护栏保护"正在写"的文件不被用户清理误删，
   /// 孤儿阈值判断"写入方已死"的残留；二者不可合并为同一数值。
   static const Duration userClearInFlightGuard = Duration(minutes: 2);
-
-  /// 检查缓存是否命中且完整
-  ///
-  /// 比对缓存文件大小与期望的解密大小（= encFileSize - 64），
-  /// 并通过文件头内容校验拦截全零脏缓存文件。
-  /// 大小匹配且内容有效则返回缓存文件路径，否则返回 null。
-  static Future<String?> getCachedFile(
-    String encPath,
-    String cacheDir,
-  ) async {
-    try {
-      final cacheFilePath = getCacheFilePath(encPath, cacheDir);
-      final cacheFile = File(cacheFilePath);
-
-      if (!await cacheFile.exists()) {
-        return null;
-      }
-
-      // 获取加密文件大小，计算期望的解密大小
-      final encFileSize = await File(encPath).length();
-      final expectedSize = encFileSize - headerSize;
-      final actualSize = await cacheFile.length();
-
-      if (actualSize != expectedSize) {
-        // 缓存不完整，删除并返回 null
-        debugPrint('[SnPlayer] PlaybackCacheManager: 缓存不完整 '
-            '(期望 $expectedSize B, 实际 $actualSize B)，删除缓存');
-        await SafeDeleteHelper.fastDelete(cacheFilePath);
-        return null;
-      }
-
-      // 文件头内容校验：拦截全零脏缓存（防御性措施，见 _headerCheckSize 说明）
-      if (!await _isValidCacheContent(cacheFilePath)) {
-        debugPrint('[SnPlayer] PlaybackCacheManager: 缓存内容无效（全零文件），删除缓存');
-        await SafeDeleteHelper.fastDelete(cacheFilePath);
-        return null;
-      }
-
-      // LRU touch：命中即刷新 mtime，使过期/淘汰基于"最近使用"而非"写入时间"，
-      // 否则天天播放的热门缓存也会在 3 天后被删、超量时被优先淘汰（LRU 变 FIFO）
-      try {
-        await cacheFile.setLastModified(DateTime.now());
-      } catch (_) {
-        // 忽略：touch 失败不影响缓存命中
-      }
-
-      debugPrint('[SnPlayer] PlaybackCacheManager: 缓存命中 $cacheFilePath');
-      return cacheFilePath;
-    } catch (e) {
-      debugPrint('[SnPlayer] PlaybackCacheManager.getCachedFile: $e');
-      return null;
-    }
-  }
-
-  /// 校验缓存文件头内容是否有效（非全零）
-  ///
-  /// 打开文件读取前 [_headerCheckSize] 字节，检查是否存在非零字节。
-  /// 全零文件说明内容未被填充，是脏缓存。
-  static Future<bool> _isValidCacheContent(String filePath) async {
-    final raf = await File(filePath).open(mode: FileMode.read);
-    try {
-      final header = Uint8List(_headerCheckSize);
-      final bytesRead = await raf.readInto(header, 0, _headerCheckSize);
-      if (bytesRead < _headerCheckSize) {
-        return false;
-      }
-      // 检查是否存在非零字节（有效视频文件必定有非零数据）
-      return header.any((b) => b != 0);
-    } finally {
-      await raf.close();
-    }
-  }
-
-  /// 生成缓存文件路径
-  ///
-  /// 命名规则与 [PlaybackCacheWriter.decryptToCache] 保持一致：`play_{文件名}.mp4`
-  static String getCacheFilePath(String encPath, String cacheDir) {
-    final fileName = p.basenameWithoutExtension(encPath);
-    return p.join(cacheDir, 'play_$fileName.mp4');
-  }
 
   /// 判断是否为正式播放缓存文件（play_*.mp4）
   ///
@@ -138,18 +48,11 @@ class PlaybackCacheManager {
     String cacheDir, {
     bool reapOrphans = false,
   }) async {
-    final dir = Directory(cacheDir);
     final files = <_CacheFileInfo>[];
-    if (!await dir.exists()) {
-      return files;
-    }
-
     final now = DateTime.now();
-    await for (final entity in dir.list()) {
-      if (entity is! File) {
-        continue;
-      }
-      try {
+    await forEachTopLevelFile(
+      cacheDir,
+      (entity) async {
         if (_isPlayCacheFile(entity.path)) {
           final stat = await entity.stat();
           files.add(_CacheFileInfo(
@@ -163,11 +66,9 @@ class PlaybackCacheManager {
             await SafeDeleteHelper.fastDelete(entity.path);
           }
         }
-      } catch (e) {
-        // 单文件异常（如被并发删除）不中断整个扫描
-        debugPrint('[SnPlayer] PlaybackCacheManager._listPlayCacheFiles: $e');
-      }
-    }
+      },
+      logTag: 'PlaybackCacheManager._listPlayCacheFiles',
+    );
     return files;
   }
 
@@ -245,22 +146,15 @@ class PlaybackCacheManager {
     return deleted;
   }
 
-  /// 执行完整的缓存清理（孤儿临时文件回收 + 过期 + 超量），单次目录遍历
-  static Future<void> _performCleanup(String cacheDir) async {
+  /// 执行完整的播放缓存清理（孤儿临时文件回收 + 过期 + 超量），单次目录遍历
+  ///
+  /// 启动清理编排在调用方（延迟执行以避免与首屏 IO 竞争），
+  /// 与缩略图过期清理一并由 `VideoListProvider._runStartupCacheCleanup` 触发。
+  static Future<void> cleanupPlayCache() async {
+    final cacheDir = await PathProviderService.getCacheDir();
     final files = await _listPlayCacheFiles(cacheDir, reapOrphans: true);
     await _deleteExpired(files);
     await _evictOversized(files);
-  }
-
-  /// 启动清理：播放缓存（过期 + 超量 + 孤儿）与缩略图磁盘缓存过期
-  ///
-  /// 调用方负责延迟执行，避免与首屏扫描竞争 IO。
-  static Future<void> performStartupCleanup() async {
-    final cacheDir = await PathProviderService.getCacheDir();
-    await _performCleanup(cacheDir);
-
-    final thumbCacheDir = await PathProviderService.getThumbCacheDir();
-    await ThumbnailService.cleanupExpiredCache(thumbCacheDir);
   }
 
   /// 用户主动清理全部缓存（播放缓存目录 + 缩略图磁盘缓存目录）
@@ -279,31 +173,21 @@ class PlaybackCacheManager {
 
   /// 删除目录下所有顶层文件（跳过在途护栏内的文件）
   static Future<int> _deleteAllWithInFlightGuard(String dirPath) async {
-    final dir = Directory(dirPath);
-    if (!await dir.exists()) {
-      return 0;
-    }
-
     final now = DateTime.now();
     int count = 0;
-    await for (final entity in dir.list()) {
-      if (entity is! File) {
-        continue;
-      }
-      try {
-        final stat = await entity.stat();
+    await forEachTopLevelFile(
+      dirPath,
+      (file) async {
+        final stat = await file.stat();
         if (now.difference(stat.modified) < userClearInFlightGuard) {
-          continue;
+          return;
         }
-        if (await SafeDeleteHelper.fastDelete(entity.path)) {
+        if (await SafeDeleteHelper.fastDelete(file.path)) {
           count++;
         }
-      } catch (e) {
-        // 单文件异常（如被并发删除）不中断整个清理
-        debugPrint(
-            '[SnPlayer] PlaybackCacheManager._deleteAllWithInFlightGuard: $e');
-      }
-    }
+      },
+      logTag: 'PlaybackCacheManager._deleteAllWithInFlightGuard',
+    );
     return count;
   }
 }

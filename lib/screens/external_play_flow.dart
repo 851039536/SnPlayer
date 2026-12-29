@@ -6,8 +6,10 @@ import '../models/playback_source.dart';
 import '../models/video_item.dart';
 import '../services/file_intent_gateway.dart';
 import '../services/playback_source_resolver.dart';
+import '../services/streaming/proxy_protocol.dart';
 import '../widgets/app_snack_bar.dart';
 import '../widgets/crypto_progress_dialog.dart';
+import 'file_intent_error_mapper.dart';
 
 /// 第三方播放流程
 ///
@@ -120,32 +122,23 @@ class ExternalPlayHandler {
     if (source.kind == PlaybackSourceKind.proxy) {
       return FileIntentGateway.openUrl(source.url!);
     }
-    return FileIntentGateway.openFile(source.filePath!);
+    final path = source.filePath!;
+    return FileIntentGateway.openFile(path, mime: mimeForPath(path) ?? 'video/*');
   }
 
   void _showMessage(BuildContext context, String message) {
-    if (!context.mounted) {
-      return;
-    }
-    AppSnackBar.show(context, message, isError: true);
+    AppSnackBar.showError(context, message);
   }
 
   /// 将原生错误码转为用户可读的错误提示
   String _errorMessage(String code, String? message) {
-    switch (code) {
-      case 'NO_PLAYER':
-        return '没有找到可播放视频的应用，请安装 MX Player 或 VLC';
-      case 'FILE_NOT_FOUND':
-        return '解密文件不存在，请重试';
-      case 'SECURITY':
-        return '缺少文件访问权限，请在系统设置中开启「允许管理所有文件」';
-      case 'NO_PATH':
-        return '文件路径为空，请联系开发者';
-      default:
-        return message == null || message.isEmpty
-            ? '播放失败（$code）'
-            : '播放失败（$code）：$message';
+    final known = knownFileIntentError(code);
+    if (known != null) {
+      return known;
     }
+    return message == null || message.isEmpty
+        ? '播放失败（$code）'
+        : '播放失败（$code）：$message';
   }
 
   /// 停止流式解密代理（宿主页面 dispose 时调用）

@@ -14,7 +14,8 @@ import '../utils/enc_v3_format.dart';
 import '../utils/temp_file_names.dart';
 import 'crypto_isolate_runner.dart';
 import 'parallel_crypto_scheduler.dart';
-import 'v3_file_service.dart';
+import 'path_provider_service.dart';
+import 'v3_header_reader.dart';
 
 /// SN v3 加密文件加解密核心服务
 ///
@@ -66,9 +67,10 @@ class CryptoService {
         nonce: metadataNonce,
       );
       final headerBytes = Uint8List.fromList(header.bytes);
+      final slotOffset = metadataSlotOffsets[0];
       headerBytes.setRange(
-        headerCoreLength,
-        headerCoreLength + initial.slots.length,
+        slotOffset,
+        slotOffset + initial.slots.length,
         initial.slots,
       );
 
@@ -141,7 +143,7 @@ class CryptoService {
 
   /// 部分解密到临时文件（仅解密用于缩略图/元信息提取的前 N MB）
   ///
-  /// 临时文件命名 `thumb_partial_{videoId}.mp4`，与播放缓存 `play_*.mp4` 隔离。
+  /// 临时文件命名 `thumb_partial_{videoId}.<micros>.mp4`，与播放缓存 `play_*.mp4` 隔离。
   static Future<String> decryptToTempPartial(
     String encPath,
     String cacheDir,
@@ -175,6 +177,38 @@ class CryptoService {
     return tempPath;
   }
 
+  /// 部分解密到临时文件并托管其生命周期：回调结束后自动删除临时文件
+  ///
+  /// [action] 返回结果原样返回；抛异常时同样保证清理并向上传递。
+  static Future<T> withPartialDecryptTemp<T>(
+    String encPath,
+    String videoId,
+    Future<T> Function(String tempPath) action, {
+    int maxBytes = partialDecryptMaxBytes,
+    String? password,
+  }) async {
+    final cacheDir = await PathProviderService.getCacheDir();
+    String? tempPath;
+    try {
+      tempPath = await decryptToTempPartial(
+        encPath,
+        cacheDir,
+        videoId,
+        maxBytes: maxBytes,
+        password: password,
+      );
+      return await action(tempPath);
+    } finally {
+      if (tempPath != null) {
+        try {
+          await File(tempPath).delete();
+        } catch (_) {
+          // 临时文件可能已被并发流程清理，忽略
+        }
+      }
+    }
+  }
+
   /// 读取 v3 文件头并返回内容 IV、密钥与明文长度
   ///
   /// 供 [StreamingDecryptProxy] 初始化使用；自定义密码文件从本次运行内存缓存
@@ -183,8 +217,8 @@ class CryptoService {
     String encPath, {
     String? password,
   }) async {
-    final header = await V3FileService.readHeaderFromFile(encPath);
-    final keys = V3FileService.resolveKeys(header, password: password);
+    final header = await V3HeaderReader.readHeaderFromFile(encPath);
+    final keys = V3HeaderReader.resolveKeys(header, password: password);
     return EncryptedFileInfo(
       iv: Uint8List.fromList(header.iv),
       key: Uint8List.fromList(keys.contentKey),

@@ -34,6 +34,17 @@ class VideoFolder {
     required this.color,
   });
 
+  /// 显示名是否与 [folders] 中某文件夹重复（[excludeName] 用于排除自身）
+  static bool hasDuplicateDisplayName(
+    List<VideoFolder> folders,
+    String name, {
+    String? excludeName,
+  }) {
+    return folders.any(
+      (f) => f.name != excludeName && f.displayName == name,
+    );
+  }
+
   /// 从 JSON Map 创建
   factory VideoFolder.fromJson(Map<String, dynamic> json) {
     return VideoFolder(

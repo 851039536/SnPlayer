@@ -15,6 +15,7 @@ import '../widgets/crypto_progress_dialog.dart';
 import '../widgets/video_detail_sheet.dart';
 import '../widgets/video_dialogs.dart';
 import 'external_play_flow.dart';
+import 'file_intent_error_mapper.dart';
 import 'video_player_screen.dart';
 
 /// 视频卡片操作分发器
@@ -128,10 +129,7 @@ class VideoActionsHandler {
     VideoItem video,
     VideoListProvider provider,
   ) async {
-    if (!await _ensureUnlocked(context, video, provider)) {
-      return;
-    }
-    if (!context.mounted) {
+    if (!await _ensureUnlocked(context, video, provider) || !context.mounted) {
       return;
     }
     Navigator.push(
@@ -154,10 +152,7 @@ class VideoActionsHandler {
     VideoItem video,
     VideoListProvider provider,
   ) async {
-    if (!await _ensureUnlocked(context, video, provider)) {
-      return;
-    }
-    if (!context.mounted) {
+    if (!await _ensureUnlocked(context, video, provider) || !context.mounted) {
       return;
     }
     await _externalPlay.play(context, video);
@@ -169,10 +164,7 @@ class VideoActionsHandler {
     VideoItem video,
     VideoListProvider provider,
   ) async {
-    if (!await _ensureUnlocked(context, video, provider)) {
-      return;
-    }
-    if (!context.mounted) {
+    if (!await _ensureUnlocked(context, video, provider) || !context.mounted) {
       return;
     }
     final confirmed =
@@ -191,8 +183,22 @@ class VideoActionsHandler {
     );
 
     if (context.mounted) {
-      AppSnackBar.show(context, success ? '导出成功' : '导出失败', isError: !success);
+      _showOutcome(context, success, '导出成功', '导出失败');
     }
+  }
+
+  /// 成功/失败结果 SnackBar（页面已销毁时静默跳过）
+  void _showOutcome(
+    BuildContext context,
+    bool success,
+    String successMessage,
+    String failureMessage,
+  ) {
+    if (!context.mounted) {
+      return;
+    }
+    AppSnackBar.show(context, success ? successMessage : failureMessage,
+        isError: !success);
   }
 
   Future<void> _renameVideo(
@@ -200,10 +206,7 @@ class VideoActionsHandler {
     VideoItem video,
     VideoListProvider provider,
   ) async {
-    if (!await _ensureUnlocked(context, video, provider)) {
-      return;
-    }
-    if (!context.mounted) {
+    if (!await _ensureUnlocked(context, video, provider) || !context.mounted) {
       return;
     }
     final newName =
@@ -254,11 +257,7 @@ class VideoActionsHandler {
       debugPrint(
           '[SnPlayer] VideoActionsHandler._openStoragePath: code=${e.code}, msg=${e.message}');
       if (context.mounted) {
-        final msg = switch (e.code) {
-          'NO_FILE_MANAGER' => '未找到文件管理器',
-          'FOLDER_NOT_FOUND' => '文件夹不存在',
-          _ => '打开失败',
-        };
+        final msg = knownFileIntentError(e.code) ?? '打开失败';
         AppSnackBar.show(context, msg, isError: true);
       }
     } catch (e) {
@@ -277,8 +276,7 @@ class VideoActionsHandler {
     if (confirmed == true) {
       final success = await provider.deleteVideo(video);
       if (context.mounted) {
-        AppSnackBar.show(context, success ? '已安全删除' : '删除失败',
-            isError: !success);
+        _showOutcome(context, success, '已安全删除', '删除失败');
       }
     }
   }

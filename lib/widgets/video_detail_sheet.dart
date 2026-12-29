@@ -7,6 +7,7 @@ import '../theme/app_colors.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
+import '../utils/file_utils.dart';
 import 'app_bottom_sheet.dart';
 
 /// 视频详细信息底部弹窗
@@ -21,11 +22,7 @@ class VideoDetailSheet {
     final folderLabel = video.folderName ?? '根目录';
 
     // 格式化日期
-    final dt = video.encryptedAt;
-    final dateStr =
-        '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} '
-        '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}:'
-        '${dt.second.toString().padLeft(2, '0')}';
+    final dateStr = FileUtils.formatDateTime(video.encryptedAt);
 
     AppBottomSheet.show<void>(
       context,

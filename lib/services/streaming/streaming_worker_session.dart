@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../config/playback.dart';
 import '../streaming_decrypt_worker.dart';
+import 'isolate_protocol.dart';
 import 'streaming_block_cache.dart';
 
 /// 流式解密 worker 会话
@@ -52,10 +53,10 @@ class StreamingWorkerSession {
     _workerSendPort = await workerReceivePort.first as SendPort;
 
     _workerSendPort!.send({
-      'type': 'init',
-      'key': key,
-      'iv': iv,
-      'encPath': encPath,
+      IsolateProtocol.type: IsolateProtocol.init,
+      IsolateProtocol.key: key,
+      IsolateProtocol.iv: iv,
+      IsolateProtocol.encPath: encPath,
     });
   }
 
@@ -150,37 +151,36 @@ class StreamingWorkerSession {
     final requestId = _nextRequestId++;
 
     _workerSendPort!.send({
-      'type': 'decrypt_range',
-      'requestId': requestId,
-      'rangeStart': currentPos,
-      'contentLength': remaining,
-      'replyPort': replyPort.sendPort,
+      IsolateProtocol.type: IsolateProtocol.decryptRange,
+      IsolateProtocol.requestId: requestId,
+      IsolateProtocol.rangeStart: currentPos,
+      IsolateProtocol.contentLength: remaining,
+      IsolateProtocol.replyPort: replyPort.sendPort,
     });
 
     try {
       await for (final event in replyPort) {
         if (_stopped) {
-          _workerSendPort?.send({'type': 'cancel', 'requestId': requestId});
-          ackPort?.send('ack');
+          _cancelWorkerRequest(requestId, ackPort);
           return false;
         }
 
         if (event is! Map) {
           continue;
         }
-        final type = event['type'] as String?;
+        final type = event[IsolateProtocol.type] as String?;
 
-        if (type == 'block') {
-          final data = event['data'] as Uint8List;
+        if (type == IsolateProtocol.block) {
+          final data = event[IsolateProtocol.data] as Uint8List;
 
           // 缓存 ackPort（第一块附带）
-          if (event['ackPort'] != null) {
-            ackPort = event['ackPort'] as SendPort;
+          if (event[IsolateProtocol.ackPort] != null) {
+            ackPort = event[IsolateProtocol.ackPort] as SendPort;
           }
 
           // 更新内存块缓存（仅整块）
-          if (event['isFullBlock'] == true) {
-            final blockIndex = event['blockIndex'] as int;
+          if (event[IsolateProtocol.isFullBlock] == true) {
+            final blockIndex = event[IsolateProtocol.blockIndex] as int;
             _blockCache.put(blockIndex, data);
           }
 
@@ -189,19 +189,19 @@ class StreamingWorkerSession {
             await response.flush();
           } catch (e) {
             // 连接已断开（播放器 seek/stop），取消此 requestId 对应的 worker 任务
-            _workerSendPort?.send({'type': 'cancel', 'requestId': requestId});
-            ackPort?.send('ack'); // 唤醒可能在等 ack 的 worker
+            _cancelWorkerRequest(requestId, ackPort);
             return false;
           }
 
           // 发 ack，让 worker 继续下一块
-          ackPort?.send('ack');
-        } else if (type == 'done') {
+          ackPort?.send(IsolateProtocol.ack);
+        } else if (type == IsolateProtocol.done) {
           return true;
-        } else if (type == 'cancelled') {
+        } else if (type == IsolateProtocol.cancelled) {
           return false;
-        } else if (type == 'error') {
-          debugPrint('[SnPlayer] StreamingWorkerSession: worker 错误: ${event['message']}');
+        } else if (type == IsolateProtocol.error) {
+          debugPrint(
+              '[SnPlayer] StreamingWorkerSession: worker 错误: ${event[IsolateProtocol.message]}');
           return false;
         }
       }
@@ -211,5 +211,14 @@ class StreamingWorkerSession {
     }
 
     return false;
+  }
+
+  /// 取消指定请求并唤醒可能在等 ack 的 worker 任务（避免死锁）
+  void _cancelWorkerRequest(int requestId, SendPort? ackPort) {
+    _workerSendPort?.send({
+      IsolateProtocol.type: IsolateProtocol.cancel,
+      IsolateProtocol.requestId: requestId,
+    });
+    ackPort?.send(IsolateProtocol.ack);
   }
 }

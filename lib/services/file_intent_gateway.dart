@@ -25,8 +25,11 @@ class FileIntentGateway {
       MethodChannel('com.snplayer.sn_player/file');
 
   /// 用第三方应用打开文件
-  static Future<void> openFile(String path) =>
-      _invoke('openFile', {'path': path});
+  ///
+  /// [mime] 由调用方按扩展名从 `proxy_protocol.mimeForPath` 取得（单一映射来源），
+  /// 原生侧不再维护第二份 MIME 表；为空时原生回退 `video/*`。
+  static Future<void> openFile(String path, {String? mime}) =>
+      _invoke('openFile', {'path': path, if (mime != null) 'mime': mime});
 
   /// 用第三方应用打开 URL（流式解密代理地址）
   static Future<void> openUrl(String url) => _invoke('openUrl', {'url': url});

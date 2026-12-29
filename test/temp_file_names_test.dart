@@ -20,7 +20,10 @@ void main() {
       final gen = TempFileNames.thumbGen('/cache', 'v1');
       final partial = TempFileNames.thumbPartial('/cache', 'v2');
       expect(p.basename(gen), 'thumbgen_v1.mp4');
-      expect(p.basename(partial), 'thumb_partial_v2.mp4');
+      // thumbPartial 带微秒时间戳唯一名，避免并发部分解密互踩
+      expect(p.basename(partial), startsWith('thumb_partial_v2.'));
+      expect(p.basename(partial), endsWith('.mp4'));
+      expect(TempFileNames.isTempName(p.basename(partial)), isTrue);
     });
   });
 

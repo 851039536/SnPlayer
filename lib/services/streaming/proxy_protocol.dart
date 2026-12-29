@@ -10,12 +10,8 @@ class HttpByteRange {
   const HttpByteRange(this.start, this.end);
 }
 
-/// 根据 v3 文件头记录的媒体扩展名推断 MIME 类型
-///
-/// 不再从磁盘文件名推断：磁盘名是随机 `sn3_<hex>.enc`，承载扩展名的是文件头。
-String contentTypeForMediaExtension(String mediaExtension) {
-  final ext = mediaExtension.toLowerCase();
-
+/// 扩展名（不含点）→ MIME；未知返回 null（全仓唯一映射来源）
+String? mimeForExtension(String extension) {
   const mimeMap = {
     'mp4': 'video/mp4',
     'm4v': 'video/x-m4v',
@@ -33,8 +29,23 @@ String contentTypeForMediaExtension(String mediaExtension) {
     'mpeg': 'video/mpeg',
     'ogv': 'video/ogg',
   };
+  return mimeMap[extension.toLowerCase()];
+}
 
-  return mimeMap[ext] ?? 'application/octet-stream';
+/// 根据 v3 文件头记录的媒体扩展名推断 MIME 类型
+///
+/// 不再从磁盘文件名推断：磁盘名是随机 `sn3_<hex>.enc`，承载扩展名的是文件头。
+String contentTypeForMediaExtension(String mediaExtension) {
+  return mimeForExtension(mediaExtension) ?? 'application/octet-stream';
+}
+
+/// 按磁盘路径扩展名推断 MIME（未知返回 null）
+String? mimeForPath(String path) {
+  final dot = path.lastIndexOf('.');
+  if (dot < 0 || dot == path.length - 1) {
+    return null;
+  }
+  return mimeForExtension(path.substring(dot + 1));
 }
 
 /// 解析 HTTP Range 头（支持 `bytes=start-end`、`bytes=start-`、`bytes=-suffix`）
@@ -95,4 +106,13 @@ void writeCommonProxyHeaders(HttpResponse response, String contentType) {
   response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
   response.headers.set(HttpHeaders.connectionHeader, 'keep-alive');
   response.headers.set('X-SnPlayer', 'streaming-decrypt-proxy');
+}
+
+/// 忽略错误关闭 HTTP 响应（连接可能已断开或已 detach）
+Future<void> closeResponseQuietly(HttpResponse response) async {
+  try {
+    await response.close();
+  } catch (_) {
+    // 连接已断开或已 detach，忽略
+  }
 }

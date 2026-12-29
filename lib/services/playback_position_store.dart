@@ -1,14 +1,9 @@
 // lib/services/playback_position_store.dart — 播放位置持久化（断点续播，JSON 存于应用支持目录）
 
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-
-import 'package:flutter/foundation.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import '../config/storage.dart';
+import 'json_map_store.dart';
 
 /// 播放位置存储
 ///
@@ -26,11 +21,14 @@ class PlaybackPositionStore {
   static const int maxEntries = 200;
   static const Duration _maxAge = Duration(days: 60);
 
-  /// 内存缓存；null 表示尚未从磁盘加载
-  static Map<String, _PositionEntry>? _entries;
-
-  /// 串行化写盘，避免并发写损坏文件
-  static Future<void> _writeQueue = Future<void>.value();
+  static final JsonMapStore<_PositionEntry> _store =
+      JsonMapStore<_PositionEntry>(
+    fileName: playbackPositionsJsonFileName,
+    logTag: 'PlaybackPositionStore',
+    tryParse: _PositionEntry.tryParse,
+    serialize: (e) => e.toJson(),
+    prune: _prune,
+  );
 
   /// 位置是否值得续播（纯函数，便于单元测试）
   static bool isResumable(Duration position, Duration duration) {
@@ -45,7 +43,7 @@ class PlaybackPositionStore {
 
   /// 读取续播位置；无需续播时返回 null
   static Future<Duration?> load(String videoId) async {
-    final entries = await _load();
+    final entries = await _store.entries();
     final entry = entries[videoId];
     if (entry == null) {
       return null;
@@ -65,7 +63,7 @@ class PlaybackPositionStore {
     Duration position,
     Duration duration,
   ) async {
-    final entries = await _load();
+    final entries = await _store.entries();
     if (isResumable(position, duration)) {
       entries[videoId] = _PositionEntry(
         positionMs: position.inMilliseconds,
@@ -75,64 +73,16 @@ class PlaybackPositionStore {
     } else {
       entries.remove(videoId);
     }
-    await _scheduleWrite();
+    await _store.scheduleWrite();
   }
 
   /// 移除记录（用户选择从头播放，或视频已被删除）
   static Future<void> remove(String videoId) async {
-    final entries = await _load();
+    final entries = await _store.entries();
     if (entries.remove(videoId) == null) {
       return;
     }
-    await _scheduleWrite();
-  }
-
-  static Future<Map<String, _PositionEntry>> _load() async {
-    final cached = _entries;
-    if (cached != null) {
-      return cached;
-    }
-
-    final entries = <String, _PositionEntry>{};
-    try {
-      final file = await _file();
-      if (await file.exists()) {
-        final decoded = jsonDecode(await file.readAsString());
-        if (decoded is Map<String, dynamic>) {
-          for (final e in decoded.entries) {
-            final entry = _PositionEntry.tryParse(e.value);
-            if (entry != null) {
-              entries[e.key] = entry;
-            }
-          }
-        }
-      }
-    } catch (e) {
-      debugPrint('[SnPlayer] PlaybackPositionStore: 读取失败: $e');
-    }
-    _entries = entries;
-    return entries;
-  }
-
-  static Future<void> _scheduleWrite() {
-    _writeQueue = _writeQueue.then((_) => _write()).catchError((Object e) {
-      debugPrint('[SnPlayer] PlaybackPositionStore: 写入失败: $e');
-    });
-    return _writeQueue;
-  }
-
-  static Future<void> _write() async {
-    final entries = _entries;
-    if (entries == null) {
-      return;
-    }
-    _prune(entries);
-    final payload = <String, dynamic>{
-      for (final e in entries.entries) e.key: e.value.toJson(),
-    };
-    final file = await _file();
-    await file.parent.create(recursive: true);
-    await file.writeAsString(jsonEncode(payload), flush: true);
+    await _store.scheduleWrite();
   }
 
   static void _prune(Map<String, _PositionEntry> entries) {
@@ -147,11 +97,6 @@ class PlaybackPositionStore {
     for (final e in sorted.take(entries.length - maxEntries)) {
       entries.remove(e.key);
     }
-  }
-
-  static Future<File> _file() async {
-    final dir = await getApplicationSupportDirectory();
-    return File(p.join(dir.path, playbackPositionsJsonFileName));
   }
 }
 

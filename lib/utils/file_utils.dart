@@ -42,6 +42,21 @@ class FileUtils {
     return '$minutes:$seconds';
   }
 
+  /// 格式化日期时间为 `yyyy-MM-dd HH:mm:ss`（本地时区，展示用）
+  static String formatDateTime(DateTime dt) {
+    final date = '${dt.year}-${_two(dt.month)}-${_two(dt.day)}';
+    final time = '${_two(dt.hour)}:${_two(dt.minute)}:${_two(dt.second)}';
+    return '$date $time';
+  }
+
+  /// 格式化紧凑时间戳 `yyyyMMddHHmmss`（目录/文件名命名用）
+  static String formatCompactDateTime(DateTime dt) {
+    return '${dt.year}${_two(dt.month)}${_two(dt.day)}'
+        '${_two(dt.hour)}${_two(dt.minute)}${_two(dt.second)}';
+  }
+
+  static String _two(int value) => value.toString().padLeft(2, '0');
+
   /// 生成与目标文件同目录的临时文件名（微秒时间戳后缀）
   ///
   /// 供"先写临时文件、成功后原子 rename"的流程使用，避免半成品被误判。

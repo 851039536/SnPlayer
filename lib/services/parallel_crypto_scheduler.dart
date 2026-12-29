@@ -46,7 +46,7 @@ class ParallelCryptoScheduler {
     // 计算分块数和每块边界（chunkSize 必须 16 字节对齐，末块吸收余数）
     final isolateCount = _getChunkCount(dataSize);
     final rawChunkSize = dataSize ~/ isolateCount;
-    final chunkSize = (rawChunkSize ~/ aesBlockSize) * aesBlockSize;
+    final chunkSize = CryptoUtils.alignDown(rawChunkSize);
 
     final opLabel = isEncrypt ? '并行加密' : '并行解密';
     debugPrint('[SnPlayer] $opLabel: 数据=${dataSize}B, 分$isolateCount块, '

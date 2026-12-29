@@ -33,9 +33,10 @@ class TempFileNames {
   static String thumbGen(String cacheDir, String videoId) =>
       p.join(cacheDir, '$thumbGenPrefix$videoId.mp4');
 
-  /// 元信息/缩略图部分解密临时文件路径
-  static String thumbPartial(String cacheDir, String videoId) =>
-      p.join(cacheDir, '$thumbPartialPrefix$videoId.mp4');
+  /// 元信息/缩略图部分解密临时文件路径（微秒时间戳避免并发互踩）
+  static String thumbPartial(String cacheDir, String videoId) => p.join(
+      cacheDir,
+      '$thumbPartialPrefix$videoId.${DateTime.now().microsecondsSinceEpoch}.mp4');
 
   static final RegExp _chunkPattern = RegExp(r'\.chunk_\d+\.tmp$');
 

@@ -15,9 +15,6 @@ class EncryptedFileNaming {
     return 'sn3_$fileIdHex$encExtension';
   }
 
-  /// `.enc` 文件名 → 视频 id（去掉扩展名；仅作兼容命名辅助，不用于显示名称）
-  static String idOf(String fileName) => _stripSuffix(fileName, encExtension);
-
   /// 加密视频路径 → 缩略图路径（仅替换结尾 `.enc`，其余路径原样返回）
   static String thumbPathFor(String encPath) {
     return _replaceSuffix(encPath, encExtension, thumbExtension);
@@ -32,13 +29,6 @@ class EncryptedFileNaming {
   ///
   /// replaceAll 会误替换文件名中间的同名子串
   /// （如 `my.encode_x.enc` 会被替换成两处），必须限定结尾匹配。
-  static String _stripSuffix(String name, String suffix) {
-    if (!name.endsWith(suffix)) {
-      return name;
-    }
-    return name.substring(0, name.length - suffix.length);
-  }
-
   static String _replaceSuffix(String path, String from, String to) {
     if (!path.endsWith(from)) {
       return path;

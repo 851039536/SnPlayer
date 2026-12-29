@@ -51,6 +51,9 @@ class CryptoUtils {
     return cipher;
   }
 
+  /// 向下对齐到 [aesBlockSize]（16 字节）块边界
+  static int alignDown(int offset) => (offset ~/ aesBlockSize) * aesBlockSize;
+
   /// 将 16 字节 IV 视为 big-endian 无符号 128 位整数，加上 [increment] 后返回新 IV
   ///
   /// [increment] 为块序号（byteOffset / 16），不是字节偏移量。

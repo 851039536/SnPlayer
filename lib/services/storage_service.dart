@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../models/storage_stats.dart';
 import '../models/video_item.dart';
 import '../utils/encrypted_file_naming.dart';
+import 'directory_walker.dart';
 import 'path_provider_service.dart';
 import 'v3_file_service.dart';
 import 'video_metadata_store.dart';
@@ -198,45 +199,39 @@ class StorageService {
 
   /// 统计目录顶层文件数量与总大小（非递归）
   static Future<({int count, int size})> _dirFileStats(String dirPath) async {
-    final dir = Directory(dirPath);
     int count = 0;
     int size = 0;
-    if (await dir.exists()) {
-      await for (final entity in dir.list()) {
-        if (entity is File) {
-          final stat = await entity.stat();
-          count++;
-          size += stat.size;
-        }
-      }
-    }
+    await forEachTopLevelFile(
+      dirPath,
+      (file) async {
+        final stat = await file.stat();
+        count++;
+        size += stat.size;
+      },
+      logTag: 'StorageService._dirFileStats',
+    );
     return (count: count, size: size);
   }
 
   /// 清理孤儿缩略图（没有对应 .enc 的 .tenc 文件）
   static Future<int> cleanOrphanThumbnails() async {
     final lockDir = await PathProviderService.getLockVideoDir();
-    final dir = Directory(lockDir);
-    if (!await dir.exists()) {
-      return 0;
-    }
-
     int deleted = 0;
-    await for (final entity in dir.list(recursive: true)) {
-      if (entity is File &&
-          entity.path.endsWith(EncryptedFileNaming.thumbExtension)) {
-        final encPath = EncryptedFileNaming.encPathForThumb(entity.path);
-        if (!await File(encPath).exists()) {
-          try {
-            await entity.delete();
-            deleted++;
-          } catch (e) {
-            // 单文件删除失败（占用/权限）不中断整个清理
-            debugPrint('[SnPlayer] StorageService.cleanOrphanThumbnails: $e');
-          }
+    await forEachTopLevelFile(
+      lockDir,
+      (file) async {
+        if (!file.path.endsWith(EncryptedFileNaming.thumbExtension)) {
+          return;
         }
-      }
-    }
+        final encPath = EncryptedFileNaming.encPathForThumb(file.path);
+        if (!await File(encPath).exists()) {
+          await file.delete();
+          deleted++;
+        }
+      },
+      recursive: true,
+      logTag: 'StorageService.cleanOrphanThumbnails',
+    );
     return deleted;
   }
 }

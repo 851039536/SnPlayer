@@ -10,6 +10,7 @@ import 'package:pointycastle/api.dart';
 import '../config/crypto.dart';
 import '../config/playback.dart';
 import '../utils/crypto_utils.dart';
+import 'streaming/isolate_protocol.dart';
 
 // 解密在独立 Isolate 执行，主线程事件循环零同步阻塞。
 // 主线程通过 SendPort 发送命令，worker 通过 replyPort 回传解密数据块。
@@ -48,36 +49,39 @@ void decryptWorkerEntry(SendPort mainPort) {
     if (message is! Map) {
       return;
     }
-    final type = message['type'] as String?;
+    final type = message[IsolateProtocol.type] as String?;
 
-    if (type == 'init') {
-      key = message['key'] as Uint8List;
-      iv = message['iv'] as Uint8List;
-      encPath = message['encPath'] as String;
+    if (type == IsolateProtocol.init) {
+      key = message[IsolateProtocol.key] as Uint8List;
+      iv = message[IsolateProtocol.iv] as Uint8List;
+      encPath = message[IsolateProtocol.encPath] as String;
       return;
     }
 
-    if (type == 'cancel') {
-      final rid = message['requestId'] as int;
+    if (type == IsolateProtocol.cancel) {
+      final rid = message[IsolateProtocol.requestId] as int;
       cancelledRequests.add(rid);
       // 唤醒可能卡在 await ackReceivePort.first 中的任务
-      requestAckPorts[rid]?.send('cancel-ack');
+      requestAckPorts[rid]?.send(IsolateProtocol.cancelAck);
       return;
     }
 
-    if (type == 'decrypt_range') {
+    if (type == IsolateProtocol.decryptRange) {
       if (key == null || iv == null || encPath == null) {
-        final replyPort = message['replyPort'] as SendPort;
-        replyPort.send({'type': 'error', 'message': 'worker not initialized'});
+        final replyPort = message[IsolateProtocol.replyPort] as SendPort;
+        replyPort.send({
+          IsolateProtocol.type: IsolateProtocol.error,
+          IsolateProtocol.message: 'worker not initialized',
+        });
         return;
       }
 
-      final requestId = message['requestId'] as int;
-      final replyPort = message['replyPort'] as SendPort;
+      final requestId = message[IsolateProtocol.requestId] as int;
+      final replyPort = message[IsolateProtocol.replyPort] as SendPort;
       try {
         await _decryptRangeInWorker(
-          message['rangeStart'] as int,
-          message['contentLength'] as int,
+          message[IsolateProtocol.rangeStart] as int,
+          message[IsolateProtocol.contentLength] as int,
           replyPort,
           key!,
           iv!,
@@ -87,7 +91,10 @@ void decryptWorkerEntry(SendPort mainPort) {
           requestAckPorts,
         );
       } catch (e) {
-        replyPort.send({'type': 'error', 'message': e.toString()});
+        replyPort.send({
+          IsolateProtocol.type: IsolateProtocol.error,
+          IsolateProtocol.message: e.toString(),
+        });
       } finally {
         // 清理：移除 ackPort 和取消标记，避免 Set/Map 无限增长
         requestAckPorts.remove(requestId);
@@ -149,7 +156,7 @@ Future<void> _decryptRangeInWorker(
 
     while (remaining > 0) {
       if (isCancelled()) {
-        replyPort.send({'type': 'cancelled'});
+        replyPort.send({IsolateProtocol.type: IsolateProtocol.cancelled});
         return;
       }
 
@@ -158,7 +165,7 @@ Future<void> _decryptRangeInWorker(
       final chunkLen =
           remaining < currentChunkLimit ? remaining : currentChunkLimit;
 
-      final alignedStart = (currentPos ~/ aesBlockSize) * aesBlockSize;
+      final alignedStart = CryptoUtils.alignDown(currentPos);
       final skipBytes = currentPos - alignedStart;
 
       // cipher 复用：连续块位置无需重建
@@ -194,7 +201,10 @@ Future<void> _decryptRangeInWorker(
       if (outputLen <= 0) {
         // 截断文件 + 非 16 字节对齐 seek 时，读到的数据可能不超过 skipBytes，
         // outputLen 为 0/负数；继续循环会使 remaining 反向增大导致死循环
-        replyPort.send({'type': 'error', 'message': '解密数据不足（文件可能已截断）'});
+        replyPort.send({
+          IsolateProtocol.type: IsolateProtocol.error,
+          IsolateProtocol.message: '解密数据不足（文件可能已截断）',
+        });
         return;
       }
 
@@ -210,15 +220,15 @@ Future<void> _decryptRangeInWorker(
           alignedStart % blockSize == 0;
 
       final blockMsg = <String, dynamic>{
-        'type': 'block',
-        'data': outputData,
-        'blockIndex': blockIndex,
-        'isFullBlock': isFullBlock,
+        IsolateProtocol.type: IsolateProtocol.block,
+        IsolateProtocol.data: outputData,
+        IsolateProtocol.blockIndex: blockIndex,
+        IsolateProtocol.isFullBlock: isFullBlock,
       };
 
       // 第一块附带 ackPort，主线程缓存后复用
       if (!ackPortSent) {
-        blockMsg['ackPort'] = ackReceivePort.sendPort;
+        blockMsg[IsolateProtocol.ackPort] = ackReceivePort.sendPort;
         ackPortSent = true;
       }
 
@@ -240,13 +250,13 @@ Future<void> _decryptRangeInWorker(
       // EOF 提前到来（文件被截断/修改）：已声明的 contentLength 未写满，
       // 发 done 会让主线程误判为完整写入并正常 close 响应
       replyPort.send({
-        'type': 'error',
-        'message': '文件提前结束，剩余 $remaining 字节未解密（文件可能已损坏）',
+        IsolateProtocol.type: IsolateProtocol.error,
+        IsolateProtocol.message: '文件提前结束，剩余 $remaining 字节未解密（文件可能已损坏）',
       });
       return;
     }
 
-    replyPort.send({'type': 'done'});
+    replyPort.send({IsolateProtocol.type: IsolateProtocol.done});
   } finally {
     await encFile.close();
     await ackIterator.cancel();

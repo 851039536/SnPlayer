@@ -11,13 +11,15 @@ class V3AccessEntry {
 
   final V3Keys keys;
 
-  V3Metadata metadata;
+  V3Metadata _metadata;
 
   V3AccessEntry({
     required this.salt,
     required this.keys,
-    required this.metadata,
-  });
+    required V3Metadata metadata,
+  }) : _metadata = metadata;
+
+  V3Metadata get metadata => _metadata;
 }
 
 /// 进程内解锁缓存
@@ -57,7 +59,7 @@ class V3AccessCache {
   static void updateMetadata(String fileIdHex, V3Metadata metadata) {
     final entry = _entries[fileIdHex];
     if (entry != null) {
-      entry.metadata = metadata;
+      entry._metadata = metadata;
     }
   }
 

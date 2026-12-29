@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 import '../config/storage.dart';
 import '../models/video_folder.dart';
 import '../utils/file_utils.dart';
+import 'atomic_file_writer.dart';
 import 'path_provider_service.dart';
 
 /// 文件夹元数据服务
@@ -72,23 +73,17 @@ class FolderMetadataService {
   ///
   /// 写临时文件后 rename 原子替换，防写入中途崩溃损坏元数据。
   static Future<bool> saveFolders(List<VideoFolder> folders) async {
-    File? tmpFile;
     try {
       final lockDir = await PathProviderService.getLockVideoDir();
       final file = File(p.join(lockDir, foldersJsonFileName));
-      tmpFile = File(FileUtils.buildTempSiblingPath(file.path));
       final jsonList = folders.map((f) => f.toJson()).toList();
-      await tmpFile.writeAsString(json.encode(jsonList), flush: true);
-      await tmpFile.rename(file.path);
+      await AtomicFileWriter.write(
+        targetPath: file.path,
+        writeTemp: (tmpPath) =>
+            File(tmpPath).writeAsString(json.encode(jsonList), flush: true),
+      );
       return true;
     } catch (e) {
-      try {
-        if (tmpFile != null && await tmpFile.exists()) {
-          await tmpFile.delete();
-        }
-      } catch (_) {
-        // 忽略：临时文件可能未创建，残留由后续写入覆盖/手动清理
-      }
       debugPrint('[SnPlayer] FolderMetadataService.saveFolders: $e');
       return false;
     }
@@ -122,7 +117,7 @@ class FolderMetadataService {
     return _runExclusive(() async {
       try {
         final now = DateTime.now();
-        final timestamp = _formatTimestamp(now);
+        final timestamp = FileUtils.formatCompactDateTime(now);
         final uuid = _generateShortUuid();
         final folderName = 'folder_${timestamp}_$uuid';
 
@@ -221,14 +216,6 @@ class FolderMetadataService {
         return DeleteFolderResult.saveFailed;
       }
     });
-  }
-
-  static String _formatTimestamp(DateTime dt) {
-    return '${dt.year}${dt.month.toString().padLeft(2, '0')}'
-        '${dt.day.toString().padLeft(2, '0')}'
-        '${dt.hour.toString().padLeft(2, '0')}'
-        '${dt.minute.toString().padLeft(2, '0')}'
-        '${dt.second.toString().padLeft(2, '0')}';
   }
 
   static String _generateShortUuid() {

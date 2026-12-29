@@ -1,6 +1,6 @@
 # CODEBUDDY.md This file provides guidance to CodeBuddy when working with code in this repository.
 
-> **当前格式已升级为 v3（版本 1.1.0）。** 视频文件不再是 v2 的 64 字节头：现在只有 4096 字节 `SNENC3` 头、两个 AES-256-GCM 名称槽和从偏移 4096 开始的 AES-256-CTR 内容流。默认密钥文件可自动读名称，自定义密码文件必须解锁后显示；修改显示名称只写另一个名称槽，不改变磁盘名或重加密视频。旧 v2 不再读取或写入。下方提及“64 字节头 / v2 保留区 / 原始名称_yyyyMMdd / 加密 .tenc”的段落是旧历史，不应作为当前实现依据；当前字节布局见 `docs/encrypted-file-format.md` 与 `lib/utils/enc_v3_format.dart`。
+> **当前格式为 v3（版本 1.1.0）。** 视频文件为 4096 字节 `SNENC3` 头、两个 AES-256-GCM 名称槽和从偏移 4096 开始的 AES-256-CTR 内容流。默认密钥文件可自动读名称，自定义密码文件必须解锁后显示；修改显示名称只写另一个名称槽，不改变磁盘名或重加密视频。旧 v2 不再读取或写入。字节布局见 `docs/encrypted-file-format.md` 与 `lib/utils/enc_v3_format.dart`。
 
 ## 常用命令
 
@@ -58,28 +58,23 @@ utils/            # 纯函数工具（文件工具、加密工具、颜色工具
 
 ### 加密核心（services/crypto_service.dart）
 
-加密算法：**AES-256-CTR + PBKDF2-HMAC-SHA256（10 次迭代）**
+加密算法：**AES-256-CTR（内容）+ AES-256-GCM（名称槽）+ PBKDF2-HMAC-SHA256（10 次迭代）**
 
-> **安全说明**：PBKDF2 迭代次数仅 10 次（非标准的 100,000+），因本项目使用固定密码而非用户密码，安全性靠密码本身强度而非 KDF 迭代。若改为用户自定义密码，应将 `pbkdf2Iterations` 提升至 100,000 以上。
+> **安全说明**：PBKDF2 迭代次数仅 10 次（非标准的 100,000+），安全性靠密钥本身强度而非 KDF 迭代。默认密钥为固定常量；若用户使用自定义密码，建议将 `pbkdf2Iterations` 提升至 100,000 以上（需与 snVideoEditor 同步）。
 
-文件格式（64 字节明文文件头）：
-
-```
-offset 0-15:   IV（16 字节，随机生成）
-offset 16-31:  Salt（16 字节，随机生成）
-offset 32:     版本号（v2 = 0x02）
-offset 33-63:  Reserved（31 字节，全零）
-offset 64+:    AES-256-CTR 密文
-```
+文件格式（v3，完整布局见 `docs/encrypted-file-format.md`）：
+- 固定 4096 字节头：magic `SNENC3\r\n`、版本 3、头长 4096、keyMode(0 默认/1 自定义)、明文长度、fileId(16B)、Salt(16B)、IV(16B)、媒体扩展名(32B)，以及偏移 512/2304 的两个 1792B 名称槽
+- 偏移 4096 起为原文件连续 AES-256-CTR 密文；计数器 = IV + floor(明文偏移 / 16)（大端 128 位）
+- PBKDF2 一次派生 64B：前 32B 为内容密钥，后 32B 为名称密钥；名称槽为 AES-256-GCM（AAD = 头前 512B + 槽序号 + generation + nonce），双槽交替写，取校验通过且 generation 最大者
+- 物理名 `sn3_<fileId 小写 hex>.enc`；显示名称与创建时间只在名称槽，改名只写另一槽，不重写视频密文
 
 关键设计：
-- `CryptoService` 使用 **Isolate** 在后台线程执行加解密，避免阻塞 UI。
-- 加密/解密均支持**多 Isolate 并行分块**，`encryptFile`/`decryptFile` 会根据文件大小自动选择路径：≥64MB 走并行（2-6 路），否则串行。并行分块调度器已拆分至 `parallel_crypto_scheduler.dart`（加/解密共用同一参数化调度流程，异步批量合并 + 复制总量校验）。并行路径曾存在文件头版本字节（偏移 32）被截断为 0x00 的 bug，根因是 `_writeBatchToOutput` 使用 `FileMode.write`（等同 `O_TRUNC`）重复打开输出文件，清空了已写入的 64 字节文件头。已于 2026-07-02 修复：改为在整个并行流程中复用同一 `RandomAccessFile` 句柄，由 `try/finally` 保证关闭。并行失败时会清理临时 chunk 文件和损坏的输出文件，进度回调单调递增避免多 chunk 交错跳变。
+- `CryptoService` 使用 **Isolate** 在后台线程执行加解密，避免阻塞 UI；≥64MB 自动走 2-6 路并行分块（`parallel_crypto_scheduler.dart`，加/解密共用同一参数化调度流程，异步批量合并 + 复制总量校验），否则串行。并行失败时清理临时 chunk 与损坏输出，进度回调单调递增。历史教训：并行路径曾因 `_writeBatchToOutput` 用 `FileMode.write`（等同 `O_TRUNC`）重复打开输出文件而清空已写入的文件头，现整个并行流程复用同一 `RandomAccessFile` 句柄（`try/finally` 关闭）。
 - 解密到播放缓存（`PlaybackCacheWriter.decryptToCache`）先写带微秒时间戳唯一名的 `.decrypting.tmp` 再原子 rename 到最终名，防止半成品被 `PlaybackCacheManager` 误判为有效缓存（TOCTOU）及并发解密同名互踩；rename 失败时若目标缓存大小等于期望解密大小则视为并发赢家已就位正常返回；rename 成功后触发写后容量清理（500MB LRU，豁免刚产出的文件）。
-- 加密导入（`encryptVideos`）与解密导出（`decryptAndExport`）先写带微秒时间戳的 `.tmp`，成功后原子 rename，失败/取消时清理，避免留下半成品。
-- 密钥派生结果使用 LRU 缓存（容量 100），避免重复 PBKDF2 计算。
+- 加密导入（`VideoImportService.importVideos`）与解密导出（`VideoExportService.exportDecrypted`）先写带微秒时间戳的 `.tmp`，成功后原子 rename，失败/取消时清理，避免留下半成品。
+- 自定义密码解锁结果缓存在 `V3AccessCache`（进程内 Map，按 fileId+Salt 匹配，仅本次运行，不落盘）；默认密钥文件每次按 10 次 PBKDF2 重新派生 64B，不缓存。
 - `crypto_isolate.dart` 是 Isolate Worker，在独立线程中执行 encrypt/decrypt 命令；全量/部分解密与并行分块共用同一双缓冲流式内核 `_streamProcess`（4MB 缓冲区，仅参数不同）。一次性命令的 Isolate 启动/握手/进度/超时/销毁脚手架统一在 `services/crypto_isolate_runner.dart`（`crypto_service` 与 `parallel_crypto_scheduler` 共用）。
-- `utils/crypto_utils.dart` 是纯 Dart 的密码学工具函数（含 64 字节文件头的统一解析/构建 `parseEncHeader`/`buildEncHeader`），不依赖 Flutter/Isolate，可跨平台使用。
+- `utils/crypto_utils.dart` 是纯 Dart 密码学工具（`generateRandomBytes`/`deriveKeyFromPassword`/`createCtrCipher`/`incrementCounter`）；v3 头与名称槽编解码纯函数在 `utils/enc_v3_format.dart`（类型在 `enc_v3_types.dart`），不依赖 Flutter/Isolate，可跨平台使用。
 
 配置分层：`config/crypto.dart` 只保留跨仓契约常量（头布局 / KDF / 计数器）；缓冲区与并行分块等实现调参见 `config/crypto_tuning.dart`（非契约，改后仍需 16 字节对齐回归）；缩略图、播放链路、存储删除的配置分别在 `config/media.dart`、`config/playback.dart`、`config/storage.dart`。
 
@@ -92,13 +87,14 @@ offset 64+:    AES-256-CTR 密文
 | APP SnPlayer | https://github.com/851039536/SnPlayer | `E:\demo\app\sn-player` |
 | 桌面端 snVideoEditor | https://github.com/851039536/snVideoEditor | `E:\demo\desktop\snVideoEditor` |
 
-共享契约（不得单方面修改）：
+共享契约（不得单方面修改，字节布局以 `docs/encrypted-file-format.md` 为准）：
 
-- 64B 文件头：`0~15` IV、`16~31` Salt、`32` 版本号 `0x02`、`33~63` 全零
-- PBKDF2-HMAC-SHA256，**10 次迭代**，派生 32B key
+- 4096B 文件头：magic `SNENC3\r\n`、版本 3、头长 4096、keyMode、明文长度、fileId、Salt、IV、媒体扩展名、偏移 512/2304 双 AES-GCM 名称槽
+- PBKDF2-HMAC-SHA256，**10 次迭代**，派生 **64B**（前 32B 内容密钥 + 后 32B 名称密钥）
 - 默认密码：`SN-Video-Editor-2026-Default-Key!`
-- AES-256-CTR，密文从偏移 64 开始；计数器 = IV + 字节偏移 / 16（大端）
+- AES-256-CTR，密文从偏移 4096 开始；计数器 = IV + floor(明文偏移 / 16)（大端 128 位）
 - 密文必须是连续 CTR 流，不允许插入分块头；并行处理必须 16 字节对齐
+- 名称槽为 AES-256-GCM（AAD = 头前 512B + 槽序号 + generation + nonce），双槽交替写、取 generation 最大者；物理名 `sn3_<fileId hex>.enc`
 
 联动要求：
 
@@ -112,7 +108,7 @@ offset 64+:    AES-256-CTR 密文
 
 - 桌面加密一个小文件 + 一个大文件（≥64MB），APP 能播放、拖动进度、导出；
 - APP 加密一个项目，桌面能解密并播放；
-- 确认生成文件头偏移 32 为 `0x02`，PBKDF2 为 10 次。
+- 确认头部 magic 为 `SNENC3\r\n`、版本 3、头长 4096，PBKDF2 为 10 次派生 64B。
 
 #### 变动感知与通知（强制）
 
@@ -144,7 +140,7 @@ offset 64+:    AES-256-CTR 密文
    - **连接断开处理**：提前终止时 `detachSocket().destroy()` 发 RST 重置 TCP，让播放器明确收到中断信号并发起新 Range 请求
 3. **全量解密回退** — 前两种方式不可用时，解密整个文件到 play_cache 缓存路径再播放，**产物保留为缓存**（二次播放阶段 1 直接命中），生命周期由过期/LRU 清理管理；解密期间播放页 loading 视图显示线性进度条 +「正在解密 xx%」。注：流式代理是纯内存解密（内存 LRU 块缓存），不落盘、不产生磁盘缓存
 
-缓存策略：`PlaybackCacheManager` 缓存最多保留 3 天，LRU 淘汰上限 500MB；缓存命中时 touch mtime（真 LRU 而非 FIFO）；除启动清理（延迟 5 秒避免与首屏竞争 IO）外，每次 `PlaybackCacheWriter.decryptToCache` 写入后也触发容量清理。清理过滤必须按 basename 双条件（`play_` 前缀 + `.mp4` 后缀）判定正式缓存——缓存目录名就叫 play_cache，对全路径 `contains('play_')` 恒为真会误伤临时文件；启动清理同时回收超过 1 小时的孤儿临时文件（.decrypting.tmp/.chunk_N.tmp/thumbgen_/thumb_partial_）。第三方播放的全量解密降级产物同样写入 play_cache（不再写公共 UnLockVideo 目录，避免明文残留与用户导出文件互踩）。用户可通过 `VideoListProvider.clearAllCache()` 手动清空全部缓存（播放 + 缩略图，跳过近 2 分钟内修改的在途文件；删除入口统一为 `PlaybackCacheManager.clearAllUserCache()`，与自动清理的 1 小时孤儿阈值语义不同）。启动清理统一入口为 `PlaybackCacheManager.performStartupCleanup()`（播放缓存 + 缩略图缓存）。
+缓存策略：`PlaybackCacheManager` 缓存最多保留 3 天，LRU 淘汰上限 500MB；缓存命中时 touch mtime（真 LRU 而非 FIFO）；除启动清理（延迟 5 秒避免与首屏竞争 IO）外，每次 `PlaybackCacheWriter.decryptToCache` 写入后也触发容量清理。清理过滤必须按 basename 双条件（`play_` 前缀 + `.mp4` 后缀）判定正式缓存——缓存目录名就叫 play_cache，对全路径 `contains('play_')` 恒为真会误伤临时文件；启动清理同时回收超过 1 小时的孤儿临时文件（.decrypting.tmp/.chunk_N.tmp/thumbgen_/thumb_partial_）。第三方播放的全量解密降级产物同样写入 play_cache（不再写公共 UnLockVideo 目录，避免明文残留与用户导出文件互踩）。用户可通过 `VideoListProvider.clearAllCache()` 手动清空全部缓存（播放 + 缩略图，跳过近 2 分钟内修改的在途文件；删除入口统一为 `PlaybackCacheManager.clearAllUserCache()`，与自动清理的 1 小时孤儿阈值语义不同）。启动清理在 `VideoListProvider._runStartupCacheCleanup` 编排（延迟 5 秒）：`PlaybackCacheManager.cleanupPlayCache()` + `ThumbnailService.cleanupExpiredCache()`。
 
 ### 加解密进度 UI
 
@@ -158,21 +154,22 @@ offset 64+:    AES-256-CTR 密文
 
 ### 存储与文件管理
 
-- **`StorageService`** — 管理加密视频目录（`MewTool/LockVideo/`）和解密导出目录（`MewTool/UnLockVideo/`），扫描 `.enc` 文件，统计存储使用量。支持视频移动/重命名、孤儿缩略图清理。文件夹元数据（`.folders.json` + 物理目录一致性）已拆分到 `FolderMetadataService`。加密文件命名契约（`原始名称_yyyyMMdd` 的生成/解析/重命名、`.enc↔.tenc` 后缀转换）统一在 `utils/encrypted_file_naming.dart`，禁止在业务层另写正则
-- **`PlaybackCacheManager`** — 播放磁盘缓存管理：缓存完整性校验（文件大小比对 + 64 字节文件头非零防御性验证）、命中 touch mtime（真 LRU）、单次目录遍历完成过期清理（3 天）+ LRU 总量淘汰（上限 500MB，支持 exemptPath 豁免）+ 孤儿临时文件回收（1 小时阈值），过滤按 basename 双条件判定
-- **`ThumbnailService`** — 生成缩略图（.tenc 加密格式），提取视频首帧，GIF 格式检测，磁盘缓存管理。后台通过部分解密（前 30MB）从加密视频生成缩略图，避免全量解密开销
-- **视频元信息（时长/分辨率）** — 生成缩略图时复用同一份部分解密临时文件顺带读取元信息（`services/video_metadata_service.dart` → 原生 `getVideoMetadata`），结果由 `services/video_metadata_store.dart` 持久化到应用支持目录的 `video_metadata.json`，扫描时回填到 `VideoItem`（`durationMs`/`videoWidth`/`videoHeight`）。缩略图已缓存但缺元信息的视频由 `ThumbnailLoader` 在缩略图队列之后串行补全；部分解密无法解析（moov 在尾部）的视频在应用内播放时由播放器 `onMetadata` 回调补全。卡片/列表行的时长角标与详情页的时长/分辨率随元信息就绪刷新
+- **`StorageService`** — 管理加密视频目录（`MewTool/LockVideo/`）和解密导出目录（`MewTool/UnLockVideo/`），扫描 `.enc` 文件，统计存储使用量。支持视频移动/重命名、孤儿缩略图清理。文件夹元数据（`.folders.json` + 物理目录一致性）已拆分到 `FolderMetadataService`。加密文件命名契约（v3 磁盘名 `sn3_<fileId>.enc` 生成、`.enc↔.tenc` 路径后缀转换）统一在 `utils/encrypted_file_naming.dart`；显示名称与创建时间只存在于文件头名称槽，不再从文件名解析 `原始名称_yyyyMMdd`
+- **`PlaybackCacheManager` / `PlaybackCacheWriter`** — 播放缓存清理策略与读/写单元：缓存路径/完整性校验（文件大小比对 = enc 大小 − headerSize，+ 前 64 字节非全零防御性验证）与原子写入在 `PlaybackCacheWriter`（命中 touch mtime 真 LRU / 并发赢家容忍 / 写后容量清理）；`PlaybackCacheManager` 负责单次目录遍历完成过期清理（3 天）+ LRU 总量淘汰（上限 500MB，支持 exemptPath 豁免）+ 孤儿临时文件回收（1 小时阈值）+ 用户清空，过滤按 basename 双条件判定
+- **`ThumbnailService`** — 生成缩略图（明文 JPEG 存于 `.tenc`；旧 v2 加密 `.tenc` 无法按 JPEG 读取时自动删除重建；GIF 格式检测），提取视频首帧，磁盘缓存管理。后台通过部分解密（前 30MB）从加密视频生成缩略图，避免全量解密开销；部分解密失败（moov 在尾部）回退全量解密
+- **视频元信息（时长/分辨率）** — 缩略图生成时在同一次部分解密中顺带读取元信息（`services/video_metadata_service.dart` → 原生 `getVideoMetadata`）；缩略图已缓存但缺元信息的视频由 `ThumbnailLoader` 在缩略图队列之后串行经 `MetadataBackfillLoader` 独立部分解密补全。结果由 `services/video_metadata_store.dart` 持久化到应用支持目录的 `video_metadata.json`，扫描时回填到 `VideoItem`（`durationMs`/`videoWidth`/`videoHeight`）。部分解密无法解析（moov 在尾部）的视频在应用内播放时由播放器 `onMetadata` 回调补全。卡片/列表行的时长角标与详情页的时长/分辨率随元信息就绪刷新
 - **`PathProviderService`** — 统一路径管理，提供 LockVideo / UnLockVideo / Cache / ThumbCache 四个目录的路径
 - **`SafeDeleteHelper`** — 安全删除：零覆写（1MB 块，append 模式打开避免 O_TRUNC 截断导致覆写失效）+ 指数退避重试（3s→6s→12s→24s→30s），另有快速删除模式（3 次简单重试）用于播放缓存临时文件
 
 ### Android 原生通信
 
-`MainActivity.kt` 通过 `MethodChannel("com.snplayer.sn_player/file")` 提供三个原生通道（Dart 侧唯一入口 `services/file_intent_gateway.dart`）：
+`MainActivity.kt` 通过 `MethodChannel("com.snplayer.sn_player/file")` 提供五个原生通道（Dart 侧唯一入口 `services/file_intent_gateway.dart`）：
 
 - **openFile** — 使用第三方播放器打开文件：FileProvider → `Uri.fromFile` fallback，精确 MIME 映射（10 种视频格式），`Intent.createChooser` 弹出播放器选择
 - **openUrl** — 用 `video/*` 意图打开流式解密代理地址
 - **openFolder** — 打开文件管理器到指定目录：三级降级策略（`file://` URI → SAF `content://` URI → `ACTION_OPEN_DOCUMENT_TREE` + `EXTRA_INITIAL_URI`）
 - **getVideoMetadata** — `MediaMetadataRetriever` 读取明文视频的时长/宽高（按旋转角归一竖屏宽高）；失败返回原生错误码，Dart 侧降级为 null
+- **writeFileRange** — 原生 `RandomAccessFile` 原地覆写指定字节范围（不截断、不追加，越界报错），用于名称槽写入，规避 Dart `FileMode.append` 在 POSIX 的 O_APPEND 语义
 
 权限模型：声明 `MANAGE_EXTERNAL_STORAGE` 用于完全文件访问，`file_paths.xml` 配置 FileProvider 共享路径。
 
@@ -193,7 +190,7 @@ Android 三级权限回退策略：
 | `app_spacing.dart` | 8 级间距（4/6/8/12/16/20/24/32px） |
 | `app_radius.dart` | 7 级圆角（4/6/8/12/16/20/24/9999px） |
 | `app_font_size.dart` | 5 级字号（12/14/16/18/20px） |
-| `app_duration.dart` | 动画时长（standard 120ms / slow 300ms） |
+| `app_duration.dart` | 动画时长（standard 120ms） |
 | `app_sizes.dart` | 图标和按钮尺寸 |
 | `app_theme.dart` | Indigo 蓝紫双主题（Material 3），Card 无阴影用 border 替代 |
 

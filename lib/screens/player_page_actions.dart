@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../utils/file_utils.dart';
+import '../widgets/app_snack_bar.dart';
 
 /// 播放页系统 UI 动作（全屏切换与退出恢复）
 class PlayerSystemUi {
@@ -41,16 +42,14 @@ class PlayerSystemUi {
 
 /// 显示断点续播提示；点击「从头开始」时回调 [onRestart]
 void showResumeSnackBar(BuildContext context, Duration saved, VoidCallback onRestart) {
-  final messenger = ScaffoldMessenger.of(context);
-  messenger.hideCurrentSnackBar();
-  messenger.showSnackBar(
-    SnackBar(
-      content: Text('已从 ${FileUtils.formatDuration(saved)} 继续播放'),
-      duration: const Duration(seconds: 4),
-      action: SnackBarAction(
-        label: '从头开始',
-        onPressed: onRestart,
-      ),
+  ScaffoldMessenger.of(context).hideCurrentSnackBar();
+  AppSnackBar.show(
+    context,
+    '已从 ${FileUtils.formatDuration(saved)} 继续播放',
+    duration: const Duration(seconds: 4),
+    action: SnackBarAction(
+      label: '从头开始',
+      onPressed: onRestart,
     ),
   );
 }

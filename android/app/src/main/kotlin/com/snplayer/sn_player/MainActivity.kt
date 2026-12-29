@@ -49,21 +49,8 @@ class MainActivity : FlutterActivity() {
                         uri = Uri.fromFile(file)
                     }
 
-                    val intent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, getMimeType(path))
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-
-                    // Check if any app can handle this intent
-                    if (packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) == null) {
-                        result.error("NO_PLAYER", "no video player installed", null)
-                        return@setMethodCallHandler
-                    }
-
-                    // Let user choose a player
-                    startActivity(Intent.createChooser(intent, "选择播放器"))
-                    result.success(true)
+                    val mime = call.argument<String>("mime") ?: "video/*"
+                    launchViewIntent(uri, mime, result)
                 } catch (e: Exception) {
                     result.error("OPEN_FAILED", e.message, null)
                 }
@@ -75,19 +62,7 @@ class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 try {
-                    val intent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(Uri.parse(url), "video/*")
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-
-                    if (packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) == null) {
-                        result.error("NO_PLAYER", "no video player installed", null)
-                        return@setMethodCallHandler
-                    }
-
-                    startActivity(Intent.createChooser(intent, "选择播放器"))
-                    result.success(true)
+                    launchViewIntent(Uri.parse(url), "video/*", result)
                 } catch (e: Exception) {
                     result.error("OPEN_FAILED", e.message, null)
                 }
@@ -316,22 +291,20 @@ class MainActivity : FlutterActivity() {
     }
 
     // ----------------------------------------------------------------
-    // MIME 类型映射
+    // 第三方播放器 intent（openFile / openUrl 共用）
     // ----------------------------------------------------------------
 
-    private fun getMimeType(path: String): String {
-        return when {
-            path.endsWith(".mp4", true) -> "video/mp4"
-            path.endsWith(".mkv", true) -> "video/x-matroska"
-            path.endsWith(".avi", true) -> "video/x-msvideo"
-            path.endsWith(".mov", true) -> "video/quicktime"
-            path.endsWith(".flv", true) -> "video/x-flv"
-            path.endsWith(".wmv", true) -> "video/x-ms-wmv"
-            path.endsWith(".webm", true) -> "video/webm"
-            path.endsWith(".m4v", true) -> "video/x-m4v"
-            path.endsWith(".3gp", true) -> "video/3gpp"
-            path.endsWith(".ts", true) -> "video/mp2t"
-            else -> "video/*"
+    private fun launchViewIntent(uri: Uri, mimeType: String, result: Result) {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mimeType)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        if (packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) == null) {
+            result.error("NO_PLAYER", "no video player installed", null)
+            return
+        }
+        startActivity(Intent.createChooser(intent, "选择播放器"))
+        result.success(true)
     }
 }

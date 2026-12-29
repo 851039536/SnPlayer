@@ -7,10 +7,12 @@ import 'package:flutter/foundation.dart';
 import '../config/media.dart';
 import '../models/video_item.dart';
 import '../services/path_provider_service.dart';
+import '../services/thumbnail_generator.dart';
 import '../services/thumbnail_service.dart';
 import '../services/video_metadata_store.dart';
 import '../utils/cancellable.dart';
 import 'metadata_backfill_loader.dart';
+import 'sequential_task_queue.dart';
 
 /// 缩略图加载器
 ///
@@ -21,10 +23,13 @@ class ThumbnailLoader extends ChangeNotifier {
 
   /// 后台缩略图生成队列
   final List<VideoItem> _missing = [];
-  bool _isBackgroundGenRunning = false;
 
   /// 后台任务链（缩略图生成 → 元信息补全），避免重复 loadAll 时并发解密同一视频
   Future<void>? _backgroundWork;
+
+  /// 最近一次 loadAll 的输入，供后台任务链完成后续臂处理新收集的 [_missing]
+  List<VideoItem> _pendingVideos = const [];
+  String? _pendingCacheDir;
 
   /// 正在解密中的缩略图 id 集合（可见区加载与后台队列共享）
   ///
@@ -35,6 +40,8 @@ class ThumbnailLoader extends ChangeNotifier {
   late final MetadataBackfillLoader _metadataBackfill = MetadataBackfillLoader(
     token: _token,
     isInFlight: _inFlight.contains,
+    beginInFlight: _inFlight.add,
+    endInFlight: _inFlight.remove,
     onChanged: _notify,
   );
 
@@ -103,23 +110,34 @@ class ThumbnailLoader extends ChangeNotifier {
   }
 
   void _ensureBackgroundWork(List<VideoItem> videos, String cacheDir) {
+    _pendingVideos = videos;
+    _pendingCacheDir = cacheDir;
     if (_backgroundWork != null) {
       return;
     }
-    _backgroundWork = _runBackgroundWork(videos, cacheDir).whenComplete(() {
+    _backgroundWork = _runBackgroundWork().whenComplete(() {
       _backgroundWork = null;
+      // 旧链运行期间可能又收集了新的缺失缩略图（快速切换文件夹/搜索），续臂处理
+      if (!_disposed && _missing.isNotEmpty) {
+        final pendingVideos = _pendingVideos;
+        final pendingCacheDir = _pendingCacheDir;
+        if (pendingCacheDir != null) {
+          _ensureBackgroundWork(pendingVideos, pendingCacheDir);
+        }
+      }
     });
     unawaited(_backgroundWork);
   }
 
-  Future<void> _runBackgroundWork(
-    List<VideoItem> videos,
-    String cacheDir,
-  ) async {
-    if (_missing.isNotEmpty) {
-      await _startBackgroundGeneration(cacheDir);
+  Future<void> _runBackgroundWork() async {
+    // 快照并清空队列：运行期间新收集的条目留给下一次续臂，避免被本轮清掉
+    final queue = List<VideoItem>.from(_missing);
+    _missing.clear();
+    final cacheDir = _pendingCacheDir;
+    if (queue.isNotEmpty && cacheDir != null) {
+      await _startBackgroundGeneration(queue, cacheDir);
     }
-    await _metadataBackfill.backfill(videos);
+    await _metadataBackfill.backfill(_pendingVideos);
   }
 
   /// 取消缩略图加载（含后台生成队列）
@@ -233,35 +251,28 @@ class ThumbnailLoader extends ChangeNotifier {
   /// 后台生成缺失的缩略图（不阻塞 UI）
   ///
   /// 在 [loadAll] 完成后自动调用；逐条处理队列，每条完成后立即通知 UI 刷新。
-  Future<void> _startBackgroundGeneration(String cacheDir) async {
-    if (_isBackgroundGenRunning) {
-      return;
-    }
-    _isBackgroundGenRunning = true;
-    final total = _missing.length;
-    debugPrint('[SnPlayer] ThumbnailLoader: 后台生成 $total 张缺失缩略图');
+  Future<void> _startBackgroundGeneration(
+    List<VideoItem> queue,
+    String cacheDir,
+  ) async {
+    debugPrint('[SnPlayer] ThumbnailLoader: 后台生成 ${queue.length} 张缺失缩略图');
     _notify();
 
-    final queue = List<VideoItem>.from(_missing);
-    int completedCount = 0;
-
-    try {
-      for (final video in queue) {
-        if (_token.isCancelled) {
-          break;
+    final completedCount = await runSequentialQueue<VideoItem>(
+      items: queue,
+      token: _token,
+      // 可见区加载可能已就绪或正在解密同一视频：跳过，避免重复重解密
+      shouldSkip: (video) =>
+          video.nameLocked ||
+          video.thumbCachePath != null ||
+          _inFlight.contains(video.id),
+      process: (video) async {
+        if (!_inFlight.add(video.id)) {
+          return false;
         }
-
-        // 可见区加载可能已就绪或正在解密同一视频：跳过，避免重复重解密
-        if (video.nameLocked ||
-            video.thumbCachePath != null ||
-            !_inFlight.add(video.id)) {
-          completedCount++;
-          continue;
-        }
-
         try {
           final outcome =
-              await ThumbnailService.generateThumbnailFromEncryptedPartial(
+              await ThumbnailGenerator.generateThumbnailFromEncryptedPartial(
             video.encPath,
             video.thumbPath,
             cacheDir,
@@ -271,24 +282,17 @@ class ThumbnailLoader extends ChangeNotifier {
           if (outcome.metadata != null) {
             await VideoMetadataStore.applyTo(video, outcome.metadata!);
           }
-        } catch (e) {
-          debugPrint('[SnPlayer] ThumbnailLoader: 后台缩略图生成异常 ${video.id}: $e');
         } finally {
           _inFlight.remove(video.id);
         }
+        return true;
+      },
+      onNotify: _notify,
+      logTag: 'ThumbnailLoader: 后台缩略图生成异常',
+    );
 
-        completedCount++;
-        _notify();
-
-        // 让出主线程给 UI 刷新
-        await Future.delayed(const Duration(milliseconds: 50));
-      }
-    } finally {
-      _missing.clear();
-      _isBackgroundGenRunning = false;
-      debugPrint(
-          '[SnPlayer] ThumbnailLoader: 后台缩略图生成队列完成（共 $completedCount 张）');
-      _notify();
-    }
+    debugPrint(
+        '[SnPlayer] ThumbnailLoader: 后台缩略图生成队列完成（共 $completedCount 张）');
+    _notify();
   }
 }

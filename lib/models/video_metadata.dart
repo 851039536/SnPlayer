@@ -11,4 +11,23 @@ class VideoMetadata {
     required this.width,
     required this.height,
   });
+
+  /// 校验并构建：字段类型不符或时长 <= 0 返回 null
+  static VideoMetadata? tryBuild({
+    required dynamic durationMs,
+    required dynamic width,
+    required dynamic height,
+  }) {
+    if (durationMs is! int || width is! int || height is! int) {
+      return null;
+    }
+    if (durationMs <= 0) {
+      return null;
+    }
+    return VideoMetadata(
+      duration: Duration(milliseconds: durationMs),
+      width: width,
+      height: height,
+    );
+  }
 }

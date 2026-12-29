@@ -14,12 +14,11 @@ class _FakeProxy extends StreamingDecryptProxy {
   bool stopped = false;
 
   @override
-  Future<int> start(String encPath) async {
+  Future<void> start(String encPath) async {
     if (failOnStart) {
       throw StateError('bind failed');
     }
     started = true;
-    return 1234;
   }
 
   @override

@@ -6,6 +6,7 @@ import '../providers/crypto_progress_controller.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
+import '../utils/percent.dart';
 
 /// 模态进度对话框
 ///
@@ -64,7 +65,7 @@ class CryptoProgressDialog extends StatelessWidget {
         builder: (context, _) {
           final progress = controller.progress;
           final percentText =
-              progress == null ? '' : '${(progress * 100).floor()}%';
+              progress == null ? '' : PercentFormat.label(progress);
           final countText = controller.total > 1
               ? '（${controller.current}/${controller.total}）'
               : '';

@@ -13,13 +13,25 @@ class AppSnackBar {
     BuildContext context,
     String message, {
     bool isError = false,
+    Duration? duration,
+    SnackBarAction? action,
   }) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
         backgroundColor:
             isError ? Theme.of(context).colorScheme.error : null,
+        duration: duration ?? const Duration(milliseconds: 4000),
+        action: action,
       ),
     );
+  }
+
+  /// 错误提示（页面已销毁时静默跳过）
+  static void showError(BuildContext context, String message) {
+    if (!context.mounted) {
+      return;
+    }
+    show(context, message, isError: true);
   }
 }
