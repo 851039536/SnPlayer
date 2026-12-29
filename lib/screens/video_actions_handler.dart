@@ -16,6 +16,7 @@ import '../widgets/video_detail_sheet.dart';
 import '../widgets/video_dialogs.dart';
 import 'file_intent_error_mapper.dart';
 import 'video_player_screen.dart';
+import 'video_tool_launcher.dart';
 
 /// 视频卡片操作分发器
 ///
@@ -56,6 +57,30 @@ class VideoActionsHandler {
         label: '解密导出',
         color: AppColors.successOf(context),
         onTap: () => _decryptVideo(context, video, videoProvider),
+      ),
+      // 裁剪
+      ActionSheetItem(
+        icon: Icons.content_cut_rounded,
+        label: '裁剪',
+        color: AppColors.brandOf(context),
+        onTap: () =>
+            VideoToolLauncher.openCrop(context, video, videoProvider),
+      ),
+      // 压缩
+      ActionSheetItem(
+        icon: Icons.compress_rounded,
+        label: '压缩',
+        color: AppColors.successOf(context),
+        onTap: () =>
+            VideoToolLauncher.openCompress(context, video, videoProvider),
+      ),
+      // 合并
+      ActionSheetItem(
+        icon: Icons.call_merge_rounded,
+        label: '合并',
+        color: AppColors.warningOf(context),
+        onTap: () =>
+            VideoToolLauncher.openMerge(context, video, videoProvider),
       ),
       // 重命名
       ActionSheetItem(

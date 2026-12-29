@@ -21,6 +21,7 @@ import 'crypto_operations.dart';
 import 'crypto_progress_controller.dart';
 import 'thumbnail_loader.dart';
 import 'video_list_query.dart';
+import 'video_tool_operations.dart';
 
 /// 视频列表状态门面
 ///
@@ -43,6 +44,16 @@ class VideoListProvider extends ChangeNotifier {
     reloadVideos: loadVideos,
     reloadThumbnails: loadThumbnails,
   );
+
+  late final VideoToolOperations _videoTools = VideoToolOperations(
+    setProcessingState: _setProcessingState,
+    removeProcessingState: _removeProcessingState,
+    reloadVideos: loadVideos,
+    reloadThumbnails: loadThumbnails,
+  );
+
+  /// 视频工具（裁剪/合并/压缩）操作门面
+  VideoToolOperations get videoTools => _videoTools;
 
   /// 启动缓存清理是否已触发（仅首次 loadVideos 时执行一次）
   bool _startupCleanupDone = false;

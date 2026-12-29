@@ -3,6 +3,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/video_metadata.dart';
+import '../models/video_tool_probe.dart';
 import 'crypto_service.dart';
 import 'file_intent_gateway.dart';
 
@@ -22,6 +23,12 @@ class VideoMetadataService {
       width: raw['width'],
       height: raw['height'],
     );
+  }
+
+  /// 读取明文视频的轨道信息（时长/宽高/旋转/有无音视频轨/码率），失败返回 null
+  static Future<VideoToolProbe?> probeFile(String plainPath) async {
+    final raw = await FileIntentGateway.getVideoToolProbe(plainPath);
+    return VideoToolProbe.fromMap(raw);
   }
 
   /// 从加密视频提取元信息（部分解密 → 原生读取 → 清理临时文件）

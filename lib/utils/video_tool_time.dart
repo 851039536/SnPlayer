@@ -1,0 +1,17 @@
+// lib/utils/video_tool_time.dart — 视频工具时间显示（m:ss.S 或 h:mm:ss.S，毫秒精度）
+
+/// 格式化为十分之一秒精度的时间文本（用于裁剪区间/片段列表显示）
+String formatVideoToolTime(int milliseconds) {
+  final totalTenths = (milliseconds < 0 ? 0 : milliseconds) ~/ 100;
+  final tenths = totalTenths % 10;
+  final totalSeconds = totalTenths ~/ 10;
+  final seconds = totalSeconds % 60;
+  final totalMinutes = totalSeconds ~/ 60;
+  final minutes = totalMinutes % 60;
+  final hours = totalMinutes ~/ 60;
+  final secondsText = seconds.toString().padLeft(2, '0');
+  if (hours > 0) {
+    return '$hours:${minutes.toString().padLeft(2, '0')}:$secondsText.$tenths';
+  }
+  return '$minutes:$secondsText.$tenths';
+}

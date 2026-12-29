@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.util.Rational
+import com.snplayer.sn_player.video.VideoToolProbe
+import com.snplayer.sn_player.video.VideoTransformController
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -23,11 +25,14 @@ class MainActivity : FlutterActivity() {
     private val REQUEST_OPEN_FOLDER = 1001
     private var pendingFolderResult: Result? = null
     private var methodChannel: MethodChannel? = null
+    private var videoTransformController: VideoTransformController? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel = channel
+        val transformController = VideoTransformController(this, channel)
+        videoTransformController = transformController
         channel.setMethodCallHandler { call, result ->
             if (call.method == "openFolder") {
                 val path = call.argument<String>("path")
@@ -79,10 +84,46 @@ class MainActivity : FlutterActivity() {
                 } catch (e: Exception) {
                     result.error("PIP_FAILED", e.message, null)
                 }
+            } else if (call.method == "startVideoTransform") {
+                val args = call.arguments as? Map<String, Any?>
+                if (args == null) {
+                    result.error("INVALID_ARGS", "arguments required", null)
+                    return@setMethodCallHandler
+                }
+                transformController.start(args, result)
+            } else if (call.method == "cancelVideoTransform") {
+                val taskId = call.argument<String>("taskId")
+                if (taskId == null) {
+                    result.error("INVALID_ARGS", "taskId required", null)
+                    return@setMethodCallHandler
+                }
+                transformController.cancel(taskId, result)
+            } else if (call.method == "getVideoToolProbe") {
+                val path = call.argument<String>("path")
+                if (path == null) {
+                    result.error("NO_PATH", "path is null", null)
+                    return@setMethodCallHandler
+                }
+                try {
+                    val file = File(path)
+                    if (!file.exists()) {
+                        result.error("FILE_NOT_FOUND", "file not found: $path", null)
+                        return@setMethodCallHandler
+                    }
+                    result.success(VideoToolProbe.probe(path))
+                } catch (e: Exception) {
+                    result.error("PROBE_FAILED", e.message, null)
+                }
             } else {
                 result.notImplemented()
             }
         }
+    }
+
+    override fun onDestroy() {
+        videoTransformController?.release()
+        videoTransformController = null
+        super.onDestroy()
     }
 
     override fun onPictureInPictureModeChanged(

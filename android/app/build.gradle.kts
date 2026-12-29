@@ -40,6 +40,13 @@ kotlin {
     }
 }
 
+dependencies {
+    // 与 video_player_android 2.13.0 的 exoplayerVersion 对齐；升级插件时需同步
+    val media3Version = "1.9.2"
+    implementation("androidx.media3:media3-transformer:$media3Version")
+    implementation("androidx.media3:media3-effect:$media3Version")
+}
+
 flutter {
     source = "../.."
 }

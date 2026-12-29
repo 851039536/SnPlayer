@@ -1,4 +1,4 @@
-// lib/services/file_intent_gateway.dart — 原生通道网关（打开目录/元信息/名称槽写入/画中画 的唯一 MethodChannel 入口）
+// lib/services/file_intent_gateway.dart — 原生通道网关（打开目录/元信息/名称槽/画中画/视频处理 的唯一 MethodChannel 入口）
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -23,6 +23,30 @@ class FileIntentGateway {
 
   static const MethodChannel _channel =
       MethodChannel('com.snplayer.sn_player/file');
+
+  static void Function(bool inPip)? _pipModeListener;
+  static void Function(String method, dynamic arguments)?
+      _videoTransformListener;
+  static bool _handlerInstalled = false;
+
+  static void _ensureHandler() {
+    if (_handlerInstalled) {
+      return;
+    }
+    _handlerInstalled = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'pipModeChanged') {
+        final args = call.arguments;
+        final inPip =
+            args is bool ? args : (args is Map && args['inPip'] == true);
+        _pipModeListener?.call(inPip);
+        return;
+      }
+      if (call.method.startsWith('videoTransform')) {
+        _videoTransformListener?.call(call.method, call.arguments);
+      }
+    });
+  }
 
   /// 打开文件管理器并定位到目录
   static Future<void> openFolder(String path) =>
@@ -51,6 +75,44 @@ class FileIntentGateway {
     }
   }
 
+  /// 读取视频工具所需的明文轨道信息（失败返回 null）
+  static Future<Map<String, dynamic>?> getVideoToolProbe(String path) async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'getVideoToolProbe',
+        {'path': path},
+      );
+      if (raw is! Map) {
+        return null;
+      }
+      return raw.map((k, v) => MapEntry(k.toString(), v));
+    } on PlatformException catch (e) {
+      debugPrint('[SnPlayer] FileIntentGateway.getVideoToolProbe: '
+          'code=${e.code}, msg=${e.message}');
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// 启动原生 Media3 视频转换任务
+  static Future<void> startVideoTransform(Map<String, dynamic> args) =>
+      _invoke('startVideoTransform', args);
+
+  /// 取消原生视频转换任务
+  static Future<void> cancelVideoTransform(String taskId) =>
+      _invoke('cancelVideoTransform', {'taskId': taskId});
+
+  /// 注册视频转换事件监听（进度/完成/失败/取消）
+  static void setVideoTransformListener(
+    void Function(String method, dynamic arguments)? listener,
+  ) {
+    _videoTransformListener = listener;
+    if (listener != null) {
+      _ensureHandler();
+    }
+  }
+
   static Future<void> _invoke(String method, Map<String, dynamic> args) async {
     try {
       await _channel.invokeMethod<void>(method, args);
@@ -59,24 +121,14 @@ class FileIntentGateway {
     }
   }
 
-
   /// 注册画中画模式变化监听（原生 onPictureInPictureModeChanged 回调）
   ///
-  /// 传 null 移除监听；与原生共用唯一 MethodChannel。
+  /// 传 null 移除监听；与视频工具事件共用唯一 MethodChannel 的统一分发器。
   static void setPipModeListener(void Function(bool inPip)? listener) {
-    if (listener == null) {
-      _channel.setMethodCallHandler(null);
-      return;
+    _pipModeListener = listener;
+    if (listener != null) {
+      _ensureHandler();
     }
-    _channel.setMethodCallHandler((call) async {
-      if (call.method != 'pipModeChanged') {
-        return;
-      }
-      final args = call.arguments;
-      final inPip =
-          args is bool ? args : (args is Map && args['inPip'] == true);
-      listener(inPip);
-    });
   }
 
   /// 进入系统画中画（Android PictureInPictureMode）

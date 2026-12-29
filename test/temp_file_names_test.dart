@@ -16,6 +16,17 @@ void main() {
       expect(TempFileNames.chunk('/tmp/out.mp4', 3), '/tmp/out.mp4.chunk_3.tmp');
     });
 
+    test('videoToolSource / videoToolOutput 位于缓存目录且带 videoId 隔离', () {
+      final source = TempFileNames.videoToolSource('/cache', 'v1', 'mov');
+      final output = TempFileNames.videoToolOutput('/cache');
+      expect(p.basename(source), startsWith('vtool_src_v1_'));
+      expect(p.basename(source), endsWith('.mov'));
+      expect(TempFileNames.isTempName(p.basename(source)), isTrue);
+      expect(p.basename(output), startsWith('vtool_out_'));
+      expect(p.basename(output), endsWith('.mp4'));
+      expect(TempFileNames.isTempName(p.basename(output)), isTrue);
+    });
+
     test('thumbGen / thumbPartial 与 play_ 缓存隔离', () {
       final gen = TempFileNames.thumbGen('/cache', 'v1');
       final partial = TempFileNames.thumbPartial('/cache', 'v2');
@@ -34,6 +45,8 @@ void main() {
       expect(TempFileNames.isTempName('out.mp4.chunk_12.tmp'), isTrue);
       expect(TempFileNames.isTempName('thumbgen_v1.mp4'), isTrue);
       expect(TempFileNames.isTempName('thumb_partial_v1.mp4'), isTrue);
+      expect(TempFileNames.isTempName('vtool_src_v1_1.mp4'), isTrue);
+      expect(TempFileNames.isTempName('vtool_out_1.mp4'), isTrue);
     });
 
     test('正式缓存与相似文件名不误判', () {

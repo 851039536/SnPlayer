@@ -21,6 +21,9 @@ class TempFileNames {
   /// 元信息/缩略图部分解密临时文件前缀
   static const String thumbPartialPrefix = 'thumb_partial_';
 
+  /// 视频工具临时文件前缀（解密源/处理输出，位于缓存目录，1 小时孤儿回收）
+  static const String videoToolPrefix = 'vtool_';
+
   /// 播放缓存解密临时文件路径（微秒时间戳避免并发解密互踩）
   static String decrypting(String cachePath) =>
       '$cachePath.${DateTime.now().microsecondsSinceEpoch}$decryptingSuffix';
@@ -28,6 +31,23 @@ class TempFileNames {
   /// 并行分块临时文件路径
   static String chunk(String outputPath, int index) =>
       '$outputPath.chunk_$index$chunkSuffix';
+
+  /// 视频工具解密源临时文件路径（保留源容器扩展名供原生解复用）
+  static String videoToolSource(
+    String cacheDir,
+    String videoId,
+    String extension,
+  ) {
+    final ext = extension.isEmpty ? 'mp4' : extension;
+    final micros = DateTime.now().microsecondsSinceEpoch;
+    return p.join(cacheDir, '${videoToolPrefix}src_${videoId}_$micros.$ext');
+  }
+
+  /// 视频工具处理输出临时文件路径（MP4）
+  static String videoToolOutput(String cacheDir) {
+    final micros = DateTime.now().microsecondsSinceEpoch;
+    return p.join(cacheDir, '${videoToolPrefix}out_$micros.mp4');
+  }
 
   /// 缩略图生成临时解密视频路径（与 `play_*.mp4` 隔离，避免截断正在播放的缓存）
   static String thumbGen(String cacheDir, String videoId) =>
@@ -45,6 +65,7 @@ class TempFileNames {
     return fileName.endsWith(decryptingSuffix) ||
         _chunkPattern.hasMatch(fileName) ||
         fileName.startsWith(thumbGenPrefix) ||
-        fileName.startsWith(thumbPartialPrefix);
+        fileName.startsWith(thumbPartialPrefix) ||
+        fileName.startsWith(videoToolPrefix);
   }
 }
