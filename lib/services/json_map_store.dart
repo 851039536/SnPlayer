@@ -29,7 +29,8 @@ class JsonMapStore<T> {
   final String logTag;
 
   Map<String, T>? _entries;
-  Future<void> _writeQueue = Future<void>.value();
+  Future<void>? _pendingWrite;
+  bool _writeRequested = false;
 
   JsonMapStore({
     required this.fileName,
@@ -67,12 +68,28 @@ class JsonMapStore<T> {
     return loaded;
   }
 
-  /// 入队一次写盘（串行执行，失败仅记录日志）
+  /// 请求写盘并合并待写
+  ///
+  /// 写盘进行中到达的多次请求不会各自排队重写，只标记待写；当前写完成后
+  /// 用最新内存状态补写一次，所有请求共享同一个完成 Future（失败仅记录日志）。
   Future<void> scheduleWrite() {
-    _writeQueue = _writeQueue.then((_) => _write()).catchError((Object e) {
-      debugPrint('[SnPlayer] $logTag: 写入失败: $e');
-    });
-    return _writeQueue;
+    _writeRequested = true;
+    return _pendingWrite ??= _drainWrites();
+  }
+
+  Future<void> _drainWrites() async {
+    try {
+      while (_writeRequested) {
+        _writeRequested = false;
+        try {
+          await _write();
+        } catch (e) {
+          debugPrint('[SnPlayer] $logTag: 写入失败: $e');
+        }
+      }
+    } finally {
+      _pendingWrite = null;
+    }
   }
 
   Future<void> _write() async {
