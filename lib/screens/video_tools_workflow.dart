@@ -18,6 +18,7 @@ import 'video_tool_ui.dart';
 
 /// 视频工具工作流状态与操作
 class VideoToolsWorkflow extends ChangeNotifier {
+  bool _disposed = false;
   VideoItem? _trimSource;
   int _durationMs = 0;
   int _trimStartMs = 0;
@@ -335,12 +336,20 @@ class VideoToolsWorkflow extends ChangeNotifier {
   }
 
   void addCompressVideos(List<VideoItem> videos) {
+    var overflow = false;
     for (final video in videos) {
-      if (!_compressItems.any((item) => item.id == video.id)) {
-        _compressItems.add(video);
+      if (_compressItems.any((item) => item.id == video.id)) {
+        continue;
       }
+      if (_compressItems.length >= VideoToolsConfig.compressMaxBatch) {
+        overflow = true;
+        break;
+      }
+      _compressItems.add(video);
     }
-    _compressError = null;
+    _compressError = overflow
+        ? '一次最多压缩 ${VideoToolsConfig.compressMaxBatch} 个视频，超出部分未添加。'
+        : null;
     notifyListeners();
   }
 
@@ -451,4 +460,17 @@ class VideoToolsWorkflow extends ChangeNotifier {
       notifyListeners();
     }
   }
+  @override
+  void notifyListeners() {
+    if (!_disposed) {
+      super.notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
 }

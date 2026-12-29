@@ -48,8 +48,8 @@ class _TrimRangeEditorState extends State<TrimRangeEditor> {
     super.initState();
     _startController = TextEditingController(text: _secondsText(widget.startMs));
     _endController = TextEditingController(text: _secondsText(widget.endMs));
-    _startFocus = FocusNode()..addListener(() => _onFocusChange(_startFocus, true));
-    _endFocus = FocusNode()..addListener(() => _onFocusChange(_endFocus, false));
+    _startFocus = FocusNode()..addListener(_onStartFocusChange);
+    _endFocus = FocusNode()..addListener(_onEndFocusChange);
   }
 
   @override
@@ -63,9 +63,15 @@ class _TrimRangeEditorState extends State<TrimRangeEditor> {
     }
   }
 
-  void _onFocusChange(FocusNode node, bool isStart) {
-    if (!node.hasFocus) {
-      _commit(isStart);
+  void _onStartFocusChange() {
+    if (!_startFocus.hasFocus) {
+      _commit(true);
+    }
+  }
+
+  void _onEndFocusChange() {
+    if (!_endFocus.hasFocus) {
+      _commit(false);
     }
   }
 
@@ -129,6 +135,8 @@ class _TrimRangeEditorState extends State<TrimRangeEditor> {
 
   @override
   void dispose() {
+    _startFocus.removeListener(_onStartFocusChange);
+    _endFocus.removeListener(_onEndFocusChange);
     _startFocus.dispose();
     _endFocus.dispose();
     _startController.dispose();

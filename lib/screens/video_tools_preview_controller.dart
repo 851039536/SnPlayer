@@ -14,6 +14,7 @@ import 'tool_preview_session.dart';
 /// 保持一个当前预览会话；切换来源时先建立新会话再替换旧会话，失败保留旧预览。
 /// 定位采用单飞合并 seek，只保留最新目标，不因快速拖动创建新会话。
 class VideoToolsPreviewController extends ChangeNotifier {
+  bool _disposed = false;
   ToolPreviewSession? _session;
   VideoPlayerController? _controller;
   int _openGen = 0;
@@ -219,8 +220,17 @@ class VideoToolsPreviewController extends ChangeNotifier {
     }
   }
 
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) {
+      super.notifyListeners();
+    }
+  }
+
   @override
   void dispose() {
+    _disposed = true;
     _openGen++;
     _controller?.removeListener(_onTick);
     final session = _session;

@@ -3,13 +3,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../config/video_tools.dart';
 import '../../models/video_crop_range.dart';
-import '../../theme/app_colors.dart';
 import '../../theme/app_font_size.dart';
 import '../../theme/app_spacing.dart';
-import '../../utils/video_tool_time.dart';
 import '../../utils/video_tool_trim_range.dart';
+import 'trim_range_row.dart';
 
 enum _DragMode { start, end, scrub }
 
@@ -48,12 +46,8 @@ class TrimRangeBar extends StatefulWidget {
 }
 
 class _TrimRangeBarState extends State<TrimRangeBar> {
-  static const double _trackHeight = 40;
-  static const double _trackAreaHeight = 48;
-  static const double _scaleHeight = 16;
-  static const double _rowHeight = _trackAreaHeight + _scaleHeight;
+  static const double _rowHeight = TrimTimelineMetrics.rowHeight;
   static const double _handleHitRadius = 24;
-  static const double _gripWidth = 8;
 
   _DragMode? _dragMode;
   double _dragStartX = 0;
@@ -293,7 +287,22 @@ class _TrimRangeBarState extends State<TrimRangeBar> {
                   for (final row in rows)
                     SizedBox(
                       height: _rowHeight,
-                      child: _buildRow(context, row, rows, width),
+                      child: TrimTimelineRowView(
+                        row: row,
+                        rows: rows,
+                        durationMs: widget.durationMs,
+                        startMs: widget.startMs,
+                        endMs: widget.endMs,
+                        positionMs: widget.positionMs,
+                        width: width,
+                        enabled: widget.enabled,
+                        activeStart: _dragMode == _DragMode.start &&
+                            row.index ==
+                                trimBoundaryRow(true, widget.startMs, rows),
+                        activeEnd: _dragMode == _DragMode.end &&
+                            row.index ==
+                                trimBoundaryRow(false, widget.endMs, rows),
+                      ),
                     ),
                 ],
               ),
@@ -315,205 +324,4 @@ class _TrimRangeBarState extends State<TrimRangeBar> {
     );
   }
 
-  Widget _buildRow(
-    BuildContext context,
-    TrimTimelineRow row,
-    List<TrimTimelineRow> rows,
-    double width,
-  ) {
-    final colorScheme = Theme.of(context).colorScheme;
-    double percentOf(int ms) {
-      if (row.spanMs <= 0) {
-        return 0;
-      }
-      return ((ms - row.startMs) / row.spanMs).clamp(0.0, 1.0);
-    }
-
-    final startPct = percentOf(widget.startMs);
-    final endPct = percentOf(widget.endMs);
-    final startX = startPct * width;
-    final endX = endPct * width;
-    final startRow = trimBoundaryRow(true, widget.startMs, rows);
-    final endRow = trimBoundaryRow(false, widget.endMs, rows);
-    final playheadRow = trimBoundaryRow(true, widget.positionMs, rows);
-    final playheadX = percentOf(widget.positionMs) * width;
-    final activeStart = _dragMode == _DragMode.start &&
-        row.index == trimBoundaryRow(true, widget.startMs, rows);
-    final activeEnd = _dragMode == _DragMode.end &&
-        row.index == trimBoundaryRow(false, widget.endMs, rows);
-
-    return Opacity(
-      opacity: widget.enabled ? 1 : 0.5,
-      child: Column(
-        children: [
-          SizedBox(
-            height: _trackAreaHeight,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  top: (_trackAreaHeight - _trackHeight) / 2,
-                  height: _trackHeight,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(AppSpacing.spacing3),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 0,
-                  width: startX.clamp(0, width),
-                  top: (_trackAreaHeight - _trackHeight) / 2,
-                  height: _trackHeight,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colorScheme.onSurface.withOpacity(0.18),
-                      borderRadius: const BorderRadius.horizontal(
-                        left: Radius.circular(AppSpacing.spacing3),
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: endX.clamp(0, width),
-                  right: 0,
-                  top: (_trackAreaHeight - _trackHeight) / 2,
-                  height: _trackHeight,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colorScheme.onSurface.withOpacity(0.18),
-                      borderRadius: const BorderRadius.horizontal(
-                        right: Radius.circular(AppSpacing.spacing3),
-                      ),
-                    ),
-                  ),
-                ),
-                if (endX > startX)
-                  Positioned(
-                    left: startX,
-                    width: endX - startX,
-                    top: (_trackAreaHeight - _trackHeight) / 2,
-                    height: _trackHeight,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: colorScheme.primary.withOpacity(0.26),
-                        border: Border.symmetric(
-                          vertical: BorderSide(
-                            color: colorScheme.primary.withOpacity(0.85),
-                            width: 2,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                if (row.index == playheadRow)
-                  Positioned(
-                    left: (playheadX - 1).clamp(0, width > 2 ? width - 2 : 0),
-                    top: (_trackAreaHeight - _trackHeight) / 2 - 3,
-                    width: 2,
-                    height: _trackHeight + 6,
-                    child: const ColoredBox(color: AppColors.error),
-                  ),
-                if (row.index == startRow)
-                  _buildGrip(
-                    startX,
-                    width,
-                    isStart: true,
-                    active: activeStart,
-                    colorScheme: colorScheme,
-                  ),
-                if (row.index == endRow)
-                  _buildGrip(
-                    endX,
-                    width,
-                    isStart: false,
-                    active: activeEnd,
-                    colorScheme: colorScheme,
-                  ),
-              ],
-            ),
-          ),
-          SizedBox(
-            height: _scaleHeight,
-            child: Row(
-              children: [
-                Text(
-                  formatVideoToolTime(row.startMs),
-                  style: _scaleStyle(context),
-                ),
-                Expanded(
-                  child: Text(
-                    rows.length > 1
-                        ? '第${row.index + 1}行 · 本行 ${formatVideoToolTime(row.spanMs)}'
-                        : '原片 ${formatVideoToolTime(widget.durationMs)}',
-                    textAlign: TextAlign.center,
-                    overflow: TextOverflow.ellipsis,
-                    style: _scaleStyle(context),
-                  ),
-                ),
-                Text(
-                  formatVideoToolTime(row.endMs),
-                  style: _scaleStyle(context),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  TextStyle _scaleStyle(BuildContext context) {
-    return TextStyle(
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
-      fontSize: AppFontSize.xs,
-    );
-  }
-
-  Widget _buildGrip(
-    double anchorX,
-    double width, {
-    required bool isStart,
-    required bool active,
-    required ColorScheme colorScheme,
-  }) {
-    final left = isStart
-        ? (anchorX - _gripWidth).clamp(0.0, width > _gripWidth ? width - _gripWidth : 0.0)
-        : anchorX.clamp(0.0, width > _gripWidth ? width - _gripWidth : 0.0);
-    final color = isStart ? colorScheme.primary : colorScheme.tertiary;
-    return Positioned(
-      left: left,
-      top: 0,
-      width: _gripWidth,
-      height: _trackAreaHeight,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: color,
-          borderRadius: BorderRadius.horizontal(
-            left: Radius.circular(isStart ? 3 : 0),
-            right: Radius.circular(isStart ? 0 : 3),
-          ),
-          boxShadow: active
-              ? [
-                  BoxShadow(
-                    color: color.withOpacity(0.45),
-                    blurRadius: 0,
-                    spreadRadius: 3,
-                  ),
-                ]
-              : null,
-        ),
-        child: Center(
-          child: Container(
-            width: 2,
-            height: _trackAreaHeight * 0.55,
-            color: colorScheme.onPrimary.withOpacity(0.75),
-          ),
-        ),
-      ),
-    );
-  }
 }

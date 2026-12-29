@@ -149,16 +149,6 @@ class _MultiPickerSheetState extends State<_MultiPickerSheet> {
 
   bool _isAdded(VideoItem video) => widget.alreadyAdded.contains(video.id);
 
-  bool _isDisabled(VideoItem video) {
-    if (_isAdded(video)) {
-      return true;
-    }
-    return _selected.length >= widget.remainingSlots &&
-        !_selected.contains(_indexOf(video));
-  }
-
-  int _indexOf(VideoItem video) => widget.videos.indexOf(video);
-
   void _toggle(int index) {
     setState(() {
       if (_selected.contains(index)) {

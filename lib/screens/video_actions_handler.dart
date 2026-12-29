@@ -58,29 +58,13 @@ class VideoActionsHandler {
         color: AppColors.successOf(context),
         onTap: () => _decryptVideo(context, video, videoProvider),
       ),
-      // 裁剪
+      // 视频工具（分割合并 / 压缩）
       ActionSheetItem(
-        icon: Icons.content_cut_rounded,
-        label: '裁剪',
+        icon: Icons.video_settings_rounded,
+        label: '视频工具',
         color: AppColors.brandOf(context),
         onTap: () =>
-            VideoToolLauncher.openCrop(context, video, videoProvider),
-      ),
-      // 压缩
-      ActionSheetItem(
-        icon: Icons.compress_rounded,
-        label: '压缩',
-        color: AppColors.successOf(context),
-        onTap: () =>
-            VideoToolLauncher.openCompress(context, video, videoProvider),
-      ),
-      // 合并
-      ActionSheetItem(
-        icon: Icons.call_merge_rounded,
-        label: '合并',
-        color: AppColors.warningOf(context),
-        onTap: () =>
-            VideoToolLauncher.openMerge(context, video, videoProvider),
+            VideoToolLauncher.open(context, video, videoProvider),
       ),
       // 重命名
       ActionSheetItem(
