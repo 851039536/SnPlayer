@@ -11,7 +11,7 @@ import '../utils/percent.dart';
 /// 模态进度对话框
 ///
 /// 不可点击遮罩关闭。常规场景优先用 [run]：自动完成显示/关闭/释放；
-/// 需要在执行中切换文案或提前关闭时，才用 [show] 自行管理生命周期。
+/// 需要在执行中切换文案时也可用 [show]（controller 由弹窗在路由卸载时释放）。
 class CryptoProgressDialog extends StatelessWidget {
   final CryptoProgressController controller;
 
@@ -21,15 +21,19 @@ class CryptoProgressDialog extends StatelessWidget {
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (_) => PopScope(
-        canPop: false, // 屏蔽返回键，防止操作中途对话框被关闭导致 pop 栈错乱
-        child: CryptoProgressDialog(controller: controller),
+      builder: (_) => _ProgressDialogOwner(
+        controller: controller,
+        child: PopScope(
+          canPop: false, // 屏蔽返回键，防止操作中途对话框被关闭导致 pop 栈错乱
+          child: CryptoProgressDialog(controller: controller),
+        ),
       ),
     );
   }
 
-  /// 显示进度对话框并执行 [action]，结束后自动关闭并释放 controller
+  /// 显示进度对话框并执行 [action]，结束后自动关闭
   ///
+  /// controller 随对话框路由卸载而释放，避免退场动画期间提前 dispose。
   /// [action] 抛出的异常会原样向上抛出，由调用方决定提示方式。
   static Future<T> run<T>(
     BuildContext context, {
@@ -50,7 +54,6 @@ class CryptoProgressDialog extends StatelessWidget {
       if (context.mounted) {
         Navigator.pop(context);
       }
-      controller.dispose();
     }
   }
 
@@ -116,4 +119,29 @@ class CryptoProgressDialog extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 进度弹窗宿主：对话框路由完全卸载后才释放 controller（避免退场动画期间仍被监听）
+class _ProgressDialogOwner extends StatefulWidget {
+  final CryptoProgressController controller;
+  final Widget child;
+
+  const _ProgressDialogOwner({
+    required this.controller,
+    required this.child,
+  });
+
+  @override
+  State<_ProgressDialogOwner> createState() => _ProgressDialogOwnerState();
+}
+
+class _ProgressDialogOwnerState extends State<_ProgressDialogOwner> {
+  @override
+  void dispose() {
+    widget.controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

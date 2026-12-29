@@ -143,7 +143,7 @@ class ListActionsHandler {
     }
   }
 
-  /// 清理全部缓存（播放缓存 + 缩略图磁盘缓存 + 孤儿缩略图）
+  /// 清理全部缓存（播放缓存 + 缩略图磁盘缓存）
   static Future<void> cleanupCache(
     BuildContext context, {
     required VoidCallback onVisibleRangeReset,
@@ -163,7 +163,6 @@ class ListActionsHandler {
     );
 
     int cacheCleaned = 0;
-    int orphansCleaned = 0;
     bool failed = false;
     try {
       cacheCleaned = await videoProvider.clearAllCache();
@@ -171,7 +170,6 @@ class ListActionsHandler {
       // 重新生成同名文件时 Image.file 会命中旧的解码图像，显示过期缩略图
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
-      orphansCleaned = await videoProvider.cleanOrphanThumbnails();
     } catch (e) {
       failed = true;
       debugPrint('[SnPlayer] ListActionsHandler.cleanupCache: $e');
@@ -189,9 +187,7 @@ class ListActionsHandler {
     if (context.mounted) {
       AppSnackBar.show(
         context,
-        failed
-            ? '清理未完成，请重试'
-            : '清理完成：缓存 $cacheCleaned 个，孤儿缩略图 $orphansCleaned 个',
+        failed ? '清理未完成，请重试' : '清理完成：缓存 $cacheCleaned 个',
         isError: failed,
       );
     }

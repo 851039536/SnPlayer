@@ -7,7 +7,6 @@ import 'package:flutter/foundation.dart';
 import '../config/crypto.dart';
 import '../models/video_item.dart';
 import '../utils/enc_v3_format.dart';
-import '../utils/encrypted_file_naming.dart';
 import 'file_intent_gateway.dart';
 import 'v3_access_cache.dart';
 import 'v3_header_reader.dart';
@@ -62,7 +61,6 @@ class V3FileService {
       return VideoItem(
         id: header.fileIdHex,
         encPath: encFile.path,
-        thumbPath: EncryptedFileNaming.thumbPathFor(encFile.path),
         displayName: displayName ??
             (nameLocked
                 ? VideoItem.lockedDisplayName

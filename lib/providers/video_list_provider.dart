@@ -267,11 +267,6 @@ class VideoListProvider extends ChangeNotifier {
     return deleted;
   }
 
-  /// 清理孤儿缩略图
-  Future<int> cleanOrphanThumbnails() async {
-    return await StorageService.cleanOrphanThumbnails();
-  }
-
   // --- 内部方法 ---
 
   void _setProcessingState(String videoId, String state) {

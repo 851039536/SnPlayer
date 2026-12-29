@@ -32,6 +32,8 @@ class StorageService {
   }
 
   /// 扫描 LockVideo 目录下的 v3 `.enc` 文件（旧 v2/损坏文件被忽略，不改动）
+  ///
+  /// 同时清理历史版本残留在媒体目录的 `.tenc` 缩略图（可再生的旧产物）。
   static Future<List<VideoItem>> scanEncryptedVideos() async {
     final lockDir = await PathProviderService.getLockVideoDir();
     final dir = Directory(lockDir);
@@ -44,6 +46,15 @@ class StorageService {
     final lockDirName = p.basename(lockDir);
 
     await for (final entity in dir.list(recursive: true)) {
+      if (entity is File &&
+          EncryptedFileNaming.isLegacyThumbPath(entity.path)) {
+        try {
+          await entity.delete();
+        } catch (e) {
+          debugPrint('[SnPlayer] StorageService.scanEncryptedVideos 清理旧缩略图: $e');
+        }
+        continue;
+      }
       if (entity is File &&
           entity.path.endsWith(EncryptedFileNaming.encExtension)) {
         final parentDir = p.basename(p.dirname(entity.path));
@@ -82,12 +93,7 @@ class StorageService {
     return p.join(lockDir, encName);
   }
 
-  /// 构建缩略图源文件的完整路径
-  static String buildThumbPath(String encPath) {
-    return EncryptedFileNaming.thumbPathFor(encPath);
-  }
-
-  /// 移动视频到目标文件夹（单文件语义：移动 .enc 与其同 basename 的缩略图源）
+  /// 移动视频到目标文件夹（只移动 `.enc`；缩略图在应用缓存目录按 fileId 关联）
   static Future<bool> moveVideo(
     VideoItem video,
     String? targetFolderName,
@@ -101,9 +107,7 @@ class StorageService {
       await Directory(targetDir).create(recursive: true);
 
       final encFileName = p.basename(video.encPath);
-      final thumbFileName = p.basename(video.thumbPath);
       final newEncPath = p.join(targetDir, encFileName);
-      final newThumbPath = p.join(targetDir, thumbFileName);
 
       // 目标与源相同（移回原文件夹）视为成功，无需移动
       if (newEncPath == video.encPath) {
@@ -115,19 +119,8 @@ class StorageService {
         return false;
       }
 
-      final oldThumbPath = video.thumbPath;
       await File(video.encPath).rename(newEncPath);
       video.encPath = newEncPath;
-      video.thumbPath = newThumbPath;
-
-      // 缩略图源是可重建的附属文件，移动失败不阻断 .enc 已成功移动
-      try {
-        if (await File(oldThumbPath).exists()) {
-          await File(oldThumbPath).rename(newThumbPath);
-        }
-      } catch (e) {
-        debugPrint('[SnPlayer] StorageService.moveVideo thumb: $e');
-      }
       return true;
     } catch (e) {
       debugPrint('[SnPlayer] StorageService.moveVideo: $e');
@@ -153,7 +146,7 @@ class StorageService {
   /// 获取存储统计信息
   ///
   /// 区分永久数据与可清理缓存：
-  /// - encSize/tencSize：加密视频与缩略图源（LockVideo 目录，永久数据）
+  /// - encSize：加密视频（LockVideo 目录，永久数据）
   /// - cacheSize：播放磁盘缓存（play_cache 目录，可清理）
   /// - thumbCacheSize：缩略图磁盘缓存（thumb_cache 目录，可清理）
   static Future<StorageStats> getStorageStats() async {
@@ -164,20 +157,14 @@ class StorageService {
 
     int encCount = 0;
     int encSize = 0;
-    int tencCount = 0;
-    int tencSize = 0;
 
     if (await dir.exists()) {
       await for (final entity in dir.list(recursive: true)) {
-        if (entity is File) {
+        if (entity is File &&
+            entity.path.endsWith(EncryptedFileNaming.encExtension)) {
           final stat = await entity.stat();
-          if (entity.path.endsWith(EncryptedFileNaming.encExtension)) {
-            encCount++;
-            encSize += stat.size;
-          } else if (entity.path.endsWith(EncryptedFileNaming.thumbExtension)) {
-            tencCount++;
-            tencSize += stat.size;
-          }
+          encCount++;
+          encSize += stat.size;
         }
       }
     }
@@ -188,8 +175,6 @@ class StorageService {
     return StorageStats(
       encCount: encCount,
       encSize: encSize,
-      tencCount: tencCount,
-      tencSize: tencSize,
       cacheCount: playCache.count,
       cacheSize: playCache.size,
       thumbCacheCount: thumbCache.count,
@@ -211,27 +196,5 @@ class StorageService {
       logTag: 'StorageService._dirFileStats',
     );
     return (count: count, size: size);
-  }
-
-  /// 清理孤儿缩略图（没有对应 .enc 的 .tenc 文件）
-  static Future<int> cleanOrphanThumbnails() async {
-    final lockDir = await PathProviderService.getLockVideoDir();
-    int deleted = 0;
-    await forEachTopLevelFile(
-      lockDir,
-      (file) async {
-        if (!file.path.endsWith(EncryptedFileNaming.thumbExtension)) {
-          return;
-        }
-        final encPath = EncryptedFileNaming.encPathForThumb(file.path);
-        if (!await File(encPath).exists()) {
-          await file.delete();
-          deleted++;
-        }
-      },
-      recursive: true,
-      logTag: 'StorageService.cleanOrphanThumbnails',
-    );
-    return deleted;
   }
 }

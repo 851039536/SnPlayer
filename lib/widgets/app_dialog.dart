@@ -38,65 +38,21 @@ class AppDialog {
     Widget Function(BuildContext context, StateSetter setDialogState)? extra,
     required Future<({T? result, String? error})> Function(String value)
         onSubmit,
-  }) async {
-    final controller = TextEditingController(text: initialValue);
-    String? errorText;
-
-    try {
-      return await showDialog<T>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setDialogState) => AlertDialog(
-            title: Text(title),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: controller,
-                  maxLength: maxLength,
-                  autofocus: true,
-                  obscureText: obscureText,
-                  enableSuggestions: !obscureText,
-                  autocorrect: !obscureText,
-                  decoration: InputDecoration(
-                    hintText: hintText,
-                    errorText: errorText,
-                  ),
-                ),
-                if (extra != null) ...[
-                  const SizedBox(height: AppSpacing.spacing2),
-                  extra(ctx, setDialogState),
-                ],
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () async {
-                  final value =
-                      trimValue ? controller.text.trim() : controller.text;
-                  final outcome = await onSubmit(value);
-                  if (!ctx.mounted) {
-                    return;
-                  }
-                  if (outcome.error != null) {
-                    setDialogState(() => errorText = outcome.error);
-                    return;
-                  }
-                  Navigator.pop(ctx, outcome.result);
-                },
-                child: Text(confirmText),
-              ),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      controller.dispose();
-    }
+  }) {
+    return showDialog<T>(
+      context: context,
+      builder: (_) => _PromptDialog<T>(
+        title: title,
+        confirmText: confirmText,
+        initialValue: initialValue,
+        hintText: hintText,
+        maxLength: maxLength,
+        obscureText: obscureText,
+        trimValue: trimValue,
+        extra: extra,
+        onSubmit: onSubmit,
+      ),
+    );
   }
 
   /// 确认对话框：返回 true = 确认；取消或点遮罩返回 false/null
@@ -127,6 +83,111 @@ class AppDialog {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 文本输入弹窗内容（自持 TextEditingController，路由完全卸载后才释放）
+class _PromptDialog<T> extends StatefulWidget {
+  final String title;
+  final String confirmText;
+  final String? initialValue;
+  final String hintText;
+  final int? maxLength;
+  final bool obscureText;
+  final bool trimValue;
+  final Widget Function(BuildContext context, StateSetter setDialogState)?
+      extra;
+  final Future<({T? result, String? error})> Function(String value) onSubmit;
+
+  const _PromptDialog({
+    required this.title,
+    required this.confirmText,
+    required this.initialValue,
+    required this.hintText,
+    required this.maxLength,
+    required this.obscureText,
+    required this.trimValue,
+    required this.extra,
+    required this.onSubmit,
+  });
+
+  @override
+  State<_PromptDialog<T>> createState() => _PromptDialogState<T>();
+}
+
+class _PromptDialogState<T> extends State<_PromptDialog<T>> {
+  late final TextEditingController _controller;
+  String? _errorText;
+  bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) {
+      return;
+    }
+    setState(() => _submitting = true);
+    final value = widget.trimValue ? _controller.text.trim() : _controller.text;
+    final outcome = await widget.onSubmit(value);
+    if (!mounted) {
+      return;
+    }
+    if (outcome.error != null) {
+      setState(() {
+        _errorText = outcome.error;
+        _submitting = false;
+      });
+      return;
+    }
+    Navigator.pop(context, outcome.result);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _controller,
+            maxLength: widget.maxLength,
+            autofocus: true,
+            obscureText: widget.obscureText,
+            enableSuggestions: !widget.obscureText,
+            autocorrect: !widget.obscureText,
+            decoration: InputDecoration(
+              hintText: widget.hintText,
+              errorText: _errorText,
+            ),
+          ),
+          if (widget.extra != null) ...[
+            const SizedBox(height: AppSpacing.spacing2),
+            widget.extra!(context, setState),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _submitting ? null : _submit,
+          child: Text(widget.confirmText),
+        ),
+      ],
     );
   }
 }

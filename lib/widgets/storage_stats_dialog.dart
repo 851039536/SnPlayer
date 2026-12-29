@@ -56,7 +56,7 @@ class StorageStatsDialog extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // 永久数据（删除需重新生成，不可通过"清理缓存"释放）
+        // 永久数据（删除需重新导入，不可通过"清理缓存"释放）
         _buildSectionLabel(context, '永久数据'),
         _buildStatRow(
           context,
@@ -65,15 +65,6 @@ class StorageStatsDialog extends StatelessWidget {
           count: stats.encCount,
           size: stats.encSize,
           color: colorScheme.primary,
-        ),
-        const SizedBox(height: AppSpacing.spacing3),
-        _buildStatRow(
-          context,
-          icon: Icons.image_rounded,
-          label: '缩略图源',
-          count: stats.tencCount,
-          size: stats.tencSize,
-          color: AppColors.successOf(context),
         ),
         const SizedBox(height: AppSpacing.spacing4),
         // 可清理缓存（点击"清理缓存"即可释放）

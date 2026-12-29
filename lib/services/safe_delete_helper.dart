@@ -88,12 +88,9 @@ class SafeDeleteHelper {
     }
   }
 
-  /// 安全删除视频及其关联缩略图
-  static Future<bool> safeDeleteVideo(VideoItem video) async {
-    // 先删除加密视频，再删除缩略图
-    final encDeleted = await safeDelete(video.encPath);
-    final thumbDeleted = await safeDelete(video.thumbPath);
-    return encDeleted && thumbDeleted;
+  /// 安全删除加密视频（缩略图缓存由调用方同步清理）
+  static Future<bool> safeDeleteVideo(VideoItem video) {
+    return safeDelete(video.encPath);
   }
 
   /// 快速删除文件（无零覆写，用于非敏感的播放临时文件）

@@ -25,9 +25,6 @@ class VideoItem {
   /// 加密视频文件的完整路径
   String encPath;
 
-  /// 缩略图文件的完整路径（.tenc，明文 JPEG）
-  String thumbPath;
-
   /// 显示名称（头部名称槽记录的原始视频文件名）
   String displayName;
 
@@ -63,7 +60,6 @@ class VideoItem {
   VideoItem({
     required this.id,
     required this.encPath,
-    required this.thumbPath,
     required this.displayName,
     this.folderName,
     required this.fileSize,

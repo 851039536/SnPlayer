@@ -1,4 +1,4 @@
-// test/encrypted_file_naming_test.dart — v3 磁盘短名与 .enc/.tenc 后缀契约单测
+// test/encrypted_file_naming_test.dart — v3 磁盘短名与历史缩略图后缀识别单测
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sn_player/utils/encrypted_file_naming.dart';
@@ -13,26 +13,9 @@ void main() {
     expect(EncryptedFileNaming.v3FileName('abcdef').endsWith('.enc'), isTrue);
   });
 
-  group('路径转换', () {
-    test('enc → tenc', () {
-      expect(
-        EncryptedFileNaming.thumbPathFor('/a/sn3_abc.enc'),
-        '/a/sn3_abc.tenc',
-      );
-    });
-
-    test('非 .enc 路径原样返回', () {
-      expect(
-        EncryptedFileNaming.thumbPathFor('/a/movie.mp4'),
-        '/a/movie.mp4',
-      );
-    });
-
-    test('tenc → enc', () {
-      expect(
-        EncryptedFileNaming.encPathForThumb('/a/sn3_abc.tenc'),
-        '/a/sn3_abc.enc',
-      );
-    });
+  test('isLegacyThumbPath 只识别 .tenc 结尾的旧缩略图', () {
+    expect(EncryptedFileNaming.isLegacyThumbPath('/a/sn3_abc.tenc'), isTrue);
+    expect(EncryptedFileNaming.isLegacyThumbPath('/a/sn3_abc.enc'), isFalse);
+    expect(EncryptedFileNaming.isLegacyThumbPath('/a/tenc.mp4'), isFalse);
   });
 }

@@ -1,4 +1,4 @@
-// lib/services/thumbnail_service.dart — 缩略图编解码/存储服务（提帧/明文 JPEG .tenc 存储/磁盘缓存/过期清理）
+// lib/services/thumbnail_service.dart — 缩略图服务（提帧/应用缓存存储/规格校验/过期清理）
 
 import 'dart:io';
 
@@ -11,11 +11,15 @@ import 'directory_walker.dart';
 
 /// 缩略图服务
 ///
-/// 负责从视频中提取帧、缩放、编码为 JPEG，并把缩略图作为普通 JPEG 保存在
-/// 与 .enc 同 basename 的 `.tenc` 中（不再使用旧 v2 视频密钥加密缩略图）。
-/// 旧 v2 时代遗留的 .tenc 无法作为 JPEG 读取时会被删除并由后台队列重建。
+/// 对齐 fnEncryptedPlayer：缩略图只作为可再生的临时缓存存放于应用缓存目录
+/// `thumb_cache/{videoId}.jpg`，不再在加密视频所在媒体目录生成 `.tenc` 文件。
 /// 加密视频的生成编排（部分解密/全量回退）见 [ThumbnailGenerator]。
 class ThumbnailService {
+  /// 应用缓存目录下的缩略图路径
+  static String cachePathFor(String cacheDir, String videoId) {
+    return '$cacheDir/$videoId.jpg';
+  }
+
   /// 从视频文件的指定时间点提取缩略图（JPEG 字节，宽度 320px 等比）
   static Future<Uint8List?> extractThumbnail(
     String videoPath, {
@@ -46,48 +50,66 @@ class ThumbnailService {
     return null;
   }
 
-  /// 从普通视频生成并保存缩略图 JPEG 到 .tenc（不依赖视频加密格式）
+  /// 从普通视频生成缩略图并直接写入应用缓存目录（不落盘到媒体目录）
   static Future<String?> generateAndSaveThumbnail(
     String videoPath,
-    String thumbPath,
+    String cacheDir,
+    String videoId,
   ) async {
     try {
       final jpegBytes = await extractThumbnailWithFallback(videoPath);
       if (jpegBytes == null) {
         return null;
       }
-      final thumbFile = File(thumbPath);
-      await thumbFile.parent.create(recursive: true);
-      await thumbFile.writeAsBytes(jpegBytes, flush: true);
-      return thumbPath;
+      return saveThumbnailToCache(jpegBytes, cacheDir, videoId);
     } catch (e) {
       debugPrint('[SnPlayer] ThumbnailService.generateAndSaveThumbnail: $e');
       return null;
     }
   }
 
-  /// 加载缩略图 JPEG 字节；旧格式/损坏/旧规格 .tenc 会被删除并返回 null（可重建）
-  static Future<Uint8List?> loadThumbnail(String thumbPath) async {
+  /// 保存明文 JPEG 缩略图到应用缓存目录，返回缓存路径
+  static Future<String?> saveThumbnailToCache(
+    Uint8List jpegBytes,
+    String cacheDir,
+    String videoId,
+  ) async {
     try {
-      final thumbFile = File(thumbPath);
-      if (!await thumbFile.exists()) {
+      final cacheFile = File(cachePathFor(cacheDir, videoId));
+      await cacheFile.parent.create(recursive: true);
+      await cacheFile.writeAsBytes(jpegBytes, flush: true);
+      return cacheFile.path;
+    } catch (e) {
+      debugPrint('[SnPlayer] ThumbnailService.saveThumbnailToCache: $e');
+      return null;
+    }
+  }
+
+  /// 校验并返回已有缩略图缓存路径
+  ///
+  /// 文件不存在、非 JPEG（历史损坏缓存）或宽度超过当前规格（历史 480px）时
+  /// 删除并返回 null，由后台队列按 320px 重新生成。
+  static Future<String?> loadCachedThumbnail(
+    String cacheDir,
+    String videoId,
+  ) async {
+    final cacheFile = File(cachePathFor(cacheDir, videoId));
+    try {
+      if (!await cacheFile.exists()) {
         return null;
       }
-
-      final bytes = await thumbFile.readAsBytes();
+      final bytes = await cacheFile.readAsBytes();
       if (bytes.length < 2 || bytes[0] != 0xFF || bytes[1] != 0xD8) {
-        // 旧 v2 .tenc（旧加密格式）不是 JPEG：按"旧缩略图可重建"约定删除
-        await _deleteQuietly(thumbFile);
+        await _deleteQuietly(cacheFile);
         return null;
       }
       if (isOutdatedThumbnail(bytes)) {
-        // 历史 480px 规格缩略图：惰性删除，由后台队列按 320px/0s→1s 重建
-        await _deleteQuietly(thumbFile);
+        await _deleteQuietly(cacheFile);
         return null;
       }
-      return bytes;
+      return cacheFile.path;
     } catch (e) {
-      debugPrint('[SnPlayer] ThumbnailService.loadThumbnail: $e');
+      debugPrint('[SnPlayer] ThumbnailService.loadCachedThumbnail: $e');
       return null;
     }
   }
@@ -100,39 +122,6 @@ class ThumbnailService {
     }
   }
 
-  /// 将缩略图源文件（明文 JPEG）复制到磁盘缓存 `thumb_cache/{videoId}.jpg`
-  static Future<String?> materializeThumbnailToCache(
-    String videoId,
-    String thumbPath,
-    String cacheDir,
-  ) async {
-    try {
-      final cacheFile = File('$cacheDir/$videoId.jpg');
-
-      // 缓存命中直接返回
-      if (await cacheFile.exists()) {
-        return cacheFile.path;
-      }
-
-      final bytes = await loadThumbnail(thumbPath);
-      if (bytes == null) {
-        return null;
-      }
-
-      await cacheFile.parent.create(recursive: true);
-      await cacheFile.writeAsBytes(bytes, flush: true);
-      return cacheFile.path;
-    } catch (e) {
-      debugPrint('[SnPlayer] ThumbnailService.materializeThumbnailToCache: $e');
-      return null;
-    }
-  }
-
-  /// 缩略图源文件（.tenc JPEG）是否存在
-  static Future<bool> hasSavedThumb(String thumbPath) {
-    return File(thumbPath).exists();
-  }
-
   /// 删除磁盘缓存缩略图（不存在或删除失败均忽略）
   static Future<void> deleteCachedThumbnail(String cachePath) async {
     try {
@@ -140,19 +129,6 @@ class ThumbnailService {
     } catch (_) {
       // 缓存文件可能已被清理，忽略
     }
-  }
-
-  /// 保存明文 JPEG 缩略图到 .tenc，并复制到磁盘缓存供 UI 显示
-  static Future<String?> saveThumbnailAndCache(
-    Uint8List jpegBytes,
-    String thumbPath,
-    String cacheDir,
-    String videoId,
-  ) async {
-    final thumbFile = File(thumbPath);
-    await thumbFile.parent.create(recursive: true);
-    await thumbFile.writeAsBytes(jpegBytes, flush: true);
-    return materializeThumbnailToCache(videoId, thumbPath, cacheDir);
   }
 
   /// 清理过期的磁盘缓存文件

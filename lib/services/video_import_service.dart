@@ -11,13 +11,14 @@ import '../utils/enc_v3_format.dart';
 import '../utils/encrypted_file_naming.dart';
 import 'atomic_file_writer.dart';
 import 'crypto_service.dart';
+import 'path_provider_service.dart';
 import 'storage_service.dart';
 import 'thumbnail_service.dart';
 
 /// 视频导入服务
 ///
-/// 只负责"源文件 → v3 `.enc` + 缩略图源"的落盘事务，不做列表状态与 UI 通知；
-/// 重扫与缩略图预热由调用方（VideoListProvider）编排。
+/// 只负责"源文件 → v3 `.enc` + 应用缓存缩略图"的落盘事务，不做列表状态与 UI
+/// 通知；重扫与缩略图预热由调用方（VideoListProvider）编排。
 class VideoImportService {
   VideoImportService._();
 
@@ -38,6 +39,7 @@ class VideoImportService {
   }) async {
     int success = 0;
     int failed = 0;
+    final cacheDir = await PathProviderService.getThumbCacheDir();
 
     for (int i = 0; i < paths.length; i++) {
       final path = paths[i];
@@ -68,7 +70,6 @@ class VideoImportService {
           throw StateError('无法生成不重复的 v3 加密文件名');
         }
 
-        final thumbPath = StorageService.buildThumbPath(encPath);
         await AtomicFileWriter.write(
           targetPath: encPath,
           writeTemp: (tmpPath) => CryptoService.encryptFile(
@@ -87,10 +88,13 @@ class VideoImportService {
           },
         );
 
-        // 缩略图源独立于 v3 视频格式（明文 JPEG），失败可后台重建
-        final thumbResult =
-            await ThumbnailService.generateAndSaveThumbnail(path, thumbPath);
-        if (thumbResult == null) {
+        // 缩略图只写应用缓存目录（可清理可再生），不再在媒体目录生成 .tenc
+        final thumbCachePath = await ThumbnailService.generateAndSaveThumbnail(
+          path,
+          cacheDir,
+          EncV3Format.fileIdHex(fileId),
+        );
+        if (thumbCachePath == null) {
           debugPrint('[SnPlayer] VideoImportService.importVideos: '
               '缩略图生成失败 $path');
         }

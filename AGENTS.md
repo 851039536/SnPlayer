@@ -154,9 +154,9 @@ utils/            # 纯函数工具（文件工具、加密工具、颜色工具
 
 ### 存储与文件管理
 
-- **`StorageService`** — 管理加密视频目录（`MewTool/LockVideo/`）和解密导出目录（`MewTool/UnLockVideo/`），扫描 `.enc` 文件，统计存储使用量。支持视频移动/重命名、孤儿缩略图清理。文件夹元数据（`.folders.json` + 物理目录一致性）已拆分到 `FolderMetadataService`。加密文件命名契约（v3 磁盘名 `sn3_<fileId>.enc` 生成、`.enc↔.tenc` 路径后缀转换）统一在 `utils/encrypted_file_naming.dart`；显示名称与创建时间只存在于文件头名称槽，不再从文件名解析 `原始名称_yyyyMMdd`
+- **`StorageService`** — 管理加密视频目录（`MewTool/LockVideo/`）和解密导出目录（`MewTool/UnLockVideo/`），扫描 `.enc` 文件（同时清理历史残留的 `.tenc` 缩略图），统计存储使用量。支持视频移动/重命名。文件夹元数据（`.folders.json` + 物理目录一致性）已拆分到 `FolderMetadataService`。加密文件命名契约（v3 磁盘名 `sn3_<fileId>.enc` 生成、历史 `.tenc` 识别）统一在 `utils/encrypted_file_naming.dart`；显示名称与创建时间只存在于文件头名称槽，不再从文件名解析 `原始名称_yyyyMMdd`
 - **`PlaybackCacheManager` / `PlaybackCacheWriter`** — 播放缓存清理策略与读/写单元：缓存路径/完整性校验（文件大小比对 = enc 大小 − headerSize，+ 前 64 字节非全零防御性验证）与原子写入在 `PlaybackCacheWriter`（命中 touch mtime 真 LRU / 并发赢家容忍 / 写后容量清理）；`PlaybackCacheManager` 负责单次目录遍历完成过期清理（3 天）+ LRU 总量淘汰（上限 500MB，支持 exemptPath 豁免）+ 孤儿临时文件回收（1 小时阈值）+ 用户清空，过滤按 basename 双条件判定
-- **`ThumbnailService`** — 生成缩略图（对齐 fnEncryptedPlayer：宽度 320px 等比、优先取第 0 秒帧、失败/为空回退第 1 秒帧；明文 JPEG 存于 `.tenc`；旧 v2 加密 `.tenc` 无法按 JPEG 读取时自动删除重建；历史 480px 旧规格通过 `utils/jpeg_dimensions.dart` 宽度校验惰性删除并由后台队列按新规格重建），磁盘缓存管理。后台通过部分解密（前 30MB）从加密视频生成缩略图，避免全量解密开销；部分解密失败（moov 在尾部）回退全量解密
+- **`ThumbnailService`** — 生成缩略图（对齐 fnEncryptedPlayer：宽度 320px 等比、优先取第 0 秒帧、失败/为空回退第 1 秒帧），只作为可再生的临时缓存存放于应用缓存目录 `thumb_cache/{videoId}.jpg`，**不再在媒体目录生成 `.tenc` 文件**（扫描时清理历史残留 `.tenc`）；历史 480px 旧规格或损坏缓存通过 `utils/jpeg_dimensions.dart` 宽度校验惰性删除并由后台队列按新规格重建。后台通过部分解密（前 30MB）从加密视频生成缩略图，避免全量解密开销；部分解密失败（moov 在尾部）回退全量解密
 - **视频元信息（时长/分辨率）** — 缩略图生成时在同一次部分解密中顺带读取元信息（`services/video_metadata_service.dart` → 原生 `getVideoMetadata`）；缩略图已缓存但缺元信息的视频由 `ThumbnailLoader` 在缩略图队列之后串行经 `MetadataBackfillLoader` 独立部分解密补全。结果由 `services/video_metadata_store.dart` 持久化到应用支持目录的 `video_metadata.json`，扫描时回填到 `VideoItem`（`durationMs`/`videoWidth`/`videoHeight`）。部分解密无法解析（moov 在尾部）的视频在应用内播放时由播放器 `onMetadata` 回调补全。详情页的时长/分辨率随元信息就绪刷新
 - **`PathProviderService`** — 统一路径管理，提供 LockVideo / UnLockVideo / Cache / ThumbCache 四个目录的路径
 - **`SafeDeleteHelper`** — 安全删除：零覆写（1MB 块，append 模式打开避免 O_TRUNC 截断导致覆写失效）+ 指数退避重试（3s→6s→12s→24s→30s），另有快速删除模式（3 次简单重试）用于播放缓存临时文件
@@ -212,7 +212,7 @@ Android 三级权限回退策略：
 
 - **if 语句必须有花括号 `{}`**，即使只有一行语句也不能省略（lint 规则强制执行）
 - **禁止私自执行 `flutter build` 构建项目**，太慢太卡，由用户自行验证
-- 缩略图采用**分批懒加载**策略：只加载可视区内的视频缩略图，滚动时动态加载新进入视口的
+- 缩略图采用**分批懒加载**策略：只加载可视区内的视频缩略图，滚动时动态加载新进入视口的；缓存文件位于应用缓存目录，清空缓存后可自动重新生成
 - 后台缩略图生成使用队列机制，避免并发生成导致性能问题
 
 ### 强制规则：文件头注释

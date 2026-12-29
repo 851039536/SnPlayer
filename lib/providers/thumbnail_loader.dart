@@ -16,7 +16,7 @@ import 'sequential_task_queue.dart';
 
 /// 缩略图加载器
 ///
-/// 负责"解密 .tenc 到磁盘缓存"与"缺失缩略图的后台生成队列"，
+/// 负责"校验应用缓存缩略图"与"缺失缩略图的后台生成队列"，
 /// 以 ChangeNotifier 对外通知进度，由 VideoListProvider 门面转发。
 class ThumbnailLoader extends ChangeNotifier {
   final CancellationToken _token = CancellationToken();
@@ -80,11 +80,9 @@ class ThumbnailLoader extends ChangeNotifier {
       await Future.wait(
         batch.map((video) async {
           try {
-            await _decryptDeduped(video, cacheDir);
-
-            // 收集缺失 .tenc 的视频，稍后后台逐条生成
-            if (video.thumbCachePath == null &&
-                !await ThumbnailService.hasSavedThumb(video.thumbPath)) {
+            final path = await _loadCachedDeduped(video, cacheDir);
+            // 缓存缺失/失效：收集到后台逐条生成
+            if (path == null) {
               _missing.add(video);
             }
           } catch (e) {
@@ -172,7 +170,7 @@ class ThumbnailLoader extends ChangeNotifier {
       }
 
       try {
-        final path = await _decryptDeduped(video, cacheDir);
+        final path = await _loadCachedDeduped(video, cacheDir);
         if (path != null) {
           changed = true;
         }
@@ -213,11 +211,11 @@ class ThumbnailLoader extends ChangeNotifier {
     await ThumbnailService.deleteCachedThumbnail(cachePath);
   }
 
-  /// 解密单个视频的缩略图到磁盘缓存（带去重与超时）
+  /// 校验单个视频的应用缓存缩略图（带去重）
   ///
-  /// 同一视频并发调用时只有第一个会真正解密，其余直接复用其结果。
-  /// 返回解密后的缓存路径（失败返回 null）。
-  Future<String?> _decryptDeduped(
+  /// 同一视频并发调用时只有第一个会真正读取校验，其余直接返回 null。
+  /// 返回可用的缓存路径（缺失/失效返回 null，稍后由后台队列生成）。
+  Future<String?> _loadCachedDeduped(
     VideoItem video,
     String cacheDir,
   ) {
@@ -228,19 +226,13 @@ class ThumbnailLoader extends ChangeNotifier {
     if (video.thumbCachePath != null) {
       return Future.value(video.thumbCachePath);
     }
-    // 已在解密中：跳过，避免重复解密同一视频
+    // 已在校验/生成中：跳过，避免重复处理同一视频
     if (!_inFlight.add(video.id)) {
       return Future.value(null);
     }
 
-    return Future.any([
-      ThumbnailService.materializeThumbnailToCache(
-        video.id,
-        video.thumbPath,
-        cacheDir,
-      ),
-      Future.delayed(const Duration(seconds: 5), () => null),
-    ]).then((path) {
+    return ThumbnailService.loadCachedThumbnail(cacheDir, video.id)
+        .then((path) {
       video.thumbCachePath = path;
       return path;
     }).whenComplete(() {
@@ -274,7 +266,6 @@ class ThumbnailLoader extends ChangeNotifier {
           final outcome =
               await ThumbnailGenerator.generateThumbnailFromEncryptedPartial(
             video.encPath,
-            video.thumbPath,
             cacheDir,
             video.id,
           );

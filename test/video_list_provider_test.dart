@@ -20,7 +20,6 @@ VideoItem _video(
   return VideoItem(
     id: id,
     encPath: '/tmp/$id.enc',
-    thumbPath: '/tmp/$id.tenc',
     displayName: id,
     folderName: folder,
     fileSize: size,

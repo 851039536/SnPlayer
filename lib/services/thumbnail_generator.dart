@@ -1,4 +1,4 @@
-// lib/services/thumbnail_generator.dart — 加密视频缩略图生成编排（部分解密优先 + 全量回退，编解码复用 ThumbnailService）
+// lib/services/thumbnail_generator.dart — 加密视频缩略图生成编排（部分解密优先 + 全量回退，只写应用缓存）
 
 import 'dart:io';
 
@@ -17,20 +17,18 @@ typedef ThumbnailOutcome = ({String? cachePath, VideoMetadata? metadata});
 
 /// 加密视频缩略图生成编排
 ///
-/// 从 v3 加密视频生成缩略图并保存为明文 JPEG `.tenc`：
+/// 从 v3 加密视频生成缩略图并只写入应用缓存目录 `thumb_cache/{videoId}.jpg`：
 /// 先部分解密（前 30MB）提取帧并顺带读取元信息，失败回退全量解密。
 /// 取帧按 0 秒优先、失败回退 1 秒（对齐 fnEncryptedPlayer）；宽度 320px。
-/// 帧提取、`.tenc` 存储与缓存物化复用 [ThumbnailService]。
 class ThumbnailGenerator {
   ThumbnailGenerator._();
 
-  /// 从 v3 加密视频生成缩略图并保存为明文 JPEG .tenc（全量解密路径）
+  /// 从 v3 加密视频生成缩略图并写入应用缓存（全量解密路径）
   ///
-  /// 用于处理缺少 .tenc 的加密文件：解密到临时文件 → 读取元信息 → 提取帧 →
-  /// 保存缩略图 → 清理临时文件。自定义密码文件须已在本次运行中解锁。
+  /// 解密到临时文件 → 读取元信息 → 提取帧 → 保存缓存 → 清理临时文件。
+  /// 自定义密码文件须已在本次运行中解锁。
   static Future<ThumbnailOutcome> generateThumbnailFromEncrypted(
     String encPath,
-    String thumbPath,
     String cacheDir,
     String videoId,
   ) async {
@@ -53,8 +51,8 @@ class ThumbnailGenerator {
         return (cachePath: null, metadata: metadata);
       }
 
-      final cachePath = await ThumbnailService.saveThumbnailAndCache(
-          jpegBytes, thumbPath, cacheDir, videoId);
+      final cachePath =
+          await ThumbnailService.saveThumbnailToCache(jpegBytes, cacheDir, videoId);
       return (cachePath: cachePath, metadata: metadata);
     } catch (e) {
       debugPrint(
@@ -78,7 +76,6 @@ class ThumbnailGenerator {
   /// 失败时自动回退到完整解密。
   static Future<ThumbnailOutcome> generateThumbnailFromEncryptedPartial(
     String encPath,
-    String thumbPath,
     String cacheDir,
     String videoId,
   ) async {
@@ -98,8 +95,8 @@ class ThumbnailGenerator {
       );
       metadata = partial.metadata;
       if (partial.jpegBytes != null) {
-        final cachePath = await ThumbnailService.saveThumbnailAndCache(
-            partial.jpegBytes!, thumbPath, cacheDir, videoId);
+        final cachePath = await ThumbnailService.saveThumbnailToCache(
+            partial.jpegBytes!, cacheDir, videoId);
         return (cachePath: cachePath, metadata: metadata);
       }
       // extract 返回 null → 视频可能 moov atom 在尾部，需要完整解密
@@ -110,7 +107,7 @@ class ThumbnailGenerator {
     // --- 阶段 2：回退到完整解密 ---
     try {
       final outcome = await generateThumbnailFromEncrypted(
-          encPath, thumbPath, cacheDir, videoId);
+          encPath, cacheDir, videoId);
       return (
         cachePath: outcome.cachePath,
         metadata: metadata ?? outcome.metadata,
