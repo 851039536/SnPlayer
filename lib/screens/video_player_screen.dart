@@ -8,7 +8,7 @@ import 'package:video_player/video_player.dart';
 
 import '../models/video_metadata.dart';
 import '../services/file_intent_gateway.dart';
-import '../services/v3_file_service.dart';
+import '../services/playback_session_context.dart';
 import '../theme/app_colors.dart';
 import '../utils/percent.dart';
 import '../widgets/player/player_controls.dart';
@@ -33,12 +33,16 @@ class VideoPlayerScreen extends StatefulWidget {
   /// 初始化完成后上报时长/分辨率（播放时是唯一能保证拿到真实元信息的时机）
   final ValueChanged<VideoMetadata>? onMetadata;
 
+  /// 可选播放上下文（远端流式播放传入）；为空时按 [encPath] 使用本地上下文
+  final PlaybackSessionContext? sessionContext;
+
   const VideoPlayerScreen({
     super.key,
     required this.videoId,
     required this.encPath,
     required this.title,
     this.onMetadata,
+    this.sessionContext,
   });
 
   @override
@@ -72,6 +76,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     _session = PlayerPlaybackSession(
       videoId: widget.videoId,
       encPath: widget.encPath,
+      context: widget.sessionContext,
       onDecryptProgress: _onDecryptProgress,
       onMetadata: (metadata) => widget.onMetadata?.call(metadata),
     );
@@ -113,8 +118,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   Future<void> _changePassword() async {
     final unlocked = await VideoDialogs.showPasswordDialog(
       context,
-      onSubmit: (password) =>
-          V3FileService.unlockByPath(widget.encPath, password),
+      onSubmit: (password) => _session.context.unlock(password),
     );
     if (!unlocked || !mounted) {
       return;

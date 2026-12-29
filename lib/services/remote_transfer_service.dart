@@ -1,0 +1,273 @@
+// lib/services/remote_transfer_service.dart — 云空间上传/下载编排（原样上传、明文加密上传、下载入本地库）
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:path/path.dart' as p;
+
+import '../config/crypto.dart';
+import '../models/remote_video.dart';
+import '../utils/enc_v3_format.dart';
+import '../utils/temp_file_names.dart';
+import 'atomic_file_writer.dart';
+import 'crypto_service.dart';
+import 'path_provider_service.dart';
+import 's3/s3_cancel_token.dart';
+import 's3/s3_client.dart';
+import 's3/s3_protocol.dart';
+import 's3/s3_transfer.dart';
+import 'storage_service.dart';
+import 'temp_file_sweeper.dart';
+import 'v3_header_reader.dart';
+
+/// 下载目标已存在同 fileId 但大小不同的文件（需用户确认覆盖）
+class RemoteDownloadConflictException implements Exception {
+  final String existingPath;
+
+  const RemoteDownloadConflictException(this.existingPath);
+
+  @override
+  String toString() => '本地已存在同一视频的不同版本';
+}
+
+/// 下载结果
+class RemoteDownloadResult {
+  final String path;
+  final bool alreadyExists;
+
+  const RemoteDownloadResult({required this.path, this.alreadyExists = false});
+}
+
+/// 云空间传输服务（不持有界面状态，进度/取消由调用方传入）
+class RemoteTransferService {
+  RemoteTransferService(this._client);
+
+  final S3Client _client;
+
+  /// 本地加密视频上传后的对象 key（读取本地头 fileId，保证与 v3 物理命名一致）
+  Future<String> objectKeyForLocalVideo(
+    String localEncPath,
+    String targetPrefix,
+  ) async {
+    final header = await V3HeaderReader.readHeaderFromFile(localEncPath);
+    return '${normalizePrefix(targetPrefix)}sn3_${header.fileIdHex}.enc';
+  }
+
+  /// 批量预检远端已存在的 key（HEAD，并发受限）
+  Future<Set<String>> existingKeys(
+    Iterable<String> keys, {
+    S3CancelToken? cancel,
+  }) async {
+    final list = keys.toList();
+    final existing = <String>{};
+    var next = 0;
+    Future<void> worker() async {
+      while (true) {
+        if (cancel?.isCancelled ?? false) {
+          throw const S3CancelledException();
+        }
+        if (next >= list.length) {
+          return;
+        }
+        final key = list[next++];
+        final info = await _client.headObject(key, cancel: cancel);
+        if (info != null) {
+          existing.add(key);
+        }
+      }
+    }
+
+    final workers = <Future<void>>[];
+    const concurrency = 4;
+    for (var i = 0; i < concurrency; i++) {
+      workers.add(worker());
+    }
+    await Future.wait(workers);
+    return existing;
+  }
+
+  /// 上传本地已加密文件（字节零改动）
+  Future<void> uploadEncryptedFile({
+    required String localPath,
+    required String key,
+    void Function(double progress)? onProgress,
+    S3CancelToken? cancel,
+  }) {
+    return uploadFileSmart(
+      _client,
+      localPath: localPath,
+      key: key,
+      onProgress: onProgress,
+      cancel: cancel,
+    );
+  }
+
+  /// 选择明文视频：本地加密到临时 `.enc` 后上传，完成后删除临时件
+  ///
+  /// [onStage] 阶段回调：`encrypt` / `upload`；返回上传后的对象 key。
+  Future<String> encryptAndUpload({
+    required String plainPath,
+    required String targetPrefix,
+    String password = defaultPassword,
+    void Function(String stage)? onStage,
+    void Function(double progress)? onEncryptProgress,
+    void Function(double progress)? onUploadProgress,
+    S3CancelToken? cancel,
+  }) async {
+    cancel?.throwIfCancelled();
+    final cacheDir = await PathProviderService.getCacheDir();
+    await Directory(cacheDir).create(recursive: true);
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final tempPath = TempFileNames.stagingSibling(
+      p.join(cacheDir, 's3upload_$stamp.enc'),
+      tag: 'encent',
+    );
+    ActiveTempRegistry.markActive(tempPath);
+    try {
+      onStage?.call('encrypt');
+      final ext = p.extension(plainPath);
+      await CryptoService.encryptFile(
+        plainPath,
+        tempPath,
+        displayName: p.basename(plainPath),
+        password: password,
+        mediaExtension:
+            ext.startsWith('.') ? ext.substring(1).toLowerCase() : null,
+        onProgress: onEncryptProgress,
+      );
+      cancel?.throwIfCancelled();
+      final header = await V3HeaderReader.readHeaderFromFile(tempPath);
+      final key = '${normalizePrefix(targetPrefix)}sn3_${header.fileIdHex}.enc';
+      onStage?.call('upload');
+      await uploadFileSmart(
+        _client,
+        localPath: tempPath,
+        key: key,
+        onProgress: onUploadProgress,
+        cancel: cancel,
+      );
+      return key;
+    } finally {
+      try {
+        final file = File(tempPath);
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } catch (_) {
+        // 临时件交给启动清理兜底
+      }
+      ActiveTempRegistry.unmarkActive(tempPath);
+    }
+  }
+
+  /// 下载远端加密视频到本地加密库根目录
+  ///
+  /// 已存在同大小文件 → 跳过；大小不同且 [overwrite] 为 false → 抛
+  /// [RemoteDownloadConflictException]；先写 staging 临时件、校验 v3 头与长度后
+  /// 原子改名，失败/取消自动清理临时件。
+  Future<RemoteDownloadResult> downloadToLibrary(
+    RemoteEntry entry, {
+    bool overwrite = false,
+    void Function(double progress)? onProgress,
+    S3CancelToken? cancel,
+  }) async {
+    final header = entry.header;
+    if (header == null) {
+      throw StateError('该条目不是可下载的加密视频');
+    }
+    cancel?.throwIfCancelled();
+    final fileName = 'sn3_${header.fileIdHex}.enc';
+    final targetPath = await StorageService.buildEncPath('', fileName);
+    final targetFile = File(targetPath);
+    if (await targetFile.exists()) {
+      final length = await targetFile.length();
+      if (length == entry.size) {
+        return RemoteDownloadResult(path: targetPath, alreadyExists: true);
+      }
+      if (!overwrite) {
+        throw RemoteDownloadConflictException(targetPath);
+      }
+    }
+    await targetFile.parent.create(recursive: true);
+    final total = entry.size;
+    final finalPath = await AtomicFileWriter.write(
+      targetPath: targetPath,
+      tempPathOf: (target) => TempFileNames.stagingSibling(target, tag: 's3dl'),
+      writeTemp: (tempPath) async {
+        await _client.getObjectToFile(
+          entry.key,
+          tempPath,
+          expectedSize: total,
+          onProgress: (received, _) {
+            if (total > 0) {
+              onProgress?.call((received / total).clamp(0.0, 1.0));
+            }
+          },
+          cancel: cancel,
+        );
+        await _verifyDownloadedFile(
+          tempPath,
+          expectedSize: total,
+          expectedFileIdHex: header.fileIdHex,
+        );
+      },
+      resolveFinalPath: (tempPath, target) async {
+        if (overwrite) {
+          final existing = File(target);
+          if (await existing.exists()) {
+            await existing.delete();
+          }
+        }
+        return target;
+      },
+    );
+    onProgress?.call(1.0);
+    return RemoteDownloadResult(path: finalPath);
+  }
+
+  Future<void> _verifyDownloadedFile(
+    String filePath, {
+    required int expectedSize,
+    required String expectedFileIdHex,
+  }) async {
+    final file = File(filePath);
+    final actualSize = await file.length();
+    if (actualSize != expectedSize) {
+      throw S3ProtocolException(
+        '下载长度不符（期望 $expectedSize 字节，实际 $actualSize）',
+      );
+    }
+    final raf = await file.open(mode: FileMode.read);
+    try {
+      final headerBytes = Uint8List(headerSize);
+      final read = await raf.readInto(headerBytes, 0, headerSize);
+      if (read != headerSize) {
+        throw const S3ProtocolException('下载内容缺少完整加密头');
+      }
+      final V3Header header;
+      try {
+        header = EncV3Format.parse(headerBytes, actualSize);
+      } on V3FormatException catch (e) {
+        throw S3ProtocolException('下载内容不是有效的加密视频：${e.message}');
+      }
+      if (header.fileIdHex != expectedFileIdHex) {
+        throw const S3ProtocolException('下载内容与远端文件身份不一致');
+      }
+    } finally {
+      await raf.close();
+    }
+  }
+
+  /// 归一化目标目录前缀：去前导 `/`，非空补尾随 `/`
+  static String normalizePrefix(String prefix) {
+    var value = prefix.trim().replaceAll('\\', '/');
+    while (value.startsWith('/')) {
+      value = value.substring(1);
+    }
+    if (value.isEmpty) {
+      return '';
+    }
+    return value.endsWith('/') ? value : '$value/';
+  }
+}

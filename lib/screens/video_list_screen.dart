@@ -443,6 +443,7 @@ class _VideoListScreenState extends State<VideoListScreen>
         onVisibleRangeReset: _resetVisibleRangeTracking,
       ),
       onStorageStats: () => ListActionsHandler.showStorageStats(context),
+      onCloud: () => ListActionsHandler.openCloud(context),
     );
   }
 

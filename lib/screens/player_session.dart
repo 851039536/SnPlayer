@@ -11,8 +11,9 @@ import '../models/playback_source.dart';
 import '../models/video_metadata.dart';
 import '../services/playback_position_store.dart';
 import '../services/playback_seek_coordinator.dart';
+import '../services/playback_session_context.dart';
+import '../services/playback_source_controller.dart';
 import '../services/playback_source_resolver.dart';
-import '../services/v3_header_reader.dart';
 
 /// 打开会话结果：可播放的控制器 + 恢复的续播位置（null 表示无需续播提示）
 typedef PlayerOpenResult = ({
@@ -39,6 +40,8 @@ class PlayerPlaybackSession {
   final String videoId;
   final String encPath;
 
+  final PlaybackSessionContext context;
+
   /// 全量解密回退进度（0.0~1.0）
   final void Function(double progress)? onDecryptProgress;
 
@@ -48,6 +51,7 @@ class PlayerPlaybackSession {
   PlayerPlaybackSession({
     required this.videoId,
     required this.encPath,
+    PlaybackSessionContext? context,
     this.onDecryptProgress,
     this.onMetadata,
     PlaybackSourceResolver? resolver,
@@ -59,7 +63,7 @@ class PlayerPlaybackSession {
     Duration positionSaveInterval = const Duration(seconds: 5),
     Duration autoResumeDelay = PlaybackSeekCoordinator.defaultAutoResumeDelay,
     Duration playRetryDelay = playerPlayRetryDelay,
-  })  : _resolver = resolver ?? PlaybackSourceResolver(),
+  })  : context = context ?? LocalPlaybackSessionContext(encPath, resolver: resolver),
         _controllerFactory = controllerFactory ?? _defaultControllerFactory,
         _loadPosition = loadPosition ?? PlaybackPositionStore.load,
         _savePosition = savePosition ?? PlaybackPositionStore.save,
@@ -74,7 +78,8 @@ class PlayerPlaybackSession {
         : VideoPlayerController.file(File(source.filePath!));
   }
 
-  final PlaybackSourceResolver _resolver;
+  PlaybackSourceController get _resolver => context.controller;
+
   final VideoPlayerController Function(PlaybackSource source) _controllerFactory;
   final Future<Duration?> Function(String videoId) _loadPosition;
   final Future<void> Function(String videoId, Duration position, Duration duration)
@@ -164,7 +169,7 @@ class PlayerPlaybackSession {
 
   Future<void> _loadHeaderInfo(int gen) async {
     try {
-      final header = await V3HeaderReader.readHeaderFromFile(encPath);
+      final header = await context.readHeader();
       if (_isActive(gen)) {
         _isDefaultKey = header.isDefaultKey;
       }
@@ -184,7 +189,7 @@ class PlayerPlaybackSession {
     final PlaybackSource source;
     try {
       source = await _resolver.resolve(
-        encPath,
+        context.sourceId,
         skipCache: skipCache,
         skipProxy: skipProxy,
         onProgress: _progressReporterFor(gen),
@@ -258,7 +263,8 @@ class PlayerPlaybackSession {
         debugPrint('[SnPlayer] PlayerPlaybackSession: 缓存播放失败，跳过缓存重试: $e');
         return _openSourceForGeneration(gen, skipCache: true, skipProxy: skipProxy);
       }
-      if (source.kind == PlaybackSourceKind.proxy && !skipProxy) {
+      if (source.kind == PlaybackSourceKind.proxy &&
+          !skipProxy && _resolver.canFallbackToFullDecrypt) {
         debugPrint('[SnPlayer] PlayerPlaybackSession: 代理播放失败，降级全量解密: $e');
         return _openSourceForGeneration(gen, skipCache: skipCache, skipProxy: true);
       }
@@ -485,7 +491,8 @@ class PlayerPlaybackSession {
       unawaited(inFlightCoordinator.dispose(persist: false));
     }
 
-    final future = _teardownCommitted(persist: true);
+    final future =
+        _teardownCommitted(persist: true).whenComplete(context.dispose);
     _disposeFuture = future;
     return future;
   }

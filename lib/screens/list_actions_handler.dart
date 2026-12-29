@@ -15,6 +15,7 @@ import '../widgets/crypto_progress_dialog.dart';
 import '../widgets/folder_manage_sheet.dart';
 import '../widgets/storage_stats_dialog.dart';
 import '../widgets/video_dialogs.dart';
+import 'remote_videos_screen.dart';
 
 /// 列表页交互流程
 ///
@@ -200,5 +201,12 @@ class ListActionsHandler {
         isError: failed,
       );
     }
+  }
+
+  /// 打开云空间页面
+  static void openCloud(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const RemoteVideosScreen()),
+    );
   }
 }

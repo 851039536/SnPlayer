@@ -41,15 +41,25 @@ class StreamingDecryptProxy {
   @visibleForTesting
   int? get port => _port;
 
-  /// 启动代理服务器（端口通过 [proxyUrl] 获取）。
+  /// 启动代理服务器（端口通过 [proxyUrl] 获取）
   Future<void> start(String encPath) async {
     final fileInfo = await CryptoService.getEncryptedFileInfo(encPath);
+    await startFromInfo(fileInfo, sourceId: encPath);
+  }
+
+  /// 用已解析的加密信息启动代理（远端播放无需本地文件）
+  ///
+  /// [sourceId] 会原样传给 [CryptoRangeSource.readRange]；远端来源忽略该值。
+  Future<void> startFromInfo(
+    EncryptedFileInfo fileInfo, {
+    required String sourceId,
+  }) async {
     final source = _injectedSource ??
         await CryptoAcceleratorResolver.resolve() ??
         DartCryptoRangeSource();
     _decryptedSize = fileInfo.decryptedSize;
     _contentType = contentTypeForMediaExtension(fileInfo.mediaExtension);
-    _encPath = encPath;
+    _encPath = sourceId;
     _key = fileInfo.key;
     _iv = fileInfo.iv;
 

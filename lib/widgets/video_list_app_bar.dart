@@ -12,6 +12,7 @@ class VideoListAppBar extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onImport;
   final VoidCallback onCleanupCache;
   final VoidCallback onStorageStats;
+  final VoidCallback onCloud;
 
   const VideoListAppBar({
     super.key,
@@ -19,6 +20,7 @@ class VideoListAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.onImport,
     required this.onCleanupCache,
     required this.onStorageStats,
+    required this.onCloud,
   });
 
   @override
@@ -60,6 +62,9 @@ class VideoListAppBar extends StatelessWidget implements PreferredSizeWidget {
           tooltip: '更多',
           onSelected: (action) {
             switch (action) {
+              case _MenuAction.cloud:
+                onCloud();
+                break;
               case _MenuAction.cleanupCache:
                 onCleanupCache();
                 break;
@@ -69,6 +74,16 @@ class VideoListAppBar extends StatelessWidget implements PreferredSizeWidget {
             }
           },
           itemBuilder: (_) => const [
+            PopupMenuItem(
+              value: _MenuAction.cloud,
+              child: Row(
+                children: [
+                  Icon(Icons.cloud_queue_rounded, size: AppSizes.iconXs),
+                  SizedBox(width: AppSpacing.spacing3),
+                  Text('云空间'),
+                ],
+              ),
+            ),
             PopupMenuItem(
               value: _MenuAction.cleanupCache,
               child: Row(
@@ -97,4 +112,4 @@ class VideoListAppBar extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
-enum _MenuAction { cleanupCache, storageStats }
+enum _MenuAction { cloud, cleanupCache, storageStats }

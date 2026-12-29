@@ -7,6 +7,7 @@ import '../models/playback_source.dart';
 import 'cache_activity_registry.dart';
 import 'path_provider_service.dart';
 import 'playback_cache_writer.dart';
+import 'playback_source_controller.dart';
 import 'safe_delete_helper.dart';
 import 'streaming_decrypt_proxy.dart';
 
@@ -47,7 +48,10 @@ class PlaybackSourceCancelledException implements Exception {
 /// 继续占用控制器/代理资源。
 ///
 /// 依赖均可注入，便于脱离真机做单元测试。
-class PlaybackSourceResolver {
+class PlaybackSourceResolver implements PlaybackSourceController {
+  @override
+  bool get canFallbackToFullDecrypt => true;
+
   PlaybackSourceResolver({
     Future<String> Function()? cacheDirProvider,
     CacheLookup? cacheLookup,
@@ -106,6 +110,7 @@ class PlaybackSourceResolver {
   /// [skipProxy] 用于代理播放失败后的重试：跳过代理直接全量解密。
   /// [isCancelled] 由持有方提供（如会话世代守卫）；取消时尽快释放资源并抛
   /// [PlaybackSourceCancelledException]。
+  @override
   Future<PlaybackSource> resolve(
     String encPath, {
     bool skipCache = false,
@@ -193,6 +198,7 @@ class PlaybackSourceResolver {
   }
 
   /// 丢弃不可用的播放源：缓存文件删除（并释放租约）、代理停止
+  @override
   Future<void> discard(PlaybackSource source) async {
     switch (source.kind) {
       case PlaybackSourceKind.cache:
@@ -217,6 +223,7 @@ class PlaybackSourceResolver {
   }
 
   /// 释放播放源持有的资源（停止并移除代理；释放缓存/全量解密产物的播放期租约）
+  @override
   Future<void> release(PlaybackSource source) async {
     switch (source.kind) {
       case PlaybackSourceKind.cache:
