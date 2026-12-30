@@ -149,7 +149,8 @@ class VideoTransformController(
                                 )
                             )
                         }
-                    }
+                    },
+                    glExecutor
                 )
                 activeTaskId = request.taskId
                 activeOutputPath = request.outputPath
