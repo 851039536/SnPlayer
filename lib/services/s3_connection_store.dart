@@ -114,7 +114,7 @@ class S3ConnectionStore {
   static JsonMapStore<S3Connection> _sharedConfigStore() {
     return _buildStore(
       directoryProvider: () async =>
-          Directory(await PathProviderService.getMewToolDir()),
+          Directory(await PathProviderService.getAppSharedDir()),
       fileName: _sharedFileName,
       includeSecrets: true,
     );

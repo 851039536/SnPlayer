@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../config/crypto.dart';
+import '../utils/playback_cache_naming.dart';
 import '../utils/temp_file_names.dart';
 import 'atomic_file_writer.dart';
 import 'cache_activity_registry.dart';
@@ -38,13 +39,14 @@ class PlaybackCacheWriter {
   /// 大小匹配且内容有效则返回缓存文件路径，否则返回 null。
   ///
   /// 校验期间短暂持有活动租约（防止与用户清空并发）；命中会记录最近使用时间
-  /// （注册表 + mtime 跨进程兜底）。需要播放期持续保护时由调用方持有外层租约
+  /// （注册表 + mtime 跨进程记录）。需要播放期持续保护时由调用方持有外层租约
   /// （见 `PlaybackSourceResolver`）。
   static Future<String?> getCachedFile(
     String encPath,
-    String cacheDir,
-  ) async {
-    final cacheFilePath = getCacheFilePath(encPath, cacheDir);
+    String cacheDir, {
+    required PlaybackCacheKey cacheKey,
+  }) async {
+    final cacheFilePath = getCacheFilePath(cacheKey, cacheDir);
     final probeLease =
         CacheActivityRegistry.pin(cacheFilePath, owner: 'cache-lookup');
     try {
@@ -114,10 +116,12 @@ class PlaybackCacheWriter {
 
   /// 生成缓存文件路径
   ///
-  /// 命名规则与 [decryptToCache] 保持一致：`play_{文件名}.mp4`
-  static String getCacheFilePath(String encPath, String cacheDir) {
-    final fileName = p.basenameWithoutExtension(encPath);
-    return p.join(cacheDir, 'play_$fileName.mp4');
+  /// 只使用 `play_<videoId>.<真实扩展名>`，不存在按路径猜测的命名。
+  static String getCacheFilePath(
+    PlaybackCacheKey cacheKey,
+    String cacheDir,
+  ) {
+    return p.join(cacheDir, PlaybackCacheNaming.fileName(cacheKey));
   }
 
   /// 解密到播放缓存文件，返回缓存文件路径
@@ -128,9 +132,10 @@ class PlaybackCacheWriter {
   static Future<String> decryptToCache(
     String encPath,
     String cacheDir, {
+    required PlaybackCacheKey cacheKey,
     void Function(double)? onProgress,
   }) async {
-    final targetPath = getCacheFilePath(encPath, cacheDir);
+    final targetPath = getCacheFilePath(cacheKey, cacheDir);
 
     // 确保缓存目录存在
     await Directory(cacheDir).create(recursive: true);

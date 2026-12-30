@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../utils/playback_cache_naming.dart';
 import 'crypto_service.dart';
 import 'file_intent_gateway.dart';
 import 'path_provider_service.dart';
@@ -25,6 +26,7 @@ class VideoKeyframeService {
   static Future<int?> snapStart({
     required String encPath,
     required String videoId,
+    required String mediaExtension,
     required int startMs,
     String? password,
   }) async {
@@ -35,8 +37,10 @@ class VideoKeyframeService {
     }
     try {
       final cacheDir = await PathProviderService.getCacheDir();
-      final cachedPath =
-          PlaybackCacheWriter.getCacheFilePath(encPath, cacheDir);
+      final cachedPath = PlaybackCacheWriter.getCacheFilePath(
+        PlaybackCacheKey(videoId: videoId, mediaExtension: mediaExtension),
+        cacheDir,
+      );
       final cached = await _snapOnPlainPath(cachedPath, startMs);
       if (cached != null) {
         _remember(cacheKey, cached);

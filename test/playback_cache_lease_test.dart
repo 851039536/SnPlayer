@@ -10,6 +10,7 @@ import 'package:sn_player/services/crypto_service.dart';
 import 'package:sn_player/services/playback_cache_manager.dart';
 import 'package:sn_player/services/playback_cache_writer.dart';
 import 'package:sn_player/services/temp_file_sweeper.dart';
+import 'package:sn_player/utils/playback_cache_naming.dart';
 
 import 'support/streaming_test_fixtures.dart';
 
@@ -390,8 +391,12 @@ void main() {
           size: 4096,
           name: 'small',
         );
+        const cacheKey = PlaybackCacheKey(
+          videoId: 'small',
+          mediaExtension: 'mp4',
+        );
         final targetPath =
-            PlaybackCacheWriter.getCacheFilePath(fixture.encPath, cacheDir);
+            PlaybackCacheWriter.getCacheFilePath(cacheKey, cacheDir);
 
         // 用 CryptoService 测试接缝模拟慢解密：写出精确产物后阻塞，观察写入期保护
         CryptoService.debugWorkerRunner = ({
@@ -408,8 +413,11 @@ void main() {
           await releaseGate.future;
         };
 
-        final writeFuture =
-            PlaybackCacheWriter.decryptToCache(fixture.encPath, cacheDir);
+        final writeFuture = PlaybackCacheWriter.decryptToCache(
+          fixture.encPath,
+          cacheDir,
+          cacheKey: cacheKey,
+        );
         await entered.future;
 
         expect(CacheActivityRegistry.isPinned(targetPath), isTrue,

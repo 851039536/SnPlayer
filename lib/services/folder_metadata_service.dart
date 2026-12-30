@@ -1,37 +1,23 @@
-// lib/services/folder_metadata_service.dart — 文件夹元数据服务（.folders.json 事务队列/严格一致的创建与删除，物理目录与元数据保持一致）
+// lib/services/folder_metadata_service.dart — 文件夹元数据服务（私有 folders.json 事务队列/严格一致的创建与删除，物理目录与元数据保持一致）
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:path/path.dart' as p;
-import 'package:uuid/uuid.dart';
 
-import '../config/storage.dart';
 import '../models/video_folder.dart';
-import '../utils/file_utils.dart';
-import 'atomic_file_writer.dart';
+import '../utils/crypto_utils.dart';
+import '../utils/enc_v3_format.dart';
+import '../utils/vault_path.dart';
 import 'folder_coordinator.dart';
+import 'folder_index_store.dart';
 import 'path_provider_service.dart';
 
-/// 文件夹元数据瞬态读取失败（IO 错误或损坏后备份失败）
-///
-/// 与「文件不存在」（返回空表）和「内容损坏但已成功备份」（返回空表）区分：
-/// 抛出该异常时调用方不得继续执行「读-改-写」，避免用空表覆盖磁盘上的原始数据。
-class FolderMetadataReadException implements Exception {
-  final String message;
-  final Object? cause;
-
-  const FolderMetadataReadException(this.message, [this.cause]);
-
-  @override
-  String toString() => cause == null ? message : '$message: $cause';
-}
+export 'folder_index_store.dart' show FolderMetadataReadException;
 
 /// 文件夹元数据服务
 ///
-/// 负责 .folders.json 的读写、串行事务队列，以及"物理目录 + 元数据"一致性。
+/// 负责私有 folders.json 的读写、串行事务队列，以及"物理目录 + 元数据"一致性。
 /// 删除文件夹先向 [FolderCoordinator] 取得独占删除租约（存在活动写入租约时立即
 /// 返回 notEmpty），并在租约内完成「元数据保存 → 物理目录复检 → 删除 → 失败回滚」。
 class FolderMetadataService {
@@ -64,131 +50,12 @@ class FolderMetadataService {
     return completer.future;
   }
 
-  /// 读取 .folders.json
-  ///
-  /// - 文件不存在：返回空列表（可安全写入新文件）
-  /// - 内容损坏（非 UTF-8 / JSON 解析失败 / 顶层非数组 / 记录解析抛错）：
-  ///   先把原文件原子改名为唯一 `.corrupt.bak` 备份，再以空表继续
-  /// - 瞬态 IO 失败或损坏备份失败：抛 [FolderMetadataReadException]，不返回可写空表，
-  ///   下一次读取可重试；调用方（事务队列）不会用空表覆盖磁盘数据
-  static Future<List<VideoFolder>> loadFolders() async {
-    final lockDir = await PathProviderService.getLockVideoDir();
-    final file = File(p.join(lockDir, foldersJsonFileName));
+  /// 读取应用私有文件夹索引（必要时迁移旧共享索引）
+  static Future<List<VideoFolder>> loadFolders() => FolderIndexStore.load();
 
-    // 元数据路径必须是普通文件：不存在 → 空表；被同名目录/其它实体占据 → 视为
-    // 读取失败（绝不能当成"缺失"返回可写空表并覆盖/绕过原数据）
-    final FileSystemEntityType type;
-    try {
-      type = await FileSystemEntity.type(file.path);
-    } catch (e) {
-      throw FolderMetadataReadException('无法检查文件夹元数据路径', e);
-    }
-    if (type == FileSystemEntityType.notFound) {
-      return [];
-    }
-    if (type != FileSystemEntityType.file) {
-      throw const FolderMetadataReadException('文件夹元数据路径不是普通文件');
-    }
-
-    final List<int> bytes;
-    try {
-      bytes = await file.readAsBytes();
-    } on FileSystemException catch (e) {
-      FileSystemEntityType after;
-      try {
-        after = await FileSystemEntity.type(file.path);
-      } catch (e2) {
-        throw FolderMetadataReadException('读取文件夹元数据失败', e2);
-      }
-      if (after == FileSystemEntityType.notFound) {
-        return [];
-      }
-      throw FolderMetadataReadException('读取文件夹元数据失败', e);
-    } catch (e) {
-      throw FolderMetadataReadException('读取文件夹元数据失败', e);
-    }
-
-    final String content;
-    try {
-      content = utf8.decode(bytes);
-    } on FormatException catch (e) {
-      return _recoverCorrupt(file, '不是有效 UTF-8: $e');
-    }
-
-    final dynamic decoded;
-    try {
-      decoded = json.decode(content);
-    } catch (e) {
-      return _recoverCorrupt(file, 'JSON 解析失败: $e');
-    }
-    if (decoded is! List) {
-      return _recoverCorrupt(file, '顶层不是 JSON 数组');
-    }
-    try {
-      return decoded
-          .map<VideoFolder>(
-            (j) => VideoFolder.fromJson(j as Map<String, dynamic>),
-          )
-          .toList();
-    } catch (e) {
-      return _recoverCorrupt(file, '记录解析失败: $e');
-    }
-  }
-
-  /// 损坏文件先改名为唯一备份再返回空表；备份失败则拒绝继续（不覆盖原文件）
-  static Future<List<VideoFolder>> _recoverCorrupt(
-    File file,
-    String reason,
-  ) async {
-    final backupPath = await _backupCorruptFile(file, reason);
-    debugPrint('[SnPlayer] FolderMetadataService.loadFolders: '
-        '元数据损坏（$reason），已备份为 $backupPath');
-    return [];
-  }
-
-  static Future<String> _backupCorruptFile(File file, String reason) async {
-    final micros = DateTime.now().microsecondsSinceEpoch;
-    final backupPath = '${file.path}.$micros.corrupt.bak';
-    try {
-      await file.rename(backupPath);
-    } on FileSystemException catch (e) {
-      bool exists;
-      try {
-        exists = await file.exists();
-      } catch (_) {
-        exists = true;
-      }
-      if (!exists) {
-        // 读取后、备份前文件被外部删除：无需备份，空表可写
-        return backupPath;
-      }
-      throw FolderMetadataReadException(
-        '文件夹元数据损坏（$reason）且备份失败，拒绝覆盖原文件',
-        e,
-      );
-    }
-    return backupPath;
-  }
-
-  /// 保存 .folders.json
-  ///
-  /// 写临时文件后 rename 原子替换，防写入中途崩溃损坏元数据。
-  static Future<bool> saveFolders(List<VideoFolder> folders) async {
-    try {
-      final lockDir = await PathProviderService.getLockVideoDir();
-      final file = File(p.join(lockDir, foldersJsonFileName));
-      final jsonList = folders.map((f) => f.toJson()).toList();
-      await AtomicFileWriter.write(
-        targetPath: file.path,
-        writeTemp: (tmpPath) =>
-            File(tmpPath).writeAsString(json.encode(jsonList), flush: true),
-      );
-      return true;
-    } catch (e) {
-      debugPrint('[SnPlayer] FolderMetadataService.saveFolders: $e');
-      return false;
-    }
-  }
+  /// 原子保存应用私有文件夹索引
+  static Future<bool> saveFolders(List<VideoFolder> folders) =>
+      FolderIndexStore.save(folders);
 
   /// 在互斥队列中执行一次"读取最新元数据 → 修改 → 保存"操作
   ///
@@ -223,13 +90,11 @@ class FolderMetadataService {
     return _runExclusive(() async {
       Directory? folderDir;
       try {
-        final now = DateTime.now();
-        final timestamp = FileUtils.formatCompactDateTime(now);
-        final uuid = _generateShortUuid();
-        final folderName = 'folder_${timestamp}_$uuid';
-
-        final lockDir = await PathProviderService.getLockVideoDir();
-        folderDir = Directory(p.join(lockDir, folderName));
+        final folderName =
+            'folder_${EncV3Format.fileIdHex(CryptoUtils.generateRandomBytes(16))}';
+        final folderPath =
+            await PathProviderService.getVaultFolderDir(folderName);
+        folderDir = Directory(folderPath);
         await folderDir.create();
 
         final folder = VideoFolder(
@@ -288,10 +153,20 @@ class FolderMetadataService {
   static Future<DeleteFolderResult> _deleteFolderLocked(
     String folderName,
   ) async {
-    final lockDir = await PathProviderService.getLockVideoDir();
-    final folderDir = Directory(p.join(lockDir, folderName));
-
-    final exists = await folderDir.exists();
+    if (!VaultPath.isValidFolderId(folderName)) {
+      return DeleteFolderResult.saveFailed;
+    }
+    final folderDir =
+        Directory(await PathProviderService.getVaultFolderDir(folderName));
+    final type = await FileSystemEntity.type(
+      folderDir.path,
+      followLinks: false,
+    );
+    if (type != FileSystemEntityType.notFound &&
+        type != FileSystemEntityType.directory) {
+      return DeleteFolderResult.saveFailed;
+    }
+    final exists = type == FileSystemEntityType.directory;
     if (exists) {
       final initialContents = await folderDir.list().toList();
       if (initialContents.isNotEmpty) {
@@ -379,10 +254,5 @@ class FolderMetadataService {
     } catch (_) {
       // 回滚删除失败：留下空目录，无元数据不显示为标签，不影响正确性
     }
-  }
-
-  static String _generateShortUuid() {
-    // 使用 uuid v4 生成真正随机的 UUID，截取前 8 位作为短 ID
-    return const Uuid().v4().substring(0, 8);
   }
 }

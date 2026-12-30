@@ -10,6 +10,7 @@ import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
 import '../services/file_intent_gateway.dart';
 import '../utils/file_utils.dart';
+import '../utils/playback_cache_naming.dart';
 import '../widgets/action_sheet.dart';
 import '../widgets/app_snack_bar.dart';
 import '../widgets/crypto_progress_dialog.dart';
@@ -131,6 +132,10 @@ class VideoActionsHandler {
         builder: (_) => VideoPlayerScreen(
           videoId: video.id,
           encPath: video.encPath,
+          cacheKey: PlaybackCacheKey(
+            videoId: video.id,
+            mediaExtension: video.mediaExtension,
+          ),
           title: video.displayName,
           // 播放时补全元信息（部分解密无法解析 moov 的视频靠这条路径兜底）
           onMetadata: (metadata) =>

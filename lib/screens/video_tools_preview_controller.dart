@@ -6,12 +6,14 @@ import 'package:flutter/foundation.dart';
 import 'package:video_player/video_player.dart';
 
 import '../models/video_item.dart';
+import '../utils/playback_cache_naming.dart';
 import '../utils/percent.dart';
 import 'tool_preview_session.dart';
 
 /// 创建预览会话的工厂（测试注入假 resolver/假控制器）
 typedef ToolPreviewSessionFactory = ToolPreviewSession Function(
   String encPath,
+  PlaybackCacheKey cacheKey,
   void Function(double progress)? onDecryptProgress,
 );
 
@@ -30,10 +32,12 @@ class VideoToolsPreviewController extends ChangeNotifier {
 
   static ToolPreviewSession _defaultSessionFactory(
     String encPath,
+    PlaybackCacheKey cacheKey,
     void Function(double progress)? onDecryptProgress,
   ) {
     return ToolPreviewSession(
       encPath: encPath,
+      cacheKey: cacheKey,
       onDecryptProgress: onDecryptProgress,
     );
   }
@@ -105,6 +109,10 @@ class VideoToolsPreviewController extends ChangeNotifier {
     notifyListeners();
     final session = _sessionFactory(
       video.encPath,
+      PlaybackCacheKey(
+        videoId: video.id,
+        mediaExtension: video.mediaExtension,
+      ),
       (value) => _reportProgress(gen, value),
     );
     try {

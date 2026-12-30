@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../utils/export_file_naming.dart';
+import '../utils/path_key.dart';
 
 /// 目标路径冲突（已被其他操作预留，或磁盘上已存在）
 class OutputPathConflictException implements Exception {
@@ -14,8 +15,7 @@ class OutputPathConflictException implements Exception {
   /// 用户/日志可读原因
   final String message;
 
-  const OutputPathConflictException(this.path,
-      [this.message = '目标路径已被占用或已存在']);
+  const OutputPathConflictException(this.path, [this.message = '目标路径已被占用或已存在']);
 
   @override
   String toString() => '$message：$path';
@@ -114,7 +114,7 @@ class OutputPathCoordinator {
   ///
   /// 已预留则返回 null；调用方随后必须复核磁盘并负责 [OutputPathReservation.release]。
   static OutputPathReservation? tryReserve(String path) {
-    final key = _key(path);
+    final key = PathKey.of(path);
     if (_reserved.contains(key)) {
       return null;
     }
@@ -123,7 +123,7 @@ class OutputPathCoordinator {
   }
 
   /// 该路径当前是否被进程内预留
-  static bool isReserved(String path) => _reserved.contains(_key(path));
+  static bool isReserved(String path) => _reserved.contains(PathKey.of(path));
 
   /// 异步检查磁盘后预留：目标已存在或被预留返回 null（不会占位泄漏）
   static Future<OutputPathReservation?> tryReserveNoClobber(String path) async {
@@ -202,12 +202,7 @@ class OutputPathCoordinator {
   static void resetForTesting() => _reserved.clear();
 
   static void _remove(OutputPathReservation reservation) {
-    _reserved.remove(_key(reservation.path));
-  }
-
-  static String _key(String path) {
-    final normalized = p.normalize(p.absolute(path));
-    return Platform.isWindows ? normalized.toLowerCase() : normalized;
+    _reserved.remove(PathKey.of(reservation.path));
   }
 
   /// 目标路径是否已被任何文件系统实体占用（文件/目录/链接）

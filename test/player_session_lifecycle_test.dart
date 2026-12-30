@@ -14,9 +14,12 @@ import 'package:sn_player/services/playback_cache_manager.dart';
 import 'package:sn_player/services/playback_source_resolver.dart';
 import 'package:sn_player/services/streaming_decrypt_proxy.dart';
 import 'package:sn_player/services/temp_file_sweeper.dart';
+import 'package:sn_player/utils/playback_cache_naming.dart';
 import 'package:video_player/video_player.dart';
 
 import 'support/fake_video_player_controller.dart';
+
+const _cacheKey = PlaybackCacheKey(videoId: 'v1', mediaExtension: 'mp4');
 
 Future<void> _waitUntil(
   bool Function() condition, {
@@ -105,14 +108,14 @@ PlaybackSourceResolver _proxyResolver(
   var index = 0;
   return PlaybackSourceResolver(
     cacheDirProvider: () async => cacheDir,
-    cacheLookup: cacheLookup ?? (_, __) async => null,
+    cacheLookup: cacheLookup ?? (_, __, {required PlaybackCacheKey cacheKey}) async => null,
     proxyFactory: () {
       final proxy = index < proxies.length ? proxies[index] : proxies.last;
       index++;
       return proxy;
     },
     fullDecrypt: fullDecrypt ??
-        (_, __, {onProgress}) async => p.join(cacheDir, 'play_fallback.mp4'),
+        (_, __, {required PlaybackCacheKey cacheKey, onProgress}) async => p.join(cacheDir, 'play_fallback.mp4'),
   );
 }
 
@@ -147,6 +150,7 @@ void main() {
     final session = PlayerPlaybackSession(
       videoId: 'v1',
       encPath: '/videos/v1.enc',
+        cacheKey: _cacheKey,
       resolver: _proxyResolver([proxy]),
       controllerFactory: _controllerFactory([controller]),
       loadPosition: (_) async => const Duration(seconds: 30),
@@ -220,6 +224,7 @@ void main() {
     final session = PlayerPlaybackSession(
       videoId: 'v1',
       encPath: '/videos/v1.enc',
+        cacheKey: _cacheKey,
       resolver: _proxyResolver([proxy]),
       controllerFactory: (source) {
         created.add(source);
@@ -257,6 +262,7 @@ void main() {
     final session = PlayerPlaybackSession(
       videoId: 'v1',
       encPath: '/videos/v1.enc',
+        cacheKey: _cacheKey,
       resolver: _proxyResolver([proxy]),
       controllerFactory: _controllerFactory([controller]),
       loadPosition: (_) async => null,
@@ -292,6 +298,7 @@ void main() {
     final session = PlayerPlaybackSession(
       videoId: 'v1',
       encPath: '/videos/v1.enc',
+        cacheKey: _cacheKey,
       resolver: _proxyResolver([proxy]),
       controllerFactory: _controllerFactory([controller]),
       loadPosition: (_) {
@@ -326,6 +333,7 @@ void main() {
     final session = PlayerPlaybackSession(
       videoId: 'v1',
       encPath: '/videos/v1.enc',
+        cacheKey: _cacheKey,
       resolver: _proxyResolver([proxy]),
       controllerFactory: _controllerFactory([controller]),
       loadPosition: (_) async => null,
@@ -361,6 +369,7 @@ void main() {
     final session = PlayerPlaybackSession(
       videoId: 'v1',
       encPath: '/videos/v1.enc',
+        cacheKey: _cacheKey,
       resolver: _proxyResolver([proxy1, proxy2]),
       controllerFactory: (source) {
         final controller = created.isEmpty ? c1 : c2;
@@ -409,11 +418,12 @@ void main() {
       final session = PlayerPlaybackSession(
         videoId: 'v1',
         encPath: '/videos/v1.enc',
+        cacheKey: _cacheKey,
         resolver: PlaybackSourceResolver(
           cacheDirProvider: () async => tempDir.path,
-          cacheLookup: (_, __) async => cachePath,
+          cacheLookup: (_, __, {required PlaybackCacheKey cacheKey}) async => cachePath,
           proxyFactory: () => proxy,
-          fullDecrypt: (_, __, {onProgress}) async =>
+          fullDecrypt: (_, __, {required PlaybackCacheKey cacheKey, onProgress}) async =>
               p.join(tempDir.path, 'play_v1.mp4'),
         ),
         controllerFactory:
@@ -460,11 +470,12 @@ void main() {
       final session = PlayerPlaybackSession(
         videoId: 'v1',
         encPath: '/videos/v1.enc',
+        cacheKey: _cacheKey,
         resolver: PlaybackSourceResolver(
           cacheDirProvider: () async => tempDir.path,
-          cacheLookup: (_, __) async => null,
+          cacheLookup: (_, __, {required PlaybackCacheKey cacheKey}) async => null,
           proxyFactory: () => proxy,
-          fullDecrypt: (encPath, cacheDir, {onProgress}) async {
+          fullDecrypt: (encPath, cacheDir, {required PlaybackCacheKey cacheKey, onProgress}) async {
             fullDecryptCalls++;
             return fallbackPath;
           },
@@ -504,6 +515,7 @@ void main() {
     final session = PlayerPlaybackSession(
       videoId: 'v1',
       encPath: '/videos/v1.enc',
+        cacheKey: _cacheKey,
       resolver: _proxyResolver([proxy]),
       controllerFactory: _controllerFactory([controller]),
       loadPosition: (_) async => null,
@@ -527,6 +539,7 @@ void main() {
     final session = PlayerPlaybackSession(
       videoId: 'v1',
       encPath: '/videos/v1.enc',
+        cacheKey: _cacheKey,
       resolver: _proxyResolver([proxy]),
       controllerFactory: _controllerFactory([controller]),
       loadPosition: (_) async {
@@ -569,11 +582,12 @@ void main() {
       final session = PlayerPlaybackSession(
         videoId: 'v1',
         encPath: '/videos/v1.enc',
+        cacheKey: _cacheKey,
         resolver: PlaybackSourceResolver(
           cacheDirProvider: () async => playDir.path,
-          cacheLookup: (_, __) async => cachePath,
+          cacheLookup: (_, __, {required PlaybackCacheKey cacheKey}) async => cachePath,
           proxyFactory: _FakeProxy.new,
-          fullDecrypt: (_, __, {onProgress}) async => cachePath,
+          fullDecrypt: (_, __, {required PlaybackCacheKey cacheKey, onProgress}) async => cachePath,
         ),
         controllerFactory: _controllerFactory([controller]),
         loadPosition: (_) async => null,
@@ -621,6 +635,7 @@ void main() {
     final session = PlayerPlaybackSession(
       videoId: 'v1',
       encPath: '/videos/v1.enc',
+        cacheKey: _cacheKey,
       resolver: _proxyResolver([proxy]),
       controllerFactory: _controllerFactory([controller]),
       loadPosition: (_) async => null,

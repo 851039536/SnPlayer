@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../utils/temp_file_names.dart';
+import '../utils/path_key.dart';
 import 'path_provider_service.dart';
 
 /// 在途临时件标记注册表（进程内）
@@ -17,20 +18,15 @@ class ActiveTempRegistry {
 
   static final Map<String, int> _active = {};
 
-  static String _key(String path) {
-    final normalized = p.normalize(p.absolute(path));
-    return Platform.isWindows ? normalized.toLowerCase() : normalized;
-  }
-
   /// 标记临时件正在使用（支持同一路径重入计数）
   static void markActive(String path) {
-    final key = _key(path);
+    final key = PathKey.of(path);
     _active[key] = (_active[key] ?? 0) + 1;
   }
 
   /// 取消在用标记（计数归零后移除）
   static void unmarkActive(String path) {
-    final key = _key(path);
+    final key = PathKey.of(path);
     final count = _active[key];
     if (count == null) {
       return;
@@ -43,7 +39,7 @@ class ActiveTempRegistry {
   }
 
   /// 该临时件当前是否被标记为在用
-  static bool isActive(String path) => _active.containsKey(_key(path));
+  static bool isActive(String path) => _active.containsKey(PathKey.of(path));
 
   /// 当前在用标记数量（调试/测试用）
   static int get activeCount => _active.length;
@@ -99,11 +95,11 @@ class TempFileSweeper {
     final deleted = <String>[];
     final skipped = <String>[];
     final failed = <String>[];
-    final protectedKeys = protectedPaths.map(_pathKey).toSet();
+    final protectedKeys = protectedPaths.map(PathKey.of).toSet();
     final visitedDirs = <String>{};
 
     for (final dirPath in directories) {
-      final dirKey = _pathKey(dirPath);
+      final dirKey = PathKey.of(dirPath);
       if (!visitedDirs.add(dirKey)) {
         continue;
       }
@@ -123,7 +119,7 @@ class TempFileSweeper {
           if (!TempFileNames.isTempName(name)) {
             continue;
           }
-          if (protectedKeys.contains(_pathKey(entity.path)) ||
+          if (protectedKeys.contains(PathKey.of(entity.path)) ||
               ActiveTempRegistry.isActive(entity.path)) {
             skipped.add(entity.path);
             continue;
@@ -157,13 +153,7 @@ class TempFileSweeper {
     Iterable<String>? directories,
     Set<String> protectedPaths = const {},
   }) async {
-    final dirs = directories ??
-        <String>[
-          await PathProviderService.getLockVideoDir(),
-          await PathProviderService.getUnlockVideoDir(),
-          await PathProviderService.getCacheDir(),
-          await PathProviderService.getThumbCacheDir(),
-        ];
+    final dirs = directories ?? await PathProviderService.getManagedMediaDirs();
     final report = await sweepDirectories(dirs, protectedPaths: protectedPaths);
     if (report.deletedCount > 0 || report.hasFailures) {
       debugPrint('[SnPlayer] TempFileSweeper: 启动清理临时件 '
@@ -171,10 +161,5 @@ class TempFileSweeper {
           '失败 ${report.failedPaths.length} 个');
     }
     return report;
-  }
-
-  static String _pathKey(String path) {
-    final normalized = p.normalize(p.absolute(path));
-    return Platform.isWindows ? normalized.toLowerCase() : normalized;
   }
 }

@@ -9,6 +9,7 @@ import '../models/storage_stats.dart';
 import '../models/video_item.dart';
 import '../models/video_metadata.dart';
 import '../utils/encrypted_file_naming.dart';
+import '../utils/vault_path.dart';
 import 'directory_walker.dart';
 import 'folder_coordinator.dart';
 import 'output_path_coordinator.dart';
@@ -38,11 +39,7 @@ class StorageService {
   /// 清扫在整个进程内只执行一次：后续列表刷新/导入/工具刷新再次调用本方法时
   /// 不会重复清扫，避免误删正在进行的缩略图/工具临时件。
   static Future<void> initDirectories() async {
-    final dirs = [
-      await PathProviderService.getLockVideoDir(),
-      await PathProviderService.getUnlockVideoDir(),
-      await PathProviderService.getCacheDir(),
-    ];
+    final dirs = await PathProviderService.getManagedMediaDirs();
     for (final dir in dirs) {
       await Directory(dir).create(recursive: true);
     }
@@ -62,10 +59,7 @@ class StorageService {
 
   static Future<void> _sweepStartupTemps(List<String> dirs) async {
     try {
-      final thumbCacheDir = await PathProviderService.getThumbCacheDir();
-      await TempFileSweeper.sweepAppManagedDirs(
-        directories: [...dirs, thumbCacheDir],
-      );
+      await TempFileSweeper.sweepAppManagedDirs(directories: dirs);
     } catch (e) {
       debugPrint('[SnPlayer] StorageService.initDirectories 临时件清扫失败: $e');
     }
@@ -79,46 +73,29 @@ class StorageService {
     _startupSweep = null;
   }
 
-  /// 扫描 LockVideo 目录下的 v3 `.enc` 文件（旧 v2/损坏文件被忽略，不改动）
+  /// 扫描加密库根及一层文件夹内的 v3 `.enc` 文件（旧 v2/损坏文件被忽略，不改动）
   ///
   /// 同时清理历史版本残留在媒体目录的 `.tenc` 缩略图（可再生的旧产物）。
   /// 已存元信息 JSON 的瞬态读取失败只记录日志并继续扫描，不阻断列表。
   static Future<List<VideoItem>> scanEncryptedVideos() async {
-    final lockDir = await PathProviderService.getLockVideoDir();
-    final dir = Directory(lockDir);
-    if (!await dir.exists()) {
-      return [];
-    }
-
+    final lockDir = await PathProviderService.getVaultDir();
     final videos = <VideoItem>[];
     final storedMetadata = await _loadStoredMetadataSafely();
-    final lockDirName = p.basename(lockDir);
-
-    await for (final entity in dir.list(recursive: true)) {
-      if (entity is File &&
-          EncryptedFileNaming.isLegacyThumbPath(entity.path)) {
-        try {
-          await entity.delete();
-        } catch (e) {
-          debugPrint('[SnPlayer] StorageService.scanEncryptedVideos 清理旧缩略图: $e');
+    final encFiles = await _collectVaultEncFiles(
+      lockDir,
+      cleanupLegacyThumbs: true,
+    );
+    for (final entry in encFiles) {
+      final video = await V3FileService.buildVideoItem(
+        entry.file,
+        folderName: entry.folderId,
+      );
+      if (video != null) {
+        final metadata = storedMetadata[video.id];
+        if (metadata != null) {
+          video.applyMetadata(metadata);
         }
-        continue;
-      }
-      if (entity is File &&
-          entity.path.endsWith(EncryptedFileNaming.encExtension)) {
-        final parentDir = p.basename(p.dirname(entity.path));
-        final folderName = parentDir == lockDirName ? null : parentDir;
-        final video = await V3FileService.buildVideoItem(
-          entity,
-          folderName: folderName,
-        );
-        if (video != null) {
-          final metadata = storedMetadata[video.id];
-          if (metadata != null) {
-            video.applyMetadata(metadata);
-          }
-          videos.add(video);
-        }
+        videos.add(video);
       }
     }
 
@@ -138,6 +115,52 @@ class StorageService {
     }
   }
 
+  /// 只遍历加密库根与直属真实文件夹，不进入嵌套目录或符号链接
+  static Future<List<({File file, String? folderId})>> _collectVaultEncFiles(
+    String vaultRoot, {
+    bool cleanupLegacyThumbs = false,
+  }) async {
+    final result = <({File file, String? folderId})>[];
+    final root = Directory(vaultRoot);
+    if (!await root.exists()) {
+      return result;
+    }
+
+    Future<void> collectFrom(Directory dir, String? folderId) async {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File) {
+          continue;
+        }
+        if (EncryptedFileNaming.isLegacyThumbPath(entity.path)) {
+          if (cleanupLegacyThumbs) {
+            try {
+              await entity.delete();
+            } catch (e) {
+              debugPrint('[SnPlayer] StorageService 清理旧缩略图: $e');
+            }
+          }
+          continue;
+        }
+        if (entity.path.endsWith(EncryptedFileNaming.encExtension)) {
+          result.add((file: entity, folderId: folderId));
+        }
+      }
+    }
+
+    await collectFrom(root, null);
+    await for (final entity in root.list(followLinks: false)) {
+      if (entity is! Directory) {
+        continue;
+      }
+      final folderId = p.basename(entity.path);
+      if (!VaultPath.isValidFolderId(folderId)) {
+        continue;
+      }
+      await collectFrom(entity, folderId);
+    }
+    return result;
+  }
+
   /// 按存活视频 id 清理孤儿缩略图缓存与元信息记录（不抛异常）
   ///
   /// 必须在完整扫描提交后调用；[shouldContinue] 返回 false 时（已有更新一轮扫描）
@@ -149,7 +172,7 @@ class StorageService {
     var thumbs = 0;
     var metadata = 0;
     try {
-      final lockDir = await PathProviderService.getLockVideoDir();
+      final lockDir = await PathProviderService.getVaultDir();
       if (!await Directory(lockDir).exists()) {
         return (thumbs: 0, metadata: 0);
       }
@@ -196,14 +219,10 @@ class StorageService {
     String folderName,
     String encryptedFileName,
   ) async {
-    final lockDir = await PathProviderService.getLockVideoDir();
     final encName = encryptedFileName.endsWith(EncryptedFileNaming.encExtension)
         ? encryptedFileName
         : '$encryptedFileName${EncryptedFileNaming.encExtension}';
-    if (folderName.isNotEmpty) {
-      return p.join(lockDir, folderName, encName);
-    }
-    return p.join(lockDir, encName);
+    return PathProviderService.getVaultFilePath(folderName, encName);
   }
 
   /// 移动视频到目标文件夹（只移动 `.enc`；缩略图在应用缓存目录按 fileId 关联）
@@ -218,16 +237,13 @@ class StorageService {
     FolderWriteLease? folderLease;
     OutputPathReservation? reservation;
     try {
-      final lockDir = await PathProviderService.getLockVideoDir();
-      final normalizedFolder = (targetFolderName == null ||
-              targetFolderName.trim().isEmpty)
-          ? null
-          : targetFolderName;
-      final targetDir = normalizedFolder != null
-          ? p.join(lockDir, normalizedFolder)
-          : lockDir;
+      final normalizedFolder =
+          (targetFolderName == null || targetFolderName.trim().isEmpty)
+              ? null
+              : targetFolderName;
       final encFileName = p.basename(video.encPath);
-      final newEncPath = p.join(targetDir, encFileName);
+      final newEncPath = await PathProviderService.getVaultFilePath(
+          normalizedFolder, encFileName);
 
       // 目标与源相同（移回原文件夹）视为成功，无需移动
       if (p.equals(newEncPath, video.encPath)) {
@@ -281,23 +297,16 @@ class StorageService {
   /// - cacheSize：播放磁盘缓存（play_cache 目录，可清理）
   /// - thumbCacheSize：缩略图磁盘缓存（thumb_cache 目录，可清理）
   static Future<StorageStats> getStorageStats() async {
-    final lockDir = await PathProviderService.getLockVideoDir();
+    final lockDir = await PathProviderService.getVaultDir();
     final cacheDir = await PathProviderService.getCacheDir();
     final thumbCacheDir = await PathProviderService.getThumbCacheDir();
-    final dir = Directory(lockDir);
-
     int encCount = 0;
     int encSize = 0;
-
-    if (await dir.exists()) {
-      await for (final entity in dir.list(recursive: true)) {
-        if (entity is File &&
-            entity.path.endsWith(EncryptedFileNaming.encExtension)) {
-          final stat = await entity.stat();
-          encCount++;
-          encSize += stat.size;
-        }
-      }
+    final encFiles = await _collectVaultEncFiles(lockDir);
+    for (final entry in encFiles) {
+      final stat = await entry.file.stat();
+      encCount++;
+      encSize += stat.size;
     }
 
     final playCache = await _dirFileStats(cacheDir);

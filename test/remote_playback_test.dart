@@ -10,6 +10,7 @@ import 'package:sn_player/screens/player_session.dart';
 import 'package:sn_player/services/playback_source_resolver.dart';
 import 'package:sn_player/services/remote_playback_resolver.dart';
 import 'package:sn_player/services/remote_video_service.dart';
+import 'package:sn_player/utils/playback_cache_naming.dart';
 
 import 'support/fake_s3_server.dart';
 import 'support/fake_video_player_controller.dart';
@@ -75,6 +76,10 @@ void main() {
     final entry = entries.single;
     expect(entry.isVideo, isTrue);
     final info = service.playbackInfo(entry);
+    final cacheKey = PlaybackCacheKey(
+      videoId: key,
+      mediaExtension: info.mediaExtension,
+    );
 
     final resolver = RemotePlaybackResolver(
       service: service,
@@ -85,15 +90,15 @@ void main() {
     );
     expect(resolver.canFallbackToFullDecrypt, isFalse);
     await expectLater(
-      resolver.resolve(key, skipProxy: true),
+      resolver.resolve(key, cacheKey: cacheKey, skipProxy: true),
       throwsA(isA<StateError>()),
     );
     await expectLater(
-      resolver.resolve(key, isCancelled: () => true),
+      resolver.resolve(key, cacheKey: cacheKey, isCancelled: () => true),
       throwsA(isA<PlaybackSourceCancelledException>()),
     );
 
-    final source = await resolver.resolve(key);
+    final source = await resolver.resolve(key, cacheKey: cacheKey);
     expect(source.kind, PlaybackSourceKind.proxy);
     final proxyUrl = source.url!;
 
@@ -149,6 +154,10 @@ void main() {
     final session = PlayerPlaybackSession(
       videoId: 'remote:test-bucket/$key',
       encPath: '',
+      cacheKey: PlaybackCacheKey(
+        videoId: 'remote:test-bucket/$key',
+        mediaExtension: info.mediaExtension,
+      ),
       context: sessionContext,
       controllerFactory: (source) {
         resolvedSource = source;

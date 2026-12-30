@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/playback_source.dart';
+import '../utils/playback_cache_naming.dart';
 import 'cache_activity_registry.dart';
 import 'path_provider_service.dart';
 import 'playback_cache_writer.dart';
@@ -11,11 +12,16 @@ import 'playback_source_controller.dart';
 import 'safe_delete_helper.dart';
 import 'streaming_decrypt_proxy.dart';
 
-typedef CacheLookup = Future<String?> Function(String encPath, String cacheDir);
+typedef CacheLookup = Future<String?> Function(
+  String encPath,
+  String cacheDir, {
+  required PlaybackCacheKey cacheKey,
+});
 typedef ProxyFactory = StreamingDecryptProxy Function();
 typedef FullDecrypt = Future<String> Function(
   String encPath,
   String cacheDir, {
+  required PlaybackCacheKey cacheKey,
   void Function(double)? onProgress,
 });
 typedef CacheDiscard = Future<bool> Function(String path);
@@ -113,6 +119,7 @@ class PlaybackSourceResolver implements PlaybackSourceController {
   @override
   Future<PlaybackSource> resolve(
     String encPath, {
+    required PlaybackCacheKey cacheKey,
     bool skipCache = false,
     bool skipProxy = false,
     void Function(double)? onProgress,
@@ -122,11 +129,13 @@ class PlaybackSourceResolver implements PlaybackSourceController {
     _throwIfCancelled(isCancelled);
 
     if (!skipCache) {
-      final expectedPath = PlaybackCacheWriter.getCacheFilePath(encPath, cacheDir);
+      final expectedPath =
+          PlaybackCacheWriter.getCacheFilePath(cacheKey, cacheDir);
       // 先加租约再查询：消除「查询命中 → 开始播放」之间缓存可被清空的窗口
       final preLease = _cachePinner(expectedPath);
       try {
-        final cached = await _cacheLookup(encPath, cacheDir);
+        final cached =
+            await _cacheLookup(encPath, cacheDir, cacheKey: cacheKey);
         _throwIfCancelled(isCancelled);
         if (cached != null) {
           if (p.equals(cached, expectedPath)) {
@@ -174,13 +183,15 @@ class PlaybackSourceResolver implements PlaybackSourceController {
       _throwIfCancelled(isCancelled);
     }
 
-    final expectedPath = PlaybackCacheWriter.getCacheFilePath(encPath, cacheDir);
+    final expectedPath =
+        PlaybackCacheWriter.getCacheFilePath(cacheKey, cacheDir);
     // 全量解密前先为目标缓存加租约：覆盖写入到播放的全程，无无保护窗口
     final writeLease = _cachePinner(expectedPath);
     try {
       final path = await _fullDecrypt(
         encPath,
         cacheDir,
+        cacheKey: cacheKey,
         onProgress: onProgress,
       );
       _throwIfCancelled(isCancelled);

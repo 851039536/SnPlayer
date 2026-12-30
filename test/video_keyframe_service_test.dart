@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sn_player/services/playback_cache_writer.dart';
 import 'package:sn_player/services/video_keyframe_service.dart';
+import 'package:sn_player/utils/playback_cache_naming.dart';
 
 import 'support/temp_app_paths.dart';
 
@@ -42,8 +43,9 @@ void main() {
 
   test('play_cache 已有明文缓存时直接探测并返回关键帧时间', () async {
     const encPath = '/lock/v1.enc';
+    const cacheKey = PlaybackCacheKey(videoId: 'v1', mediaExtension: 'mp4');
     final cached =
-        PlaybackCacheWriter.getCacheFilePath(encPath, paths.playCacheDir);
+        PlaybackCacheWriter.getCacheFilePath(cacheKey, paths.playCacheDir);
     await File(cached).writeAsBytes(const [1, 2, 3]);
     responder = (call) async {
       final args = call.arguments as Map<Object?, Object?>;
@@ -56,6 +58,7 @@ void main() {
     final snapped = await VideoKeyframeService.snapStart(
       encPath: encPath,
       videoId: 'v1',
+      mediaExtension: 'mp4',
       startMs: 1500,
     );
     expect(snapped, 1200);
@@ -64,8 +67,9 @@ void main() {
 
   test('探测点返回 -1 视为未探测到（最终降级返回 null）', () async {
     const encPath = '/lock/v2.enc';
+    const cacheKey = PlaybackCacheKey(videoId: 'v2', mediaExtension: 'mp4');
     final cached =
-        PlaybackCacheWriter.getCacheFilePath(encPath, paths.playCacheDir);
+        PlaybackCacheWriter.getCacheFilePath(cacheKey, paths.playCacheDir);
     await File(cached).writeAsBytes(const [1, 2, 3]);
     responder = (_) async => const {
           'snappedMs': [-1],
@@ -73,6 +77,7 @@ void main() {
     final snapped = await VideoKeyframeService.snapStart(
       encPath: encPath,
       videoId: 'v2',
+      mediaExtension: 'mp4',
       startMs: 100,
     );
     expect(snapped, isNull);
@@ -83,6 +88,7 @@ void main() {
     final snapped = await VideoKeyframeService.snapStart(
       encPath: '/lock/missing.enc',
       videoId: 'v3',
+      mediaExtension: 'mp4',
       startMs: 100,
     );
     expect(snapped, isNull);

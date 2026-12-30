@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../config/playback.dart';
+import '../utils/playback_cache_naming.dart';
 import '../utils/temp_file_names.dart';
 import 'cache_activity_registry.dart';
 import 'directory_walker.dart';
@@ -32,13 +33,11 @@ class PlaybackCacheManager {
   /// 仍持有租约/在途标记的临时件不回收。
   static const Duration _orphanTempMaxAge = Duration(hours: 1);
 
-  /// 判断是否为正式播放缓存文件（play_*.mp4）
+  /// 判断是否为正式播放缓存文件（新命名与待回收的旧 play_*.mp4）
   ///
-  /// 必须对 basename 做前缀 + 后缀双条件判断：缓存目录名就叫 play_cache，
-  /// 对全路径 contains('play_') 恒为真；仅前缀则 play_x.mp4.decrypting.tmp 也会误判。
+  /// 按 basename 由统一命名契约判定，临时件与其他文件不命中。
   static bool _isPlayCacheFile(String path) {
-    final name = p.basename(path);
-    return name.startsWith('play_') && name.endsWith('.mp4');
+    return PlaybackCacheNaming.isManagedFileName(p.basename(path));
   }
 
   /// 判断是否为可回收的临时文件（超龄即孤儿）
@@ -248,7 +247,8 @@ class PlaybackCacheManager {
     int count = 0;
     final subDirs = <Directory>[];
     try {
-      await for (final entity in dir.list(recursive: true, followLinks: false)) {
+      await for (final entity
+          in dir.list(recursive: true, followLinks: false)) {
         if (entity is Directory) {
           subDirs.add(entity);
           continue;

@@ -1,10 +1,13 @@
 // lib/config/storage.dart — 存储与目录配置（目录名/文件夹元数据/安全删除重试与写盘阈值）
 
-/// 加密视频存储根目录（相对 /sdcard/Download/）
-const String lockVideoDirName = 'MewTool/LockVideo';
+/// 共享媒体根目录名（相对 Download；保留历史名以兼容已有库与桌面端）
+const String appSharedDirName = 'MewTool';
 
-/// 解密导出目录（相对 /sdcard/Download/）
-const String unlockVideoDirName = 'MewTool/UnLockVideo';
+/// 加密视频库目录名（位于共享媒体根目录下）
+const String vaultDirName = 'LockVideo';
+
+/// 解密导出目录名（位于共享媒体根目录下）
+const String exportDirName = 'UnLockVideo';
 
 /// 播放缓存目录（相对应用缓存）
 const String playCacheDirName = 'play_cache';
@@ -12,8 +15,11 @@ const String playCacheDirName = 'play_cache';
 /// 缩略图磁盘缓存目录（相对应用缓存）
 const String thumbCacheDirName = 'thumb_cache';
 
-/// 文件夹元数据文件名
-const String foldersJsonFileName = '.folders.json';
+/// 文件夹元数据文件名（位于应用私有支持目录）
+const String foldersJsonFileName = 'folders.json';
+
+/// 旧版放在加密库根目录的文件夹元数据文件名（仅用于一次性迁移）
+const String legacyFoldersJsonFileName = '.folders.json';
 
 /// 视频元信息持久化文件名（位于应用支持目录）
 const String videoMetadataJsonFileName = 'video_metadata.json';

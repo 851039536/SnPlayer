@@ -2,10 +2,7 @@
 
 import 'dart:async';
 import 'dart:collection';
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
-import 'package:path/path.dart' as p;
 
 import 'path_provider_service.dart';
 
@@ -179,9 +176,7 @@ class FolderCoordinator {
   }
 
   static Future<bool> _folderDirectoryExists(String key) async {
-    final lockDir = await PathProviderService.getLockVideoDir();
-    final dirPath = key.isEmpty ? lockDir : p.join(lockDir, key);
-    return Directory(dirPath).exists();
+    return PathProviderService.isRealVaultFolder(key);
   }
 }
 

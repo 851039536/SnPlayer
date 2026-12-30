@@ -5,6 +5,7 @@ import '../config/crypto.dart';
 import '../models/playback_source.dart';
 import '../models/remote_video.dart';
 import '../utils/enc_v3_format.dart';
+import '../utils/playback_cache_naming.dart';
 import 'crypto_accelerator.dart';
 import 'crypto_service.dart';
 import 'playback_session_context.dart';
@@ -59,6 +60,7 @@ class RemotePlaybackResolver implements PlaybackSourceController {
   @override
   Future<PlaybackSource> resolve(
     String encPath, {
+    required PlaybackCacheKey cacheKey,
     bool skipCache = false,
     bool skipProxy = false,
     void Function(double)? onProgress,

@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sn_player/models/video_item.dart';
 import 'package:sn_player/screens/tool_preview_session.dart';
 import 'package:sn_player/screens/video_tools_preview_controller.dart';
+import 'package:sn_player/utils/playback_cache_naming.dart';
 import 'package:sn_player/screens/video_tools_screen.dart';
 import 'package:sn_player/services/cache_activity_registry.dart';
 import 'package:sn_player/services/playback_source_resolver.dart';
@@ -104,18 +105,20 @@ VideoToolsPreviewController _buildPreview({
 }) {
   var index = 0;
   return VideoToolsPreviewController(
-    sessionFactory: (encPath, onProgress) {
+    sessionFactory: (encPath, cacheKey, onProgress) {
       final controller = controllers[index];
       final proxy = proxies[index];
       index++;
       return ToolPreviewSession(
         encPath: encPath,
+        cacheKey: cacheKey,
         onDecryptProgress: onProgress,
         resolver: PlaybackSourceResolver(
           cacheDirProvider: () async => '/cache',
-          cacheLookup: (_, __) async => null,
+          cacheLookup: (_, __, {required PlaybackCacheKey cacheKey}) async => null,
           proxyFactory: () => proxy,
-          fullDecrypt: (_, __, {onProgress}) async => '/cache/play_preview.mp4',
+          fullDecrypt: (_, __, {required PlaybackCacheKey cacheKey, onProgress}) async =>
+              '/cache/play_preview.mp4',
         ),
         controllerFactory: (_) => controller,
       );
@@ -362,11 +365,12 @@ void main() {
       ..disposeError = StateError('dispose failed');
     final session = ToolPreviewSession(
       encPath: '/videos/v1.enc',
+      cacheKey: const PlaybackCacheKey(videoId: 'v1', mediaExtension: 'mp4'),
       resolver: PlaybackSourceResolver(
         cacheDirProvider: () async => '/cache',
-        cacheLookup: (_, __) async => cachePath,
+        cacheLookup: (_, __, {required PlaybackCacheKey cacheKey}) async => cachePath,
         proxyFactory: _FakeProxy.new,
-        fullDecrypt: (_, __, {onProgress}) async => cachePath,
+        fullDecrypt: (_, __, {required PlaybackCacheKey cacheKey, onProgress}) async => cachePath,
       ),
       controllerFactory: (_) => controller,
     );
@@ -384,11 +388,13 @@ void main() {
     final created = <FakeVideoPlayerController>[];
     final session = ToolPreviewSession(
       encPath: '/videos/v1.enc',
+      cacheKey: const PlaybackCacheKey(videoId: 'v1', mediaExtension: 'mp4'),
       resolver: PlaybackSourceResolver(
         cacheDirProvider: () async => '/cache',
-        cacheLookup: (_, __) async => null,
+        cacheLookup: (_, __, {required PlaybackCacheKey cacheKey}) async => null,
         proxyFactory: () => proxy,
-        fullDecrypt: (_, __, {onProgress}) async => '/cache/play_v1.mp4',
+        fullDecrypt: (_, __, {required PlaybackCacheKey cacheKey, onProgress}) async =>
+            '/cache/play_v1.mp4',
       ),
       controllerFactory: (_) {
         created.add(FakeVideoPlayerController());

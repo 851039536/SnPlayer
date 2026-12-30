@@ -11,6 +11,7 @@ import '../services/file_intent_gateway.dart';
 import '../services/playback_session_context.dart';
 import '../theme/app_colors.dart';
 import '../utils/percent.dart';
+import '../utils/playback_cache_naming.dart';
 import '../widgets/player/player_controls.dart';
 import '../widgets/player/player_error_view.dart';
 import '../widgets/player/player_gesture.dart';
@@ -28,6 +29,7 @@ class VideoPlayerScreen extends StatefulWidget {
   /// 视频唯一标识（续播位置按此键持久化）
   final String videoId;
   final String encPath;
+  final PlaybackCacheKey cacheKey;
   final String title;
 
   /// 初始化完成后上报时长/分辨率（播放时是唯一能保证拿到真实元信息的时机）
@@ -40,6 +42,7 @@ class VideoPlayerScreen extends StatefulWidget {
     super.key,
     required this.videoId,
     required this.encPath,
+    required this.cacheKey,
     required this.title,
     this.onMetadata,
     this.sessionContext,
@@ -76,6 +79,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     _session = PlayerPlaybackSession(
       videoId: widget.videoId,
       encPath: widget.encPath,
+      cacheKey: widget.cacheKey,
       context: widget.sessionContext,
       onDecryptProgress: _onDecryptProgress,
       onMetadata: (metadata) => widget.onMetadata?.call(metadata),

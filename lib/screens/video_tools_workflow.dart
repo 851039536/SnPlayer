@@ -75,6 +75,7 @@ class VideoToolsWorkflow extends ChangeNotifier {
     return VideoKeyframeService.snapStart(
       encPath: video.encPath,
       videoId: video.id,
+      mediaExtension: video.mediaExtension,
       startMs: startMs,
     );
   }

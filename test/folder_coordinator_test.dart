@@ -331,7 +331,7 @@ void main() {
 
     test('物理删除失败且元数据回滚也失败：仍返回失败（绝不报告成功）', () async {
       final folder = await createFolder('回滚失败');
-      final foldersJson = File(p.join(paths.lockDir, foldersJsonFileName));
+      final foldersJson = File(p.join(paths.supportDir, foldersJsonFileName));
       FolderMetadataService.debugBeforePhysicalRecheck = (dir) async {
         // 模拟并发写入使复检失败，同时破坏元数据文件使回滚落盘失败
         await File(p.join(dir.path, 'race.bin')).writeAsString('late');
@@ -350,7 +350,7 @@ void main() {
 
     test('删除/创建元数据瞬态读取失败：不覆盖磁盘、不遗留在建的孤儿目录', () async {
       // 用同名目录制造 readAsBytes 瞬态 IO 失败（存在但不可读为文件）
-      final foldersJsonPath = p.join(paths.lockDir, foldersJsonFileName);
+      final foldersJsonPath = p.join(paths.supportDir, foldersJsonFileName);
       await Directory(foldersJsonPath).create();
 
       await expectLater(
@@ -365,7 +365,6 @@ void main() {
           .listSync()
           .whereType<Directory>()
           .map((d) => p.basename(d.path))
-          .where((name) => name != foldersJsonFileName)
           .toList();
       expect(dirs, isEmpty, reason: 'createFolder 失败不得残留孤儿目录');
 
@@ -380,13 +379,13 @@ void main() {
       expect(FolderCoordinator.activeWriteCount('existing_empty'), 0);
     });
 
-    test('损坏的 .folders.json 备份为唯一 corrupt.bak 后以空表继续', () async {
-      final foldersJson = File(p.join(paths.lockDir, foldersJsonFileName));
+    test('损坏的 folders.json 备份为唯一 corrupt.bak 后以空表继续', () async {
+      final foldersJson = File(p.join(paths.supportDir, foldersJsonFileName));
       await foldersJson.writeAsString('{not valid json');
 
       expect(await FolderMetadataService.loadFolders(), isEmpty);
       expect(await foldersJson.exists(), isFalse, reason: '损坏文件应被移走备份');
-      final backups = Directory(paths.lockDir)
+      final backups = Directory(paths.supportDir)
           .listSync()
           .whereType<File>()
           .where((f) => p.basename(f.path).contains('.corrupt.bak'))

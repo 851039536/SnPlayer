@@ -9,6 +9,7 @@ import '../services/remote_playback_resolver.dart';
 import '../services/remote_video_service.dart';
 import '../services/s3/s3_client.dart';
 import '../services/v3_credential_verifier.dart';
+import '../utils/playback_cache_naming.dart';
 import '../widgets/app_snack_bar.dart';
 import '../widgets/remote/remote_connection_dialog.dart';
 import '../widgets/video_dialogs.dart';
@@ -127,6 +128,10 @@ class RemoteVideosHandler {
           builder: (_) => VideoPlayerScreen(
             videoId: 'remote:$bucket/${current.key}',
             encPath: '',
+            cacheKey: PlaybackCacheKey(
+              videoId: 'remote:$bucket/${current.key}',
+              mediaExtension: info.mediaExtension,
+            ),
             title: current.displayName,
             sessionContext: sessionContext,
           ),

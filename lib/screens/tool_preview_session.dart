@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 
 import '../models/playback_source.dart';
 import '../services/playback_source_resolver.dart';
+import '../utils/playback_cache_naming.dart';
 
 /// 预览会话已销毁或本次打开被取消
 class ToolPreviewSessionCancelledException implements Exception {
@@ -28,9 +29,11 @@ class ToolPreviewSessionCancelledException implements Exception {
 /// - 释放顺序固定「控制器 dispose → finally 释放播放源」，任一异常都不丢租约/代理。
 class ToolPreviewSession {
   final String encPath;
+  final PlaybackCacheKey cacheKey;
   final void Function(double progress)? onDecryptProgress;
   final PlaybackSourceResolver _resolver;
-  final VideoPlayerController Function(PlaybackSource source) _controllerFactory;
+  final VideoPlayerController Function(PlaybackSource source)
+      _controllerFactory;
 
   VideoPlayerController? _controller;
   PlaybackSource? _source;
@@ -39,6 +42,7 @@ class ToolPreviewSession {
 
   ToolPreviewSession({
     required this.encPath,
+    required this.cacheKey,
     this.onDecryptProgress,
     PlaybackSourceResolver? resolver,
     VideoPlayerController Function(PlaybackSource source)? controllerFactory,
@@ -66,6 +70,7 @@ class ToolPreviewSession {
     try {
       source = await _resolver.resolve(
         encPath,
+        cacheKey: cacheKey,
         onProgress: onDecryptProgress,
         isCancelled: () => _disposed,
       );

@@ -35,7 +35,7 @@ class VideoExportService {
         debugPrint('[SnPlayer] VideoExportService: 文件名称尚未解锁，拒绝导出');
         return false;
       }
-      final unlockDir = await PathProviderService.getUnlockVideoDir();
+      final unlockDir = await PathProviderService.getExportDir();
       await Directory(unlockDir).create(recursive: true);
 
       final extension =

@@ -10,6 +10,9 @@ import 'package:sn_player/services/cache_activity_registry.dart';
 import 'package:sn_player/services/playback_cache_writer.dart';
 import 'package:sn_player/services/playback_source_resolver.dart';
 import 'package:sn_player/services/streaming_decrypt_proxy.dart';
+import 'package:sn_player/utils/playback_cache_naming.dart';
+
+const _key = PlaybackCacheKey(videoId: 'a', mediaExtension: 'mp4');
 
 /// 可控的流式代理替身（不启动真实 HTTP 服务）
 class _FakeProxy extends StreamingDecryptProxy {
@@ -86,11 +89,12 @@ void main() {
   test('缓存命中时直接返回缓存文件', () async {
     final resolver = PlaybackSourceResolver(
       cacheDirProvider: () async => '/cache',
-      cacheLookup: (encPath, cacheDir) async => '/cache/play_a.mp4',
+      cacheLookup: (encPath, cacheDir, {required PlaybackCacheKey cacheKey}) async =>
+          '/cache/play_a.mp4',
       proxyFactory: () => _FakeProxy(),
     );
 
-    final source = await resolver.resolve('/videos/a.enc');
+    final source = await resolver.resolve('/videos/a.enc', cacheKey: _key);
 
     expect(source.kind, PlaybackSourceKind.cache);
     expect(source.filePath, '/cache/play_a.mp4');
@@ -100,11 +104,16 @@ void main() {
     final proxy = _FakeProxy();
     final resolver = PlaybackSourceResolver(
       cacheDirProvider: () async => '/cache',
-      cacheLookup: (encPath, cacheDir) async => '/cache/play_a.mp4',
+      cacheLookup: (encPath, cacheDir, {required PlaybackCacheKey cacheKey}) async =>
+          '/cache/play_a.mp4',
       proxyFactory: () => proxy,
     );
 
-    final source = await resolver.resolve('/videos/a.enc', skipCache: true);
+    final source = await resolver.resolve(
+      '/videos/a.enc',
+      cacheKey: _key,
+      skipCache: true,
+    );
 
     expect(source.kind, PlaybackSourceKind.proxy);
     expect(source.url, 'http://127.0.0.1:1234/stream');
@@ -116,16 +125,16 @@ void main() {
     double? progress;
     final resolver = PlaybackSourceResolver(
       cacheDirProvider: () async => '/cache',
-      cacheLookup: (encPath, cacheDir) async => null,
+      cacheLookup: (encPath, cacheDir, {required PlaybackCacheKey cacheKey}) async => null,
       proxyFactory: () => proxy,
-      fullDecrypt: (encPath, cacheDir, {onProgress}) async {
+      fullDecrypt: (encPath, cacheDir, {required PlaybackCacheKey cacheKey, onProgress}) async {
         progress = 0.5;
         onProgress?.call(0.5);
         return '/cache/play_a.mp4';
       },
     );
 
-    final source = await resolver.resolve('/videos/a.enc');
+    final source = await resolver.resolve('/videos/a.enc', cacheKey: _key);
 
     expect(source.kind, PlaybackSourceKind.fullDecrypt);
     expect(source.filePath, '/cache/play_a.mp4');
@@ -138,7 +147,7 @@ void main() {
     final proxy = _FakeProxy();
     final resolver = PlaybackSourceResolver(
       cacheDirProvider: () async => '/cache',
-      cacheLookup: (encPath, cacheDir) async => null,
+      cacheLookup: (encPath, cacheDir, {required PlaybackCacheKey cacheKey}) async => null,
       discardCache: (path) async {
         discardedPath = path;
         return true;
@@ -149,7 +158,11 @@ void main() {
     await resolver.discard(PlaybackSource.cache('/cache/play_bad.mp4'));
     expect(discardedPath, '/cache/play_bad.mp4');
 
-    final proxySource = await resolver.resolve('/videos/a.enc', skipCache: true);
+    final proxySource = await resolver.resolve(
+      '/videos/a.enc',
+      cacheKey: _key,
+      skipCache: true,
+    );
     await resolver.discard(proxySource);
     expect(proxy.stopped, isTrue);
   });
@@ -159,15 +172,15 @@ void main() {
       final dir = await Directory.systemTemp.createTemp('sn_resolver_lease_');
       try {
         final encPath = p.join(dir.path, 'video.enc');
-        final cachePath = PlaybackCacheWriter.getCacheFilePath(encPath, dir.path);
+        final cachePath = PlaybackCacheWriter.getCacheFilePath(_key, dir.path);
         await File(cachePath).writeAsBytes(<int>[1, 2, 3], flush: true);
 
         final resolver = PlaybackSourceResolver(
           cacheDirProvider: () async => dir.path,
-          cacheLookup: (_, __) async => cachePath,
+          cacheLookup: (_, __, {required PlaybackCacheKey cacheKey}) async => cachePath,
           proxyFactory: () => _FakeProxy(),
         );
-        final source = await resolver.resolve(encPath);
+        final source = await resolver.resolve(encPath, cacheKey: _key);
         expect(source.kind, PlaybackSourceKind.cache);
         expect(source.filePath, cachePath);
         expect(CacheActivityRegistry.isPinned(cachePath), isTrue,
@@ -181,10 +194,10 @@ void main() {
         final missProxy = _FakeProxy();
         final missResolver = PlaybackSourceResolver(
           cacheDirProvider: () async => dir.path,
-          cacheLookup: (_, __) async => null,
+          cacheLookup: (_, __, {required PlaybackCacheKey cacheKey}) async => null,
           proxyFactory: () => missProxy,
         );
-        final missSource = await missResolver.resolve(encPath);
+        final missSource = await missResolver.resolve(encPath, cacheKey: _key);
         expect(missSource.kind, PlaybackSourceKind.proxy);
         expect(CacheActivityRegistry.pinCount(cachePath), 0,
             reason: '缓存未命中不得遗留预租约');
@@ -203,20 +216,19 @@ void main() {
       final dir = await Directory.systemTemp.createTemp('sn_resolver_full_');
       try {
         final encPath = p.join(dir.path, 'video.enc');
-        final expectedPath =
-            PlaybackCacheWriter.getCacheFilePath(encPath, dir.path);
+        final expectedPath = PlaybackCacheWriter.getCacheFilePath(_key, dir.path);
         var pinnedAtDecryptStart = false;
         final resolver = PlaybackSourceResolver(
           cacheDirProvider: () async => dir.path,
-          cacheLookup: (_, __) async => null,
+          cacheLookup: (_, __, {required PlaybackCacheKey cacheKey}) async => null,
           proxyFactory: () => _FakeProxy(failOnStart: true),
-          fullDecrypt: (enc, cacheDir, {onProgress}) async {
+          fullDecrypt: (enc, cacheDir, {required PlaybackCacheKey cacheKey, onProgress}) async {
             pinnedAtDecryptStart = CacheActivityRegistry.isPinned(expectedPath);
             await File(expectedPath).writeAsBytes(<int>[9, 8, 7], flush: true);
             return expectedPath;
           },
         );
-        final source = await resolver.resolve(encPath);
+        final source = await resolver.resolve(encPath, cacheKey: _key);
         expect(source.kind, PlaybackSourceKind.fullDecrypt);
         expect(source.filePath, expectedPath);
         expect(pinnedAtDecryptStart, isTrue,
@@ -241,11 +253,12 @@ void main() {
       var cancelled = false;
       final resolver = PlaybackSourceResolver(
         cacheDirProvider: () async => '/cache',
-        cacheLookup: (_, __) async => null,
+        cacheLookup: (_, __, {required PlaybackCacheKey cacheKey}) async => null,
         proxyFactory: () => proxy,
       );
       final future = resolver.resolve(
         '/videos/a.enc',
+        cacheKey: _key,
         isCancelled: () => cancelled,
       );
       await _waitUntil(() => proxy.startCalls > 0);
@@ -265,7 +278,7 @@ void main() {
       final cachePath = p.join('/cache', 'play_a.mp4');
       final resolver = PlaybackSourceResolver(
         cacheDirProvider: () async => '/cache',
-        cacheLookup: (_, __) async {
+        cacheLookup: (_, __, {required PlaybackCacheKey cacheKey}) async {
           await gate.future;
           return cachePath;
         },
@@ -273,6 +286,7 @@ void main() {
       );
       final future = resolver.resolve(
         '/videos/a.enc',
+        cacheKey: _key,
         isCancelled: () => cancelled,
       );
       await Future<void>.delayed(Duration.zero);

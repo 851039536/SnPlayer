@@ -1,6 +1,7 @@
 // lib/services/playback_source_controller.dart — 播放源解析控制器公共接口（本地三段式 / 远端流式代理共用契约）
 
 import '../models/playback_source.dart';
+import '../utils/playback_cache_naming.dart';
 
 /// 播放源解析控制器
 ///
@@ -13,6 +14,7 @@ abstract class PlaybackSourceController {
   /// 解析播放源
   Future<PlaybackSource> resolve(
     String encPath, {
+    required PlaybackCacheKey cacheKey,
     bool skipCache = false,
     bool skipProxy = false,
     void Function(double)? onProgress,

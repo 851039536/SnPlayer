@@ -1,7 +1,6 @@
 // lib/screens/player_session.dart — 播放会话（三段式播放源解析/降级、世代与销毁守卫、统一 seek 协调与断点续播保存）
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:video_player/video_player.dart';
@@ -14,20 +13,10 @@ import '../services/playback_seek_coordinator.dart';
 import '../services/playback_session_context.dart';
 import '../services/playback_source_controller.dart';
 import '../services/playback_source_resolver.dart';
+import '../utils/playback_cache_naming.dart';
+import 'player_session_types.dart';
 
-/// 打开会话结果：可播放的控制器 + 恢复的续播位置（null 表示无需续播提示）
-typedef PlayerOpenResult = ({
-  VideoPlayerController controller,
-  Duration? resumedFrom,
-});
-
-/// 会话已销毁，或本次打开已被更新的世代（dispose/reload/open）取代
-class PlayerSessionCancelledException implements Exception {
-  const PlayerSessionCancelledException();
-
-  @override
-  String toString() => '播放会话已取消';
-}
+export 'player_session_types.dart';
 
 /// 播放会话：三段式解析/降级、世代与销毁守卫、资源释放、统一 seek/续播。
 ///
@@ -39,6 +28,7 @@ class PlayerSessionCancelledException implements Exception {
 class PlayerPlaybackSession {
   final String videoId;
   final String encPath;
+  final PlaybackCacheKey cacheKey;
 
   final PlaybackSessionContext context;
 
@@ -51,20 +41,20 @@ class PlayerPlaybackSession {
   PlayerPlaybackSession({
     required this.videoId,
     required this.encPath,
+    required this.cacheKey,
     PlaybackSessionContext? context,
     this.onDecryptProgress,
     this.onMetadata,
     PlaybackSourceResolver? resolver,
     VideoPlayerController Function(PlaybackSource source)? controllerFactory,
     Future<Duration?> Function(String videoId)? loadPosition,
-    Future<void> Function(String videoId, Duration position, Duration duration)?
-        savePosition,
+    Future<void> Function(String videoId, Duration position, Duration duration)? savePosition,
     Future<void> Function(String videoId)? removePosition,
     Duration positionSaveInterval = const Duration(seconds: 5),
     Duration autoResumeDelay = PlaybackSeekCoordinator.defaultAutoResumeDelay,
     Duration playRetryDelay = playerPlayRetryDelay,
   })  : context = context ?? LocalPlaybackSessionContext(encPath, resolver: resolver),
-        _controllerFactory = controllerFactory ?? _defaultControllerFactory,
+        _controllerFactory = controllerFactory ?? createDefaultPlayerController,
         _loadPosition = loadPosition ?? PlaybackPositionStore.load,
         _savePosition = savePosition ?? PlaybackPositionStore.save,
         _removePosition = removePosition ?? PlaybackPositionStore.remove,
@@ -72,18 +62,11 @@ class PlayerPlaybackSession {
         _autoResumeDelay = autoResumeDelay,
         _playRetryDelay = playRetryDelay;
 
-  static VideoPlayerController _defaultControllerFactory(PlaybackSource source) {
-    return source.kind == PlaybackSourceKind.proxy
-        ? VideoPlayerController.networkUrl(Uri.parse(source.url!))
-        : VideoPlayerController.file(File(source.filePath!));
-  }
-
   PlaybackSourceController get _resolver => context.controller;
 
   final VideoPlayerController Function(PlaybackSource source) _controllerFactory;
   final Future<Duration?> Function(String videoId) _loadPosition;
-  final Future<void> Function(String videoId, Duration position, Duration duration)
-      _savePosition;
+  final Future<void> Function(String videoId, Duration position, Duration duration) _savePosition;
   final Future<void> Function(String videoId) _removePosition;
   final Duration _positionSaveInterval;
   final Duration _autoResumeDelay;
@@ -141,9 +124,13 @@ class PlayerPlaybackSession {
     _inFlight = future;
     // 仅用于清理引用与避免未处理异常；结果/异常仍由调用方 Future 完整传递
     future.then<void>((_) {
-      if (identical(_inFlight, future)) { _inFlight = null; }
+      if (identical(_inFlight, future)) {
+        _inFlight = null;
+      }
     }, onError: (Object _, StackTrace __) {
-      if (identical(_inFlight, future)) { _inFlight = null; }
+      if (identical(_inFlight, future)) {
+        _inFlight = null;
+      }
     });
     return future;
   }
@@ -190,6 +177,7 @@ class PlayerPlaybackSession {
     try {
       source = await _resolver.resolve(
         context.sourceId,
+        cacheKey: cacheKey,
         skipCache: skipCache,
         skipProxy: skipProxy,
         onProgress: _progressReporterFor(gen),
@@ -264,7 +252,8 @@ class PlayerPlaybackSession {
         return _openSourceForGeneration(gen, skipCache: true, skipProxy: skipProxy);
       }
       if (source.kind == PlaybackSourceKind.proxy &&
-          !skipProxy && _resolver.canFallbackToFullDecrypt) {
+          !skipProxy &&
+          _resolver.canFallbackToFullDecrypt) {
         debugPrint('[SnPlayer] PlayerPlaybackSession: 代理播放失败，降级全量解密: $e');
         return _openSourceForGeneration(gen, skipCache: skipCache, skipProxy: true);
       }
@@ -358,19 +347,27 @@ class PlayerPlaybackSession {
   void _startPositionAutoSave(int gen) {
     _positionSaveTimer?.cancel();
     _positionSaveTimer = Timer.periodic(_positionSaveInterval, (_) {
-      if (!_isActive(gen)) { return; }
+      if (!_isActive(gen)) {
+        return;
+      }
       final coordinator = _coordinator;
-      if (coordinator == null) { return; }
+      if (coordinator == null) {
+        return;
+      }
       unawaited(coordinator.persistPosition(onlyWhilePlaying: true));
     });
   }
 
   /// 监听播放状态：播放→暂停时保存逻辑目标位置
   void _onPlaybackStateChanged() {
-    if (_disposed) { return; }
+    if (_disposed) {
+      return;
+    }
     final controller = _controller;
     final coordinator = _coordinator;
-    if (controller == null || coordinator == null) { return; }
+    if (controller == null || coordinator == null) {
+      return;
+    }
     final value = controller.value;
     final playing = value.isInitialized && value.isPlaying;
     if (_wasPlaying && !playing) {
@@ -491,8 +488,7 @@ class PlayerPlaybackSession {
       unawaited(inFlightCoordinator.dispose(persist: false));
     }
 
-    final future =
-        _teardownCommitted(persist: true).whenComplete(context.dispose);
+    final future = _teardownCommitted(persist: true).whenComplete(context.dispose);
     _disposeFuture = future;
     return future;
   }
