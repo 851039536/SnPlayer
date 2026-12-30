@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'providers/folder_provider.dart';
 import 'providers/video_list_provider.dart';
+import 'screens/home_lock_gate.dart';
 import 'screens/video_list_screen.dart';
 import 'theme/app_theme.dart';
 
@@ -26,7 +27,7 @@ class SnPlayerApp extends StatelessWidget {
         title: 'SnPlayer',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light,
-        home: const VideoListScreen(),
+        home: const HomeLockGate(child: VideoListScreen()),
       ),
     );
   }
