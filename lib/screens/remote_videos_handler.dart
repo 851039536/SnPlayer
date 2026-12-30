@@ -5,11 +5,14 @@ import 'package:flutter/material.dart';
 import '../models/remote_video.dart';
 import '../providers/remote_videos_provider.dart';
 import '../services/crypto_service.dart';
+import '../services/playback_session_context.dart';
+import '../services/remote_plain_playback_resolver.dart';
 import '../services/remote_playback_resolver.dart';
 import '../services/remote_video_service.dart';
 import '../services/s3/s3_client.dart';
 import '../services/v3_credential_verifier.dart';
 import '../utils/playback_cache_naming.dart';
+import '../utils/remote_path.dart';
 import '../widgets/app_snack_bar.dart';
 import '../widgets/remote/remote_connection_dialog.dart';
 import '../widgets/video_dialogs.dart';
@@ -44,8 +47,61 @@ class RemoteVideosHandler {
     }
   }
 
-  /// 在线播放远端加密视频（必要时先输入密码解锁）
+  /// 在线播放远端视频（加密视频必要时先输入密码解锁；普通视频直接流式播放）
   static Future<void> playVideo(
+    BuildContext context,
+    RemoteVideosProvider provider,
+    RemoteEntry entry,
+  ) async {
+    if (!entry.isMedia) {
+      return;
+    }
+    if (!provider.beginPlayback(entry.key)) {
+      return;
+    }
+    try {
+      if (entry.isPlainVideo) {
+        await _playPlainVideo(context, provider, entry);
+      } else {
+        await _playEncryptedVideo(context, provider, entry);
+      }
+    } finally {
+      provider.releasePlayback(entry.key);
+    }
+  }
+
+  static Future<void> _playPlainVideo(
+    BuildContext context,
+    RemoteVideosProvider provider,
+    RemoteEntry entry,
+  ) async {
+    final active = provider.activeConnection;
+    if (active == null) {
+      if (context.mounted) {
+        AppSnackBar.showError(context, '无法播放：当前没有可用的云空间连接');
+      }
+      return;
+    }
+    // 播放会话持有独立客户端快照，避免后续自动切换端点关闭正在使用的连接。
+    final playbackClient = S3Client(active);
+    final playbackService = RemoteVideoService(active, client: playbackClient);
+    final sessionContext = RemotePlainPlaybackSessionContext(
+      service: playbackService,
+      entry: entry,
+      onDispose: playbackClient.close,
+    );
+    await _pushPlayer(
+      context,
+      provider: provider,
+      key: entry.key,
+      title: entry.displayName,
+      mediaExtension: remoteFileExtension(entry.key),
+      sessionContext: sessionContext,
+      client: playbackClient,
+    );
+  }
+
+  static Future<void> _playEncryptedVideo(
     BuildContext context,
     RemoteVideosProvider provider,
     RemoteEntry entry,
@@ -110,29 +166,47 @@ class RemoteVideosHandler {
       info: playbackInfo,
       onDispose: playbackClient.close,
     );
+    await _pushPlayer(
+      context,
+      provider: provider,
+      key: current.key,
+      title: current.displayName,
+      mediaExtension: playbackInfo.mediaExtension,
+      sessionContext: sessionContext,
+      client: playbackClient,
+    );
+  }
+
+  static Future<void> _pushPlayer(
+    BuildContext context, {
+    required RemoteVideosProvider provider,
+    required String key,
+    required String title,
+    required String mediaExtension,
+    required PlaybackSessionContext sessionContext,
+    required S3Client client,
+  }) async {
     final bucket = provider.connection?.bucket.trim() ?? '';
-    provider.setActivePlaybackKey(current.key);
+    final videoId = 'remote:$bucket/$key';
     try {
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => VideoPlayerScreen(
-            videoId: 'remote:$bucket/${current.key}',
+            videoId: videoId,
             encPath: '',
             cacheKey: PlaybackCacheKey(
-              videoId: 'remote:$bucket/${current.key}',
-              mediaExtension: playbackInfo.mediaExtension,
+              videoId: videoId,
+              mediaExtension: mediaExtension,
             ),
-            title: current.displayName,
+            title: title,
             sessionContext: sessionContext,
           ),
         ),
       );
     } catch (e) {
       // 路由入栈失败时没有会话负责释放客户端，这里兜底关闭（幂等）。
-      playbackClient.close();
+      client.close();
       rethrow;
-    } finally {
-      provider.setActivePlaybackKey(null);
     }
   }
 }

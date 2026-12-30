@@ -57,12 +57,47 @@ class StreamingDecryptProxy {
     final source = _injectedSource ??
         await CryptoAcceleratorResolver.resolve() ??
         DartCryptoRangeSource();
-    _decryptedSize = fileInfo.decryptedSize;
-    _contentType = contentTypeForMediaExtension(fileInfo.mediaExtension);
-    _encPath = sourceId;
-    _key = fileInfo.key;
-    _iv = fileInfo.iv;
+    await _startWithSource(
+      source: source,
+      size: fileInfo.decryptedSize,
+      mediaExtension: fileInfo.mediaExtension,
+      sourceId: sourceId,
+      key: fileInfo.key,
+      iv: fileInfo.iv,
+    );
+  }
 
+  /// 用普通（未加密）视频的明文区间来源启动代理
+  ///
+  /// 要求通过构造参数注入 [CryptoRangeSource]（如远端普通视频区间源）；
+  /// 明文无需密钥，内部 key/iv 为空字节。
+  Future<void> startPlain({
+    required int size,
+    required String mediaExtension,
+    required String sourceId,
+  }) async {
+    final source = _injectedSource;
+    if (source == null) {
+      throw StateError('普通视频流式代理必须注入明文区间来源');
+    }
+    await _startWithSource(
+      source: source,
+      size: size,
+      mediaExtension: mediaExtension,
+      sourceId: sourceId,
+      key: Uint8List(0),
+      iv: Uint8List(0),
+    );
+  }
+
+  Future<void> _startWithSource({
+    required CryptoRangeSource source,
+    required int size,
+    required String mediaExtension,
+    required String sourceId,
+    required Uint8List key,
+    required Uint8List iv,
+  }) async {
     final HttpServer server;
     try {
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -72,6 +107,11 @@ class StreamingDecryptProxy {
     }
     server.autoCompress = false;
 
+    _decryptedSize = size;
+    _contentType = contentTypeForMediaExtension(mediaExtension);
+    _encPath = sourceId;
+    _key = key;
+    _iv = iv;
     _source = source;
     _server = server;
     _port = server.port;

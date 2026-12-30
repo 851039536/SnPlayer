@@ -22,6 +22,44 @@ String remoteBaseName(String key) {
   return index >= 0 ? value.substring(index + 1) : value;
 }
 
+/// 对象 key 的小写扩展名（不含点；无扩展名返回空串）
+String remoteFileExtension(String key) {
+  final name = remoteBaseName(key);
+  final dot = name.lastIndexOf('.');
+  if (dot < 0 || dot == name.length - 1) {
+    return '';
+  }
+  return name.substring(dot + 1).toLowerCase();
+}
+
+/// 云空间路径面包屑项（首项指向连接根前缀）
+typedef RemotePathCrumb = ({String label, String prefix});
+
+/// 生成当前目录的面包屑列表（首项为连接根前缀：根前缀为空时显示存储桶名）
+List<RemotePathCrumb> buildRemoteBreadcrumbs({
+  required String bucket,
+  required String rootPrefix,
+  required String currentPrefix,
+}) {
+  final root = rootPrefix;
+  final result = <RemotePathCrumb>[
+    (
+      label: root.isEmpty ? bucket.trim() : remoteBaseName(root),
+      prefix: root,
+    ),
+  ];
+  if (currentPrefix.length > root.length && currentPrefix.startsWith(root)) {
+    final relative = currentPrefix.substring(root.length);
+    final segments = relative.split('/').where((s) => s.isNotEmpty).toList();
+    var acc = root;
+    for (final segment in segments) {
+      acc = '$acc$segment/';
+      result.add((label: segment, prefix: acc));
+    }
+  }
+  return result;
+}
+
 /// 在目录前缀下拼接一个不含 `/` 的名称。
 String joinRemoteKey(String prefix, String name) {
   final normalized = normalizeRemotePrefix(prefix);

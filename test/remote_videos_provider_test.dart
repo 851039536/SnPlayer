@@ -145,6 +145,28 @@ void main() {
     expect(provider.entries, isNotEmpty);
   });
 
+  test('播放占用互斥且只释放自己持有的 key；操作租约切换会通知监听', () async {
+    await provider.init();
+    var notified = 0;
+    provider.addListener(() => notified++);
+
+    expect(provider.beginPlayback('videos/a.mp4'), isTrue);
+    expect(provider.activePlaybackKey, 'videos/a.mp4');
+    expect(provider.beginPlayback('videos/b.mp4'), isFalse);
+    expect(provider.activePlaybackKey, 'videos/a.mp4');
+    provider.releasePlayback('videos/b.mp4');
+    expect(provider.activePlaybackKey, 'videos/a.mp4',
+        reason: '非持有者释放不影响当前占用');
+    provider.releasePlayback('videos/a.mp4');
+    expect(provider.activePlaybackKey, isNull);
+    expect(provider.beginPlayback('videos/b.mp4'), isTrue);
+    provider.releasePlayback('videos/b.mp4');
+
+    notified = 0;
+    await provider.runRemoteOperation(() async {});
+    expect(notified, greaterThanOrEqualTo(2), reason: '进入与退出操作租约都应通知');
+  });
+
   test('局域网端点可用时自动切换，断开后回退默认端点', () async {
     final lanServer = FakeS3Server();
     await lanServer.start();

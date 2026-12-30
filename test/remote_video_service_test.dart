@@ -158,6 +158,51 @@ void main() {
     }
   });
 
+  test('普通视频按扩展名识别：可播放/可下载且不报读取错误，非白名单文件仍不支持', () async {
+    server.putObjectDirect(
+      'plain/clip.mp4',
+      Uint8List.fromList(List.filled(5000, 1)),
+    );
+    server.putObjectDirect(
+      'plain/HOLIDAY.MOV',
+      Uint8List.fromList(List.filled(100, 2)),
+    );
+    server.putObjectDirect('plain/note.txt', Uint8List.fromList(List.filled(5000, 3)));
+    final plainService = RemoteVideoService(server.connection(prefix: 'plain/'));
+    try {
+      final directory = await plainService.listDirectory('plain/');
+      final resolved = <String, RemoteEntry>{};
+      await plainService.resolveHeaders(
+        directory.entries,
+        onResolved: (entry) => resolved[entry.key] = entry,
+      );
+
+      final clip = resolved['plain/clip.mp4']!;
+      expect(clip.kind, RemoteEntryKind.plainVideo);
+      expect(clip.isMedia, isTrue);
+      expect(clip.header, isNull);
+      expect(clip.headerError, isNull);
+      expect(clip.headerResolved, isTrue);
+
+      final holiday = resolved['plain/HOLIDAY.MOV']!;
+      expect(holiday.kind, RemoteEntryKind.plainVideo);
+      expect(holiday.headerError, isNull);
+
+      final note = resolved['plain/note.txt']!;
+      expect(note.kind, RemoteEntryKind.unsupported);
+      expect(note.isMedia, isFalse);
+      expect(note.headerError, isNotNull);
+
+      // 小于头长度的普通视频不发 Range 读头请求
+      final holidayRanges = server.requests
+          .where((r) => r.uri.path.endsWith('HOLIDAY.MOV'))
+          .toList();
+      expect(holidayRanges, isEmpty);
+    } finally {
+      plainService.close();
+    }
+  });
+
   test('未解锁自定义密码文件的播放信息抛出 V3PasswordRequiredException', () async {
     final entry = await service.resolveSingle(
       RemoteEntry(

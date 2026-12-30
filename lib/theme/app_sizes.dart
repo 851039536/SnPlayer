@@ -47,6 +47,15 @@ class AppSizes {
   /// 10px — 徽章内嵌迷你进度圈
   static const double badgeIndicator = 10.0;
 
+  /// 1.5px — 状态徽标内迷你进度圈线宽
+  static const double badgeStrokeWidth = 1.5;
+
+  /// 8px — 连接状态圆点
+  static const double statusDot = 8.0;
+
+  /// 18px — 路径/列表分隔箭头
+  static const double chevronIcon = 18.0;
+
   /// 44px — 文件夹标签栏高度（含上下留白，保证中文单行不裁切）
   static const double folderTabsHeight = 44.0;
 

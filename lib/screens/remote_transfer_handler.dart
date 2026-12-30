@@ -12,9 +12,11 @@ import '../providers/remote_videos_provider.dart';
 import '../providers/video_list_provider.dart';
 import '../services/remote_transfer_service.dart';
 import '../services/s3/s3_cancel_token.dart';
+import '../services/v3_output_writer.dart';
 import '../services/video_file_picker.dart';
 import '../utils/remote_operation_message.dart';
 import '../widgets/app_dialog.dart';
+import '../widgets/app_progress_dialog.dart';
 import '../widgets/app_snack_bar.dart';
 import '../widgets/local_video_picker_sheet.dart';
 import '../widgets/remote/remote_progress_dialog.dart';
@@ -85,20 +87,25 @@ class RemoteTransferHandler {
     final List<String> keys;
     final Set<String> existing;
     try {
-      final preflight = await provider.runRemoteOperation(() async {
-        final transfer = provider.transferService;
-        final targetPrefix = provider.currentPrefix;
-        final prepared = <String>[];
-        for (final video in selected) {
-          prepared.add(
-            await transfer.objectKeyForLocalVideo(video.encPath, targetPrefix),
+      final preflight =
+          await AppProgressDialog.runLoading<({List<String> keys, Set<String> existing})>(
+        context,
+        label: '正在检查远端同名文件',
+        action: () => provider.runRemoteOperation(() async {
+          final transfer = provider.transferService;
+          final targetPrefix = provider.currentPrefix;
+          final prepared = <String>[];
+          for (final video in selected) {
+            prepared.add(
+              await transfer.objectKeyForLocalVideo(video.encPath, targetPrefix),
+            );
+          }
+          return (
+            keys: prepared,
+            existing: await transfer.existingKeys(prepared),
           );
-        }
-        return (
-          keys: prepared,
-          existing: await transfer.existingKeys(prepared),
-        );
-      });
+        }),
+      );
       keys = preflight.keys;
       existing = preflight.existing;
     } catch (e) {
@@ -228,20 +235,32 @@ class RemoteTransferHandler {
     );
   }
 
-  /// 下载远端加密视频到本地加密库
+  /// 下载远端视频到本地加密库（加密视频直接入库；普通视频下载后加密入库）
   static Future<void> download(
     BuildContext context,
     RemoteVideosProvider provider,
     RemoteEntry entry,
   ) async {
+    if (!entry.isMedia) {
+      return;
+    }
+    if (entry.isPlainVideo) {
+      await _downloadPlain(context, provider, entry);
+      return;
+    }
     final header = entry.header;
     if (!entry.isVideo || header == null) {
       return;
     }
     RemoteDownloadTargetState targetState;
     try {
-      targetState = await provider.runRemoteOperation(
-        () => provider.transferService.inspectDownloadTarget(entry),
+      targetState =
+          await AppProgressDialog.runLoading<RemoteDownloadTargetState>(
+        context,
+        label: '正在检查本地视频',
+        action: () => provider.runRemoteOperation(
+          () => provider.transferService.inspectDownloadTarget(entry),
+        ),
       );
     } catch (e) {
       if (context.mounted) {
@@ -270,9 +289,6 @@ class RemoteTransferHandler {
         return;
       }
       overwrite = true;
-    }
-    if (!context.mounted) {
-      return;
     }
     RemoteDownloadResult? result;
     String? error;
@@ -318,6 +334,61 @@ class RemoteTransferHandler {
       return;
     }
     AppSnackBar.show(context, formatDownloadSuccess(entry.displayName));
+    await _refreshLocalListAfterDownload(context);
+  }
+
+  /// 下载远端普通视频并加密写入本地视频库
+  static Future<void> _downloadPlain(
+    BuildContext context,
+    RemoteVideosProvider provider,
+    RemoteEntry entry,
+  ) async {
+    V3OutputIdentity? written;
+    String? error;
+    final cancelled = await RemoteProgressDialog.run<bool>(
+      context,
+      label: '正在下载',
+      icon: Icons.cloud_download_rounded,
+      action: (controller) {
+        return provider.runRemoteOperation(() async {
+          try {
+            written = await provider.transferService.downloadPlainToLibrary(
+              entry,
+              onStage: (stage) => controller.setStage(
+                stage == 'encrypt' ? '正在加密' : '正在下载',
+              ),
+              onProgress: controller.updateProgress,
+              cancel: controller.cancelToken,
+            );
+            return false;
+          } on S3CancelledException {
+            return true;
+          } catch (e) {
+            error = e.toString();
+            return false;
+          }
+        });
+      },
+    );
+    if (!context.mounted) {
+      return;
+    }
+    if (cancelled) {
+      AppSnackBar.show(context, '已取消下载');
+      return;
+    }
+    if (error != null) {
+      AppSnackBar.showError(context, '下载失败：$error');
+      return;
+    }
+    if (written == null) {
+      return;
+    }
+    AppSnackBar.show(context, formatDownloadSuccess(entry.displayName));
+    await _refreshLocalListAfterDownload(context);
+  }
+
+  static Future<void> _refreshLocalListAfterDownload(BuildContext context) async {
     try {
       await context.read<VideoListProvider>().loadVideos();
     } catch (e) {
@@ -380,7 +451,7 @@ class RemoteTransferHandler {
 
   static Future<bool> _refreshRemote(RemoteVideosProvider provider) async {
     try {
-      await provider.loadDirectory(refresh: true);
+      await provider.loadDirectory();
       return provider.loadError == null;
     } catch (e) {
       debugPrint('[SnPlayer] RemoteTransferHandler: 上传后刷新云空间失败: $e');

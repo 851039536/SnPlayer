@@ -1,4 +1,12 @@
-// lib/utils/percent.dart — 进度百分比工具（整数百分比提取 / 展示文本 / 节流判定）
+// lib/utils/percent.dart — 进度百分比与进度弹窗标题工具（整数百分比提取 / 展示文本 / 节流判定）
+
+/// 进度弹窗标题：批量多项时追加「（当前/总数）」，否则仅返回标题
+String formatProgressTitle(String label, int current, int total) {
+  if (total <= 1) {
+    return label;
+  }
+  return '$label（$current/$total）';
+}
 
 /// 进度百分比工具（输入为 0.0~1.0 的进度值）
 class PercentFormat {

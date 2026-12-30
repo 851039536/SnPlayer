@@ -9,7 +9,9 @@ import '../providers/remote_videos_provider.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
+import '../widgets/remote/remote_entry_detail_sheet.dart';
 import '../widgets/remote/remote_entry_tile.dart';
+import '../widgets/remote/remote_path_bar.dart';
 import '../widgets/status_view.dart';
 import 'remote_object_handler.dart';
 import 'remote_transfer_handler.dart';
@@ -159,7 +161,7 @@ class _RemoteVideosViewState extends State<_RemoteVideosView>
       );
     }
     return RefreshIndicator(
-      onRefresh: () => provider.loadDirectory(refresh: true),
+      onRefresh: () => provider.loadDirectory(),
       child: ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
         itemCount: entries.length,
@@ -173,11 +175,14 @@ class _RemoteVideosViewState extends State<_RemoteVideosView>
             entry: entry,
             onTap: entry.isFolder
                 ? () => provider.openFolder(entry)
-                : entry.isVideo
+                : (entry.isMedia && provider.activePlaybackKey == null
                     ? () =>
                         RemoteVideosHandler.playVideo(context, provider, entry)
-                    : null,
-            onDownload: entry.isVideo && !locked
+                    : null),
+            onDetail: entry.headerResolved
+                ? () => RemoteEntryDetailSheet.show(context, entry)
+                : null,
+            onDownload: entry.isMedia && !locked
                 ? () => RemoteTransferHandler.download(context, provider, entry)
                 : null,
             onMove: canOperate
@@ -202,50 +207,35 @@ class _PrefixBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final crumbs = provider.breadcrumbs;
     final canGoUp = provider.currentPrefix != provider.rootPrefix;
-    return Container(
-      height: 44,
-      decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(color: Theme.of(context).dividerColor),
+    return RemotePathBar(
+      showGoUp: canGoUp,
+      onGoUp: provider.loading ? null : () => provider.goUp(),
+      showBottomBorder: true,
+      trailing: _EndpointBadge(provider: provider),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        reverse: true,
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.spacing2,
         ),
-      ),
-      child: Row(
-        children: [
-          if (canGoUp)
-            IconButton(
-              tooltip: '返回上级',
-              icon: const Icon(Icons.arrow_upward_rounded),
-              onPressed: provider.loading ? null : () => provider.goUp(),
-            ),
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              reverse: true,
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.spacing2,
+        child: Row(
+          children: [
+            for (var i = 0; i < crumbs.length; i++) ...[
+              if (i > 0)
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  size: AppSizes.chevronIcon,
+                ),
+              TextButton(
+                onPressed: provider.loading ||
+                        provider.currentPrefix == crumbs[i].prefix
+                    ? null
+                    : () => provider.goToPrefix(crumbs[i].prefix),
+                child: Text(crumbs[i].label),
               ),
-              child: Row(
-                children: [
-                  for (var i = 0; i < crumbs.length; i++) ...[
-                    if (i > 0)
-                      const Icon(Icons.chevron_right_rounded, size: 18),
-                    TextButton(
-                      onPressed: provider.loading ||
-                              provider.currentPrefix == crumbs[i].prefix
-                          ? null
-                          : () => provider.goToPrefix(crumbs[i].prefix),
-                      child: Text(crumbs[i].label),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: AppSpacing.spacing3),
-            child: _EndpointBadge(provider: provider),
-          ),
-        ],
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -301,12 +291,13 @@ class _EndpointBadge extends StatelessWidget {
               SizedBox(
                 width: AppSizes.badgeIndicator,
                 height: AppSizes.badgeIndicator,
-                child:
-                    CircularProgressIndicator(strokeWidth: 1.5, color: color),
+                child: CircularProgressIndicator(
+                  strokeWidth: AppSizes.badgeStrokeWidth,
+                  color: color,
+                ),
               )
             else
-              Icon(Icons.circle,
-                  size: AppSizes.badgeIndicator - 2, color: color),
+              Icon(Icons.circle, size: AppSizes.statusDot, color: color),
             const SizedBox(width: AppSpacing.spacing2),
             Text(
               label,

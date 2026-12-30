@@ -11,7 +11,10 @@ enum RemoteEntryKind {
   /// 已识别为合法 v3 加密视频（可能仍处于自定义密码锁定态）
   video,
 
-  /// 非 v3 的普通文件（仅展示，不可播放/下载）
+  /// 未加密的普通视频（按扩展名识别，可在线播放与下载）
+  plainVideo,
+
+  /// 非视频的普通文件（仅展示，不可播放/下载）
   unsupported,
 }
 
@@ -58,7 +61,11 @@ class RemoteEntry {
 
   bool get isFolder => kind == RemoteEntryKind.folder;
   bool get isVideo => kind == RemoteEntryKind.video;
+  bool get isPlainVideo => kind == RemoteEntryKind.plainVideo;
   bool get isUnsupported => kind == RemoteEntryKind.unsupported;
+
+  /// 是否为可播放/可下载的视频（加密视频或普通视频）
+  bool get isMedia => isVideo || isPlainVideo;
 
   /// 对象/文件夹自身名称（不含路径）
   String get baseName {
@@ -89,7 +96,7 @@ class RemoteEntry {
       header: header ?? this.header,
       nameLocked: nameLocked ?? this.nameLocked,
       headerResolved: headerResolved ?? this.headerResolved,
-      headerError: clearHeaderError ? null : (headerError ?? this.headerError),
+      headerError: headerError ?? (clearHeaderError ? null : this.headerError),
     );
   }
 }

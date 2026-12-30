@@ -266,6 +266,40 @@ void main() {
       expect(await File(expectedPath).exists(), isFalse);
       expect(strayTempNames(paths.lockDir), isEmpty);
     });
+
+    test('下载普通视频：下载后加密写入本地库，临时件清理', () async {
+      final plaintext = deterministicPlaintext(24 * 1024);
+      server.putObjectDirect('videos/demo.mp4', plaintext);
+      final stages = <String>[];
+      final progress = <double>[];
+      final entry = RemoteEntry(
+        key: 'videos/demo.mp4',
+        kind: RemoteEntryKind.plainVideo,
+        displayName: 'demo.mp4',
+        size: plaintext.length,
+        headerResolved: true,
+      );
+      final written = await transfer.downloadPlainToLibrary(
+        entry,
+        onStage: stages.add,
+        onProgress: progress.add,
+      );
+      expect(stages, <String>['download', 'encrypt']);
+      expect(progress.last, 1.0);
+      expect(written.encPath, endsWith('sn3_${written.fileIdHex}.enc'));
+      expect(await File(written.encPath).exists(), isTrue);
+      final header = await V3HeaderReader.readHeaderFromFile(written.encPath);
+      expect(header.isDefaultKey, isTrue);
+      expect(header.mediaExtension, 'mp4');
+      expect(header.plaintextSize, plaintext.length);
+      expect(header.fileIdHex, written.fileIdHex);
+
+      final outPath = p.join(dir.path, 'plain_download_out.mp4');
+      await CryptoService.decryptFile(written.encPath, outPath);
+      expect(await File(outPath).readAsBytes(), plaintext);
+      expect(strayTempNames(paths.playCacheDir), isEmpty);
+      expect(strayTempNames(paths.lockDir), isEmpty);
+    });
   });
 
   group('S3ConnectionStore', () {

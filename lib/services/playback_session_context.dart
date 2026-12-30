@@ -16,8 +16,8 @@ abstract class PlaybackSessionContext {
 
   PlaybackSourceController get controller;
 
-  /// 读取 v3 文件头（本地读文件；远端返回已解析头）
-  Future<V3Header> readHeader();
+  /// 读取 v3 文件头（本地读文件；远端返回已解析头；普通视频返回 null）
+  Future<V3Header?> readHeader();
 
   /// 校验密码并更新本次运行解锁缓存；返回错误文案，成功返回 null
   Future<String?> unlock(String password);
@@ -42,7 +42,7 @@ class LocalPlaybackSessionContext implements PlaybackSessionContext {
   PlaybackSourceController get controller => _controller;
 
   @override
-  Future<V3Header> readHeader() => V3HeaderReader.readHeaderFromFile(sourceId);
+  Future<V3Header?> readHeader() => V3HeaderReader.readHeaderFromFile(sourceId);
 
   @override
   Future<String?> unlock(String password) =>

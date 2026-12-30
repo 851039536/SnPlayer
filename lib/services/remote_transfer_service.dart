@@ -2,10 +2,11 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../config/cloud.dart';
 import '../config/crypto.dart';
 import '../models/remote_video.dart';
 import '../utils/enc_v3_format.dart';
@@ -22,6 +23,7 @@ import 's3/s3_transfer.dart';
 import 'storage_service.dart';
 import 'temp_file_sweeper.dart';
 import 'v3_header_reader.dart';
+import 'v3_output_writer.dart';
 
 /// 下载目标已存在同 fileId 但大小不同的文件（需用户确认覆盖）
 class RemoteDownloadConflictException implements Exception {
@@ -85,7 +87,7 @@ class RemoteTransferService {
     }
 
     final workers = <Future<void>>[];
-    const concurrency = 4;
+    const concurrency = CloudConfig.objectPrecheckConcurrency;
     for (var i = 0; i < concurrency; i++) {
       workers.add(worker());
     }
@@ -168,6 +170,71 @@ class RemoteTransferService {
     }
   }
 
+  /// 下载远端普通视频并加密写入本地加密库根目录（默认密钥）
+  ///
+  /// 先下载明文到应用缓存临时件，再由 [V3OutputWriter.createInFolder] 分配新
+  /// fileId、加密并原子提交；进度对外映射为 0~0.5 下载、0.5~1 加密。
+  Future<V3OutputIdentity> downloadPlainToLibrary(
+    RemoteEntry entry, {
+    void Function(String stage)? onStage,
+    void Function(double progress)? onProgress,
+    S3CancelToken? cancel,
+  }) async {
+    if (!entry.isPlainVideo) {
+      throw StateError('该条目不是可下载的普通视频');
+    }
+    cancel?.throwIfCancelled();
+    final cacheDir = await PathProviderService.getCacheDir();
+    await Directory(cacheDir).create(recursive: true);
+    final ext = remoteFileExtension(entry.key);
+    final tempPath = TempFileNames.plainDownload(cacheDir, ext);
+    ActiveTempRegistry.markActive(tempPath);
+    try {
+      onStage?.call('download');
+      final total = entry.size;
+      await _client.getObjectToFile(
+        entry.key,
+        tempPath,
+        expectedSize: total,
+        onProgress: (received, _) {
+          if (total > 0) {
+            onProgress?.call((received / total * 0.5).clamp(0.0, 0.5));
+          }
+        },
+        cancel: cancel,
+      );
+      cancel?.throwIfCancelled();
+      final actualSize = await File(tempPath).length();
+      if (actualSize != total) {
+        throw S3ProtocolException(
+          '下载长度不符（期望 $total 字节，实际 $actualSize）',
+        );
+      }
+      onStage?.call('encrypt');
+      final written = await V3OutputWriter.createInFolder(
+        folderName: '',
+        plainPath: tempPath,
+        displayName: entry.baseName,
+        password: defaultPassword,
+        mediaExtension: ext,
+        onProgress: (progress) =>
+            onProgress?.call((0.5 + progress * 0.5).clamp(0.5, 1.0)),
+      );
+      onProgress?.call(1.0);
+      return written;
+    } finally {
+      try {
+        final file = File(tempPath);
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } catch (_) {
+        // 临时件交给启动清理兜底
+      }
+      ActiveTempRegistry.unmarkActive(tempPath);
+    }
+  }
+
   /// 下载远端加密视频到本地加密库根目录
   ///
   /// 已存在同大小文件 → 跳过；大小不同且 [overwrite] 为 false → 抛
@@ -198,6 +265,7 @@ class RemoteTransferService {
     }
     await targetFile.parent.create(recursive: true);
     final total = entry.size;
+    String? backupPath;
     final finalPath = await AtomicFileWriter.write(
       targetPath: targetPath,
       tempPathOf: (target) => TempFileNames.stagingSibling(target, tag: 's3dl'),
@@ -223,12 +291,36 @@ class RemoteTransferService {
         if (overwrite) {
           final existing = File(target);
           if (await existing.exists()) {
-            await existing.delete();
+            // 旧文件先改名备份，提交失败时可恢复，避免删除后 rename 失败丢文件
+            final backup = TempFileNames.stagingSibling(target, tag: 's3dlbak');
+            await existing.rename(backup);
+            backupPath = backup;
           }
         }
         return target;
       },
+      onError: (tempPath, error) async {
+        final backup = backupPath;
+        backupPath = null;
+        if (backup != null) {
+          try {
+            await File(backup).rename(targetPath);
+          } catch (e) {
+            debugPrint('[SnPlayer] RemoteTransferService: 恢复备份失败: $e');
+          }
+        }
+        return false;
+      },
     );
+    final backup = backupPath;
+    backupPath = null;
+    if (backup != null) {
+      try {
+        await File(backup).delete();
+      } catch (e) {
+        debugPrint('[SnPlayer] RemoteTransferService: 删除覆盖备份失败: $e');
+      }
+    }
     onProgress?.call(1.0);
     return RemoteDownloadResult(path: finalPath);
   }

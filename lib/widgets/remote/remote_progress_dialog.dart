@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../../providers/remote_transfer_controller.dart';
+import '../../utils/percent.dart';
 import '../app_progress_dialog.dart';
 
 /// 云空间传输进度对话框
@@ -51,11 +52,12 @@ class RemoteProgressDialog extends StatelessWidget {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        final countText = controller.total > 1
-            ? '（${controller.current}/${controller.total}）'
-            : '';
         return ProgressDialogBody(
-          title: '${controller.label}$countText',
+          title: formatProgressTitle(
+            controller.label,
+            controller.current,
+            controller.total,
+          ),
           fileName: controller.fileName,
           progress: controller.progress,
           icon: icon,

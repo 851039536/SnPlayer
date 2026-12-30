@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import '../config/cloud.dart';
 import '../config/crypto.dart';
+import '../config/video_tools.dart';
 import '../models/remote_video.dart';
 import '../models/s3_connection.dart';
 import '../models/video_item.dart';
@@ -23,12 +24,14 @@ class _RemoteMeta {
   final V3Header? header;
   final String displayName;
   final bool nameLocked;
+  final bool plainVideo;
   final String? error;
 
   const _RemoteMeta({
     required this.header,
     required this.displayName,
     this.nameLocked = false,
+    this.plainVideo = false,
     this.error,
   });
 }
@@ -140,11 +143,20 @@ class RemoteVideoService {
       return entry;
     }
     if (entry.size < headerSize) {
-      final meta = _RemoteMeta(
-        header: null,
-        displayName: entry.baseName,
-        error: '文件过短，不是有效的加密视频',
-      );
+      final _RemoteMeta meta;
+      if (_isPlainVideoKey(entry.key)) {
+        meta = _RemoteMeta(
+          header: null,
+          displayName: entry.baseName,
+          plainVideo: true,
+        );
+      } else {
+        meta = _RemoteMeta(
+          header: null,
+          displayName: entry.baseName,
+          error: '文件过短，不是有效的加密视频',
+        );
+      }
       _metaCache[_cacheKeyFor(entry)] = meta;
       return _applyMeta(entry, meta);
     }
@@ -165,11 +177,20 @@ class RemoteVideoService {
       if (cancel?.isCancelled ?? false) {
         return null;
       }
-      final meta = _RemoteMeta(
-        header: null,
-        displayName: entry.baseName,
-        error: '读取文件头失败：$e',
-      );
+      final _RemoteMeta meta;
+      if (_isPlainVideoKey(entry.key)) {
+        meta = _RemoteMeta(
+          header: null,
+          displayName: entry.baseName,
+          plainVideo: true,
+        );
+      } else {
+        meta = _RemoteMeta(
+          header: null,
+          displayName: entry.baseName,
+          error: '读取文件头失败：$e',
+        );
+      }
       _metaCache[_cacheKeyFor(entry)] = meta;
       return _applyMeta(entry, meta);
     }
@@ -298,10 +319,13 @@ class RemoteVideoService {
   RemoteEntry _applyMeta(RemoteEntry entry, _RemoteMeta meta) {
     if (meta.header == null) {
       return entry.copyWith(
-        kind: RemoteEntryKind.unsupported,
+        kind: meta.plainVideo
+            ? RemoteEntryKind.plainVideo
+            : RemoteEntryKind.unsupported,
         displayName: meta.displayName,
         headerResolved: true,
         headerError: meta.error,
+        clearHeaderError: true,
       );
     }
     return entry.copyWith(
@@ -312,6 +336,12 @@ class RemoteVideoService {
       headerResolved: true,
       clearHeaderError: true,
     );
+  }
+
+  /// 是否为播放器支持的普通视频扩展名（与视频工具输入容器白名单一致）
+  static bool _isPlainVideoKey(String key) {
+    final ext = remoteFileExtension(key);
+    return ext.isNotEmpty && VideoToolsConfig.supportedExtensions.contains(ext);
   }
 
   static String _folderName(String prefix) => remoteBaseName(prefix);

@@ -147,5 +147,21 @@ void main() {
       raw = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
       expect(raw.containsKey(id), isFalse);
     });
+
+    test('removeAll 批量移除指定续播记录并保留其余', () async {
+      const duration = Duration(minutes: 10);
+      const position = Duration(minutes: 5);
+      await PlaybackPositionStore.save('remote:b/a.mp4', position, duration);
+      await PlaybackPositionStore.save('remote:b/b.mp4', position, duration);
+      await PlaybackPositionStore.save('keep', position, duration);
+      await PlaybackPositionStore.removeAll(<String>[
+        'remote:b/a.mp4',
+        'remote:b/b.mp4',
+        'missing',
+      ]);
+      expect(await PlaybackPositionStore.load('remote:b/a.mp4'), isNull);
+      expect(await PlaybackPositionStore.load('remote:b/b.mp4'), isNull);
+      expect(await PlaybackPositionStore.load('keep'), position);
+    });
   });
 }

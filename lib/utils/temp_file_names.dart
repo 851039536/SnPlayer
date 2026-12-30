@@ -106,6 +106,16 @@ class TempFileNames {
     );
   }
 
+  /// 云空间普通视频下载临时文件路径（缓存目录，保留媒体扩展名便于启动清扫识别）
+  static String plainDownload(String cacheDir, String extension) {
+    final rawExt = extension.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    final ext = rawExt.isEmpty ? 'mp4' : rawExt;
+    return p.join(
+      cacheDir,
+      '${appTempPrefix}s3plain_${_uniqueToken()}.$ext',
+    );
+  }
+
   /// 缩略图生成临时解密视频路径（与 `play_*.mp4` 隔离，避免截断正在播放的缓存）
   static String thumbGen(String cacheDir, String videoId) {
     final safeId = _safeSegment(videoId, 'video');

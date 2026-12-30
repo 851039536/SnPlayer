@@ -8,6 +8,7 @@ import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 import '../utils/file_utils.dart';
 import 'app_bottom_sheet.dart';
+import 'app_detail_row.dart';
 import 'app_icon_tile.dart';
 
 /// 视频详细信息底部弹窗
@@ -38,20 +39,51 @@ class VideoDetailSheet {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _buildDetailRow(
-                ctx, Icons.insert_drive_file_outlined, '文件名', fileName),
-            _buildDetailRow(ctx, Icons.category_outlined, '文件类型', ext),
-            _buildDetailRow(
-                ctx, Icons.storage_rounded, '文件大小', video.formattedSize),
-            _buildDetailRow(ctx, Icons.schedule_rounded, '视频时长',
-                video.durationLabel ?? '未知'),
-            _buildDetailRow(ctx, Icons.aspect_ratio_rounded, '分辨率',
-                video.resolutionLabel ?? '未知'),
-            _buildDetailRow(ctx, Icons.folder_outlined, '存储路径', parentPath),
-            _buildDetailRow(
-                ctx, Icons.folder_copy_outlined, '所属文件夹', folderLabel),
-            _buildDetailRow(ctx, Icons.calendar_today_rounded, '加密日期', dateStr),
-            _buildDetailRow(ctx, Icons.fingerprint, '视频 ID', video.id),
+            AppDetailRow(
+              icon: Icons.insert_drive_file_outlined,
+              label: '文件名',
+              value: fileName,
+            ),
+            AppDetailRow(
+              icon: Icons.category_outlined,
+              label: '文件类型',
+              value: ext,
+            ),
+            AppDetailRow(
+              icon: Icons.storage_rounded,
+              label: '文件大小',
+              value: video.formattedSize,
+            ),
+            AppDetailRow(
+              icon: Icons.schedule_rounded,
+              label: '视频时长',
+              value: video.durationLabel ?? '未知',
+            ),
+            AppDetailRow(
+              icon: Icons.aspect_ratio_rounded,
+              label: '分辨率',
+              value: video.resolutionLabel ?? '未知',
+            ),
+            AppDetailRow(
+              icon: Icons.folder_outlined,
+              label: '存储路径',
+              value: parentPath,
+            ),
+            AppDetailRow(
+              icon: Icons.folder_copy_outlined,
+              label: '所属文件夹',
+              value: folderLabel,
+            ),
+            AppDetailRow(
+              icon: Icons.calendar_today_rounded,
+              label: '加密日期',
+              value: dateStr,
+            ),
+            AppDetailRow(
+              icon: Icons.fingerprint,
+              label: '视频 ID',
+              value: video.id,
+            ),
 
             // 关闭按钮
             const SizedBox(height: AppSpacing.spacing2),
@@ -72,49 +104,6 @@ class VideoDetailSheet {
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  /// 详情行：左侧图标 + 标签 + 右侧值
-  static Widget _buildDetailRow(
-    BuildContext ctx,
-    IconData icon,
-    String label,
-    String value,
-  ) {
-    final colorScheme = Theme.of(ctx).colorScheme;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.sheetHorizontal,
-        vertical: AppSpacing.spacing3,
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon,
-              size: AppSizes.iconXs, color: colorScheme.onSurfaceVariant),
-          const SizedBox(width: AppSpacing.spacing4),
-          SizedBox(
-            width: AppSizes.detailLabelWidth,
-            child: Text(
-              label,
-              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-            ),
-          ),
-          const SizedBox(width: AppSpacing.spacing3),
-          Expanded(
-            child: Text(
-              value,
-              style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
-            ),
-          ),
-        ],
       ),
     );
   }

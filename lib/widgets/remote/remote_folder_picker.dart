@@ -7,6 +7,7 @@ import '../../theme/app_spacing.dart';
 import '../../utils/remote_path.dart';
 import '../app_bottom_sheet.dart';
 import '../app_sheet_frame.dart';
+import 'remote_path_bar.dart';
 
 /// 选择移动目标文件夹；返回目标目录前缀，取消返回 null。
 class RemoteFolderPicker extends StatefulWidget {
@@ -168,25 +169,18 @@ class _RemoteFolderPickerState extends State<RemoteFolderPicker> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              IconButton(
-                tooltip: '返回上级',
-                onPressed: _currentPrefix == widget.rootPrefix ? null : _goUp,
-                icon: const Icon(Icons.arrow_upward_rounded),
+          RemotePathBar(
+            showGoUp: true,
+            onGoUp: _currentPrefix == widget.rootPrefix ? null : _goUp,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              reverse: true,
+              padding: const EdgeInsets.only(right: AppSpacing.spacing4),
+              child: Text(
+                _currentPrefix.isEmpty ? '存储桶根目录' : '/$_currentPrefix',
+                style: theme.textTheme.bodyMedium,
               ),
-              Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  reverse: true,
-                  padding: const EdgeInsets.only(right: AppSpacing.spacing4),
-                  child: Text(
-                    _currentPrefix.isEmpty ? '存储桶根目录' : '/$_currentPrefix',
-                    style: theme.textTheme.bodyMedium,
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
           const Divider(height: 1),
           Expanded(child: _buildBody(theme)),

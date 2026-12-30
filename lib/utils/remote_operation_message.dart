@@ -1,4 +1,12 @@
-// lib/utils/remote_operation_message.dart — 云空间上传/下载结果文案（成功、部分失败、取消与未处理数量）
+// lib/utils/remote_operation_message.dart — 云空间结果与错误文案（上传/下载结果、异常转可展示文本）
+
+/// 将云空间异常转为可展示文案（FormatException 取 message，其余用 toString）
+String remoteErrorMessage(Object error) {
+  if (error is FormatException) {
+    return error.message;
+  }
+  return error.toString();
+}
 
 /// 生成上传批次结果文案；有错误时优先报告错误并明确未处理数量。
 String formatUploadOutcome({

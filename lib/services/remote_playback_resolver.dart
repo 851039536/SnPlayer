@@ -189,7 +189,7 @@ class RemotePlaybackSessionContext implements PlaybackSessionContext {
   PlaybackSourceController get controller => _controller;
 
   @override
-  Future<V3Header> readHeader() async {
+  Future<V3Header?> readHeader() async {
     final header = _entry.header;
     if (header == null) {
       throw StateError('远端条目不是可播放的加密视频');

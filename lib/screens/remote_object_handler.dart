@@ -6,6 +6,7 @@ import '../models/remote_video.dart';
 import '../providers/remote_transfer_controller.dart';
 import '../providers/remote_videos_provider.dart';
 import '../services/remote_object_service.dart';
+import '../services/playback_position_store.dart';
 import '../utils/file_utils.dart';
 import '../utils/remote_path.dart';
 import '../widgets/app_dialog.dart';
@@ -90,7 +91,16 @@ class RemoteObjectHandler {
       return;
     }
     _reportMove(context, entry, outcome);
-    await _refresh(context, provider);
+    if (outcome.success) {
+      await _clearPlaybackPositions(
+        provider,
+        plan.entries.map((item) => item.source.key),
+      );
+    }
+    if (!context.mounted) {
+      return;
+    }
+    await _refresh(context, provider, reportFailure: outcome.success);
   }
 
   /// 删除文件或递归删除文件夹（需二次确认）。
@@ -154,7 +164,13 @@ class RemoteObjectHandler {
       return;
     }
     _reportDelete(context, entry, outcome);
-    await _refresh(context, provider);
+    if (outcome.success) {
+      await _clearPlaybackPositions(provider, plan.keys);
+    }
+    if (!context.mounted) {
+      return;
+    }
+    await _refresh(context, provider, reportFailure: outcome.success);
   }
 
   static void _applyProgress(
@@ -253,14 +269,41 @@ class RemoteObjectHandler {
     );
   }
 
+  /// 清理远端对象删除/移动后残留的续播记录
+  static Future<void> _clearPlaybackPositions(
+    RemoteVideosProvider provider,
+    Iterable<String> keys,
+  ) async {
+    final bucket = provider.connection?.bucket.trim() ?? '';
+    final videoIds = keys.map((key) => 'remote:$bucket/$key').toList();
+    if (videoIds.isEmpty) {
+      return;
+    }
+    try {
+      await PlaybackPositionStore.removeAll(videoIds);
+    } catch (e) {
+      debugPrint('[SnPlayer] RemoteObjectHandler: 清理续播记录失败: $e');
+    }
+  }
+
   static Future<void> _refresh(
     BuildContext context,
-    RemoteVideosProvider provider,
-  ) async {
+    RemoteVideosProvider provider, {
+    required bool reportFailure,
+  }) async {
+    final refreshed = await _refreshRemote(provider);
+    if (!refreshed && reportFailure && context.mounted) {
+      AppSnackBar.showError(context, '操作已成功，但云空间列表刷新失败，请下拉刷新');
+    }
+  }
+
+  static Future<bool> _refreshRemote(RemoteVideosProvider provider) async {
     try {
-      await provider.loadDirectory(refresh: true);
+      await provider.loadDirectory();
+      return provider.loadError == null;
     } catch (e) {
       debugPrint('[SnPlayer] RemoteObjectHandler: 操作后刷新云空间失败: $e');
+      return false;
     }
   }
 }

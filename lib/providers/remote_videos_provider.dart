@@ -14,7 +14,9 @@ import '../services/s3/s3_client.dart';
 import '../services/s3_connection_store.dart';
 import '../services/v3_credential_verifier.dart';
 import '../utils/enc_v3_format.dart';
+import '../utils/remote_operation_message.dart';
 import '../utils/remote_path.dart';
+import 'remote_playback_gate.dart';
 
 /// S3 客户端工厂（测试可注入）
 typedef S3ClientFactory = S3Client Function(S3Connection connection);
@@ -61,7 +63,7 @@ class RemoteVideosProvider extends ChangeNotifier {
   int _generation = 0;
   S3CancelToken? _listCancel;
   int _operationDepth = 0;
-  String? _activePlaybackKey;
+  final RemotePlaybackGate _playbackGate = RemotePlaybackGate();
   bool get initialized => _initialized;
   bool get loadingConnection => _loadingConnection;
   String? get connectionError => _connectionError;
@@ -79,7 +81,7 @@ class RemoteVideosProvider extends ChangeNotifier {
   String? get loadError => _loadError;
   bool get delimiterUnsupported => _delimiterUnsupported;
   bool get busy => _operationDepth > 0 || _loading || _loadingConnection;
-  String? get activePlaybackKey => _activePlaybackKey;
+  String? get activePlaybackKey => _playbackGate.activeKey;
 
   RemoteVideoService get videoService {
     final service = _videoService;
@@ -106,28 +108,16 @@ class RemoteVideosProvider extends ChangeNotifier {
   }
 
   /// 面包屑（首项指向连接根前缀）
-  List<({String label, String prefix})> get breadcrumbs {
-    final root = rootPrefix;
-    final result = <({String label, String prefix})>[];
+  List<RemotePathCrumb> get breadcrumbs {
     final conn = _connection;
     if (conn == null) {
-      return result;
+      return const <RemotePathCrumb>[];
     }
-    result.add((
-      label: root.isEmpty ? conn.bucket.trim() : remoteBaseName(root),
-      prefix: root,
-    ));
-    if (_currentPrefix.length > root.length &&
-        _currentPrefix.startsWith(root)) {
-      final relative = _currentPrefix.substring(root.length);
-      final segments = relative.split('/').where((s) => s.isNotEmpty).toList();
-      var acc = root;
-      for (final segment in segments) {
-        acc = '$acc$segment/';
-        result.add((label: segment, prefix: acc));
-      }
-    }
-    return result;
+    return buildRemoteBreadcrumbs(
+      bucket: conn.bucket,
+      rootPrefix: rootPrefix,
+      currentPrefix: _currentPrefix,
+    );
   }
 
   /// 加载连接配置；有配置则探测端点并列举根目录
@@ -161,7 +151,7 @@ class RemoteVideosProvider extends ChangeNotifier {
           if (_disposed) {
             return;
           }
-          _loadError = '无法连接云空间：${_friendlyError(e)}';
+          _loadError = '无法连接云空间：${remoteErrorMessage(e)}';
         }
       } else if (connection != null) {
         _connection = connection;
@@ -209,7 +199,7 @@ class RemoteVideosProvider extends ChangeNotifier {
     _endpointPoller?.stopPolling();
     _endpointPoller?.dispose();
     _closeActiveServices();
-    _connection = await _store.load() ?? connection;
+    _connection = connection;
     _connectionError = null;
     _currentPrefix = _connection!.normalizedPrefix;
     _entries = const <RemoteEntry>[];
@@ -229,19 +219,17 @@ class RemoteVideosProvider extends ChangeNotifier {
       if (_disposed) {
         return;
       }
-      _loadError = '无法连接云空间：${_friendlyError(e)}';
+      _loadError = '无法连接云空间：${remoteErrorMessage(e)}';
       _safeNotify();
     }
   }
 
   /// 加载当前目录（[prefix] 为空时沿用当前目录）
-  Future<void> loadDirectory({String? prefix, bool refresh = false}) {
-    return runRemoteOperation(
-      () => _loadDirectory(prefix: prefix, refresh: refresh),
-    );
+  Future<void> loadDirectory({String? prefix}) {
+    return runRemoteOperation(() => _loadDirectory(prefix: prefix));
   }
 
-  Future<void> _loadDirectory({String? prefix, bool refresh = false}) async {
+  Future<void> _loadDirectory({String? prefix}) async {
     final service = _videoService;
     if (service == null) {
       return;
@@ -287,19 +275,24 @@ class RemoteVideosProvider extends ChangeNotifier {
         return;
       }
       _loading = false;
-      _loadError = _friendlyError(e);
+      _loadError = remoteErrorMessage(e);
       _safeNotify();
     }
   }
 
   /// 将一次云空间操作置于租约内：租约期间不切换端点、不重建客户端。
   Future<T> runRemoteOperation<T>(Future<T> Function() action) async {
+    final wasIdle = _operationDepth == 0;
     _operationDepth++;
+    if (wasIdle) {
+      _safeNotify();
+    }
     try {
       return await action();
     } finally {
       _operationDepth--;
       if (_operationDepth == 0 && !_disposed) {
+        _safeNotify();
         _endpointPoller?.onOperationIdle();
       }
     }
@@ -401,13 +394,20 @@ class RemoteVideosProvider extends ChangeNotifier {
     }
   }
 
-  /// 标记正在播放的远端对象；移动/删除界面据此禁用该条目。
-  void setActivePlaybackKey(String? key) {
-    if (_activePlaybackKey == key) {
-      return;
+  /// 尝试占用远端视频播放；已有活动播放时返回 false。
+  bool beginPlayback(String key) {
+    if (_disposed || !_playbackGate.begin(key)) {
+      return false;
     }
-    _activePlaybackKey = key;
     _safeNotify();
+    return true;
+  }
+
+  /// 释放播放占用（仅释放 [key] 自己持有的占用）
+  void releasePlayback(String key) {
+    if (_playbackGate.release(key)) {
+      _safeNotify();
+    }
   }
 
   RemoteEndpointPoller _createEndpointPoller(S3Connection base) {
@@ -424,7 +424,7 @@ class RemoteVideosProvider extends ChangeNotifier {
         }
         _loadError = null;
         if (changed) {
-          await _loadDirectory(refresh: true);
+          await _loadDirectory();
         }
       },
       onStateChanged: _safeNotify,
@@ -470,14 +470,6 @@ class RemoteVideosProvider extends ChangeNotifier {
     final copy = List<RemoteEntry>.of(_entries);
     copy[index] = updated;
     _entries = copy;
-  }
-
-  String _friendlyError(Object error) {
-    final text = error.toString();
-    if (error is FormatException) {
-      return error.message;
-    }
-    return text;
   }
 
   void _safeNotify() {

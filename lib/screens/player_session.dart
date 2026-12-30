@@ -157,7 +157,7 @@ class PlayerPlaybackSession {
   Future<void> _loadHeaderInfo(int gen) async {
     try {
       final header = await context.readHeader();
-      if (_isActive(gen)) {
+      if (_isActive(gen) && header != null) {
         _isDefaultKey = header.isDefaultKey;
       }
     } catch (e) {

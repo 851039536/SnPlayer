@@ -8,6 +8,9 @@ import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
 import '../app_dialog.dart';
 
+/// S3 连接配置弹窗最大宽度
+const double _dialogMaxWidth = 420;
+
 /// S3 连接配置对话框
 class RemoteConnectionDialog extends StatefulWidget {
   final S3Connection? initial;
@@ -167,7 +170,7 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
         title: 'S3 连接配置',
         icon: Icons.cloud_outlined,
         content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
+          constraints: const BoxConstraints(maxWidth: _dialogMaxWidth),
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -191,10 +194,9 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
                   style: theme.textTheme.bodySmall
                       ?.copyWith(color: colorScheme.onSurfaceVariant),
                 ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('自动优先局域网'),
-                  subtitle: const Text('局域网端点可用时自动直连，不可用时回退默认端点'),
+                _buildSwitch(
+                  title: '自动优先局域网',
+                  subtitle: '局域网端点可用时自动直连，不可用时回退默认端点',
                   value: _autoLan,
                   onChanged: (value) => setState(() => _autoLan = value),
                 ),
@@ -216,17 +218,15 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
                         setState(() => _obscureSecret = !_obscureSecret),
                   ),
                 ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('路径风格访问'),
-                  subtitle: const Text('MinIO 等通常开启；AWS S3 可关闭使用虚拟主机'),
+                _buildSwitch(
+                  title: '路径风格访问',
+                  subtitle: 'MinIO 等通常开启；AWS S3 可关闭使用虚拟主机',
                   value: _pathStyle,
                   onChanged: (value) => setState(() => _pathStyle = value),
                 ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('允许自签名证书'),
-                  subtitle: const Text('仅用于自建 HTTPS 服务；跳过证书校验存在中间人风险'),
+                _buildSwitch(
+                  title: '允许自签名证书',
+                  subtitle: '仅用于自建 HTTPS 服务；跳过证书校验存在中间人风险',
                   value: _allowSelfSigned,
                   onChanged: (value) =>
                       setState(() => _allowSelfSigned = value),
@@ -309,6 +309,21 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
         '$label：$detail',
         style: theme.textTheme.bodySmall?.copyWith(color: color),
       ),
+    );
+  }
+
+  Widget _buildSwitch({
+    required String title,
+    required String subtitle,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(title),
+      subtitle: Text(subtitle),
+      value: value,
+      onChanged: onChanged,
     );
   }
 

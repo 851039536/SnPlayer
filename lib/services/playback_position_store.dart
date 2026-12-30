@@ -82,6 +82,21 @@ class PlaybackPositionStore {
     await _store.scheduleWrite();
   }
 
+  /// 批量移除记录（远端对象删除/移动后清理续播）
+  static Future<void> removeAll(Iterable<String> videoIds) async {
+    final entries = await _store.entries();
+    var changed = false;
+    for (final videoId in videoIds) {
+      if (entries.remove(videoId) != null) {
+        changed = true;
+      }
+    }
+    if (!changed) {
+      return;
+    }
+    await _store.scheduleWrite();
+  }
+
   static void _prune(Map<String, _PositionEntry> entries) {
     final cutoff =
         DateTime.now().subtract(_maxAge).millisecondsSinceEpoch;

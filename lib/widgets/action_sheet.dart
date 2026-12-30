@@ -23,6 +23,12 @@ class ActionSheetItem {
   final IconData icon;
   final String label;
 
+  /// 可选副标题（列表布局在标题下方展示一行说明）
+  final String? subtitle;
+
+  /// 列表布局是否在行尾显示向右箭头（用于进入下一步的选择项）
+  final bool trailingChevron;
+
   /// 危险操作（图标与文字使用错误色，其余项统一使用主题主色）
   final bool destructive;
   final VoidCallback onTap;
@@ -30,6 +36,8 @@ class ActionSheetItem {
   const ActionSheetItem({
     required this.icon,
     required this.label,
+    this.subtitle,
+    this.trailingChevron = false,
     this.destructive = false,
     required this.onTap,
   });
@@ -210,11 +218,14 @@ class ActionSheet extends StatelessWidget {
   Widget _buildListItem(BuildContext context, ActionSheetItem item) {
     final colorScheme = Theme.of(context).colorScheme;
     final tint = _tintOf(context, item);
+    final labelStyle = Theme.of(context).textTheme.bodyMedium?.copyWith(
+          color: item.destructive ? colorScheme.error : colorScheme.onSurface,
+        );
 
     return InkWell(
       onTap: () => _handleTap(context, item),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44),
+        constraints: const BoxConstraints(minHeight: AppSizes.compactRowHeight),
         child: Padding(
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.sheetHorizontal,
@@ -225,17 +236,43 @@ class ActionSheet extends StatelessWidget {
               AppIconTile(icon: item.icon, color: tint),
               const SizedBox(width: AppSpacing.spacing3),
               Expanded(
-                child: Text(
-                  item.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: item.destructive
-                            ? colorScheme.error
-                            : colorScheme.onSurface,
+                child: item.subtitle == null
+                    ? Text(
+                        item.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: labelStyle,
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            item.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: labelStyle?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: AppSpacing.spacing1),
+                          Text(
+                            item.subtitle!,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                       ),
-                ),
               ),
+              if (item.trailingChevron) ...[
+                const SizedBox(width: AppSpacing.spacing2),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ],
             ],
           ),
         ),
