@@ -42,6 +42,7 @@ class VideoTransformController(
     private var activeTaskId: String? = null
     private var activeOutputPath: String? = null
     private var activeTransformer: Transformer? = null
+    private var activeGlExecutor: ExecutorService? = null
     private var activeIsStreamCopy = false
     private var cancelRequested = false
     private val progressHolder = ProgressHolder()
@@ -106,6 +107,8 @@ class VideoTransformController(
                     startStreamCopy(handler, request, result)
                     return@post
                 }
+                val glExecutor = newGlExecutor()
+                activeGlExecutor = glExecutor
                 val transformer = VideoTransformComposer.buildTransformer(
                     context,
                     handler.looper,
@@ -184,14 +187,17 @@ class VideoTransformController(
             }
             val transformer = activeTransformer
             val outputPath = activeOutputPath
+            val glExecutor = activeGlExecutor
             activeTaskId = null
             activeOutputPath = null
             activeTransformer = null
+            activeGlExecutor = null
             activeIsStreamCopy = false
             try {
                 transformer?.cancel()
             } catch (e: Exception) {
                 Log.w(TAG, "transformer 取消失败", e)
+                shutdownGlExecutor(glExecutor)
                 if (outputPath != null) {
                     deleteOutput(outputPath)
                 }
@@ -206,6 +212,7 @@ class VideoTransformController(
                 replySuccessOnMain(result, true)
                 return@post
             }
+            shutdownGlExecutor(glExecutor)
             if (outputPath != null) {
                 deleteOutput(outputPath)
             }
@@ -224,11 +231,13 @@ class VideoTransformController(
         transformHandler = null
         handler?.post {
             val transformer = activeTransformer
+            val glExecutor = activeGlExecutor
             handler.removeCallbacks(progressRunnable)
             val outputPath = activeOutputPath
             activeTaskId = null
             activeOutputPath = null
             activeTransformer = null
+            activeGlExecutor = null
             activeIsStreamCopy = false
             cancelRequested = false
             if (!outputPath.isNullOrEmpty()) {
@@ -239,6 +248,7 @@ class VideoTransformController(
             } catch (e: Exception) {
                 Log.w(TAG, "release 时取消失败", e)
             }
+            shutdownGlExecutor(glExecutor)
         }
         thread.quitSafely()
     }
@@ -252,6 +262,7 @@ class VideoTransformController(
         activeTaskId = taskId
         activeOutputPath = request.outputPath
         activeTransformer = null
+        activeGlExecutor = null
         activeIsStreamCopy = true
         cancelRequested = false
         val cancelFlag = AtomicBoolean(false)
@@ -369,9 +380,11 @@ class VideoTransformController(
     private fun cleanupActive() {
         transformHandler?.removeCallbacks(progressRunnable)
         val outputPath = activeOutputPath
+        shutdownGlExecutor(activeGlExecutor)
         activeTaskId = null
         activeOutputPath = null
         activeTransformer = null
+        activeGlExecutor = null
         activeIsStreamCopy = false
         copyCancel = null
         cancelRequested = false
@@ -394,9 +407,11 @@ class VideoTransformController(
     private fun finishTask() {
         val taskId = activeTaskId ?: return
         transformHandler?.removeCallbacks(progressRunnable)
+        shutdownGlExecutor(activeGlExecutor)
         activeTaskId = null
         activeOutputPath = null
         activeTransformer = null
+        activeGlExecutor = null
         activeIsStreamCopy = false
         copyCancel = null
         cancelRequested = false
@@ -404,6 +419,22 @@ class VideoTransformController(
             "videoTransformProgress",
             mapOf("taskId" to taskId, "progress" to 1.0)
         )
+    }
+
+    private fun newGlExecutor(): ExecutorService =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "SnVideoGl").apply { isDaemon = true }
+        }
+
+    private fun shutdownGlExecutor(executor: ExecutorService?) {
+        if (executor == null) {
+            return
+        }
+        try {
+            executor.shutdown()
+        } catch (e: Exception) {
+            Log.w(TAG, "关闭 GL 执行器失败", e)
+        }
     }
 
     private fun diagnosticsPayload(

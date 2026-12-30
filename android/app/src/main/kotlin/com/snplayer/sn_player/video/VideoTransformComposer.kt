@@ -10,6 +10,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.DefaultVideoFrameProcessor
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.AudioEncoderSettings
@@ -23,6 +24,7 @@ import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.google.common.collect.ImmutableList
 import java.io.File
+import java.util.concurrent.ExecutorService
 
 /**
  * 构建 Media3 Transformer 与 Composition（仅精确模式与压缩使用，始终为帧级精确重编码）：
@@ -32,6 +34,8 @@ import java.io.File
  *   不静默落到软件编码器
  * - 压缩可选 H.265、目标分辨率、Audio 直通与帧率上限（FrameDropEffect 只丢帧不补帧）
  * - 压缩请求 VBR
+ * - GL 线程执行器由调用方传入并托管：Media3 默认会在 release 时对内部执行器
+ *   awaitTermination(500ms)，设备息屏/卡顿时可能误报 Release timed out 并把已完成的导出判失败
  */
 @UnstableApi
 object VideoTransformComposer {
@@ -39,7 +43,8 @@ object VideoTransformComposer {
         context: Context,
         looper: Looper,
         request: VideoTransformRequest,
-        listener: Transformer.Listener
+        listener: Transformer.Listener,
+        glExecutor: ExecutorService
     ): Transformer {
         val encoderBuilder = DefaultEncoderFactory.Builder(context)
             .setVideoEncoderSelector(HardwareVideoEncoderSelector())
@@ -62,6 +67,11 @@ object VideoTransformComposer {
             .setLooper(looper)
             .setVideoMimeType(request.videoCodec.mime)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setVideoFrameProcessorFactory(
+                DefaultVideoFrameProcessor.Factory.Builder()
+                    .setExecutorService(glExecutor)
+                    .build()
+            )
             .setEncoderFactory(encoderBuilder.build())
             .addListener(listener)
             .build()
