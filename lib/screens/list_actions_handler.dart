@@ -8,6 +8,9 @@ import 'package:provider/provider.dart';
 import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
 import '../services/permission_service.dart';
+import '../theme/app_font_size.dart';
+import '../theme/app_sizes.dart';
+import '../theme/app_spacing.dart';
 import '../widgets/app_dialog.dart';
 import '../widgets/app_progress_dialog.dart';
 import '../widgets/app_snack_bar.dart';
@@ -64,6 +67,8 @@ class ListActionsHandler {
     if (paths.isEmpty || !context.mounted) {
       return;
     }
+    // 可选的「导入成功后删除源文件」：默认关闭，只在单个文件加密提交成功后删除
+    var deleteSourceOnSuccess = false;
     final importPassword = await AppDialog.prompt<String>(
       context,
       title: '加密密码',
@@ -71,6 +76,16 @@ class ListActionsHandler {
       hintText: '留空使用默认密钥；输入内容则使用自定义密码',
       obscureText: true,
       trimValue: false,
+      extra: (dialogContext, setDialogState) {
+        return _DeleteSourceOption(
+          value: deleteSourceOnSuccess,
+          onChanged: (checked) {
+            setDialogState(() {
+              deleteSourceOnSuccess = checked;
+            });
+          },
+        );
+      },
       onSubmit: (value) async {
         if (value.isNotEmpty && value.length < 4) {
           return (result: null, error: '自定义密码至少 4 个字符');
@@ -90,17 +105,26 @@ class ListActionsHandler {
         paths,
         targetFolder: targetFolder,
         password: importPassword.isEmpty ? null : importPassword,
+        deleteSourceOnSuccess: deleteSourceOnSuccess,
         controller: controller,
       ),
     );
 
     if (context.mounted) {
+      final message = StringBuffer('加密完成：成功 ${result.success} 个');
+      if (result.failed != 0) {
+        message.write('，失败 ${result.failed} 个');
+      }
+      if (deleteSourceOnSuccess && result.deleted > 0) {
+        message.write('，已删除源文件 ${result.deleted} 个');
+      }
+      if (deleteSourceOnSuccess && result.deleteFailed > 0) {
+        message.write('，${result.deleteFailed} 个源文件未能删除');
+      }
       AppSnackBar.show(
         context,
-        result.failed == 0
-            ? '加密完成：成功 ${result.success} 个'
-            : '加密完成：成功 ${result.success} 个，失败 ${result.failed} 个',
-        isError: result.failed != 0,
+        message.toString(),
+        isError: result.failed != 0 || result.deleteFailed != 0,
       );
     }
   }
@@ -207,6 +231,63 @@ class ListActionsHandler {
   static void openCloud(BuildContext context) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const RemoteVideosScreen()),
+    );
+  }
+}
+
+/// 导入弹窗的附加选项：导入成功后删除源文件（默认关闭）
+class _DeleteSourceOption extends StatelessWidget {
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  const _DeleteSourceOption({required this.value, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: () => onChanged(!value),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.spacing1),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: AppSizes.iconButtonXs,
+              height: AppSizes.iconButtonXs,
+              child: Checkbox(
+                value: value,
+                onChanged: (checked) => onChanged(checked == true),
+                visualDensity: VisualDensity.compact,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.spacing2),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '导入成功后删除源文件',
+                    style: TextStyle(
+                      fontSize: AppFontSize.compact,
+                      color: colorScheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '仅删除已成功加密的文件；失败的文件保留，删除后不可恢复',
+                    style: TextStyle(
+                      fontSize: AppFontSize.xs,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -33,20 +33,24 @@ class CryptoOperations {
   /// 选择要加密的视频文件，返回路径列表（空列表 = 用户取消）
   Future<List<String>> pickVideoFiles() => VideoFilePicker.pickVideos();
 
-  /// 批量加密视频文件，返回成功/失败计数
+  /// 批量加密视频文件，返回成功/失败/删除计数
   ///
   /// 进度通过 [controller] 上报给模态进度对话框。
   /// 加密期间视频尚未出现在列表中，不写 processingState（卡片徽章无处渲染）。
-  Future<({int success, int failed})> encryptVideos(
+  /// [deleteSourceOnSuccess] 为 true 时仅在单个文件导入成功后删除其源文件。
+  Future<({int success, int failed, int deleted, int deleteFailed})>
+      encryptVideos(
     List<String> paths, {
     String? targetFolder,
     String? password,
+    bool deleteSourceOnSuccess = false,
     CryptoProgressController? controller,
   }) async {
     final result = await VideoImportService.importVideos(
       paths,
       targetFolder: targetFolder,
       password: password ?? defaultPassword,
+      deleteSourceOnSuccess: deleteSourceOnSuccess,
       onFileStart: ({
         required String fileName,
         required int current,

@@ -178,14 +178,12 @@ class PreviewPlayerBar extends StatelessWidget {
           bottom: BorderSide(color: AppColors.playerBorder, width: 1),
         ),
       ),
-      child: Wrap(
-        spacing: AppSpacing.spacing3,
-        runSpacing: AppSpacing.spacing2,
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
+      // 上下两行固定分区：上行为选区定位/播放控制，下行为来源信息与更换/清除；
+      // 窄屏不再用 Wrap 乱序折行，文件名与元信息收缩省略即可。
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
-            mainAxisSize: MainAxisSize.min,
             children: [
               _iconButton(
                 icon: Icons.skip_previous_rounded,
@@ -194,8 +192,8 @@ class PreviewPlayerBar extends StatelessWidget {
               ),
               const SizedBox(width: AppSpacing.spacing1),
               SizedBox(
-                width: AppSizes.iconButtonXs,
-                height: AppSizes.iconButtonXs,
+                width: AppSizes.iconButtonSm,
+                height: AppSizes.iconButtonSm,
                 child: IconButton(
                   tooltip: playing ? '暂停' : '播放',
                   padding: EdgeInsets.zero,
@@ -229,8 +227,8 @@ class PreviewPlayerBar extends StatelessWidget {
               ),
             ],
           ),
+          const SizedBox(height: AppSpacing.spacing2),
           Row(
-            mainAxisSize: MainAxisSize.min,
             children: [
               // 文件名与元信息按约 3:2 让出宽度：窄屏/大字体会收缩省略，
               // 避免把右侧「更换/清除」按钮挤出预览条。
@@ -294,11 +292,11 @@ class PreviewPlayerBar extends StatelessWidget {
       tooltip: tooltip,
       visualDensity: VisualDensity.compact,
       constraints: const BoxConstraints(
-        minWidth: AppSizes.iconButtonXs,
-        minHeight: AppSizes.iconButtonXs,
+        minWidth: AppSizes.iconButtonSm,
+        minHeight: AppSizes.iconButtonSm,
       ),
       padding: EdgeInsets.zero,
-      iconSize: AppSizes.iconXs,
+      iconSize: AppSizes.iconSm,
       color: AppColors.playerOnSurface,
       onPressed: onPressed,
       icon: Icon(icon),

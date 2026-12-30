@@ -266,22 +266,7 @@ class VideoToolsTrimPanel extends StatelessWidget {
                   onCommitted: onTrimFieldCommitted,
                 ),
                 const SizedBox(height: AppSpacing.spacing2),
-                TrimToolbar(
-                  pauseOnScrub: pauseOnScrub,
-                  onPauseOnScrubChanged: onPauseOnScrubChanged,
-                  fineTrimRow: fineTwoRows,
-                  onFineTrimRowChanged: onFineTrimRowChanged,
-                  keyboardShortcuts: keyboardShortcuts,
-                  onKeyboardShortcutsChanged: onKeyboardShortcutsChanged,
-                  showShortcutToggle: MediaQuery.sizeOf(context).width >= 680,
-                  stepSeconds: stepSeconds,
-                  onStepSecondsChanged: onStepSecondsChanged,
-                  onNudge: onNudge,
-                  onSnapStart: onSnapStart,
-                  onSnapEnd: onSnapEnd,
-                  enabled: canEdit,
-                ),
-                const SizedBox(height: AppSpacing.spacing2),
+                // 时间轴紧跟起止输入：输入数值与拖动手柄在同一屏区，便于对照
                 TrimRangeBar(
                   durationMs: durationMs,
                   startMs: trimStartMs,
@@ -306,6 +291,23 @@ class VideoToolsTrimPanel extends StatelessWidget {
                     '起点和终点仍是同一对手柄，拖到行尾会自动换到另一行继续。',
                     style: hintStyle,
                   ),
+                const SizedBox(height: AppSpacing.spacing2),
+                // 步进定位/设为起止紧贴时间轴，偏好开关排在第二行
+                TrimToolbar(
+                  pauseOnScrub: pauseOnScrub,
+                  onPauseOnScrubChanged: onPauseOnScrubChanged,
+                  fineTrimRow: fineTwoRows,
+                  onFineTrimRowChanged: onFineTrimRowChanged,
+                  keyboardShortcuts: keyboardShortcuts,
+                  onKeyboardShortcutsChanged: onKeyboardShortcutsChanged,
+                  showShortcutToggle: MediaQuery.sizeOf(context).width >= 680,
+                  stepSeconds: stepSeconds,
+                  onStepSecondsChanged: onStepSecondsChanged,
+                  onNudge: onNudge,
+                  onSnapStart: onSnapStart,
+                  onSnapEnd: onSnapEnd,
+                  enabled: canEdit,
+                ),
                 if (trimError != null)
                   Padding(
                     padding: const EdgeInsets.only(top: AppSpacing.spacing2),
@@ -317,19 +319,32 @@ class VideoToolsTrimPanel extends StatelessWidget {
                     ),
                   ),
                 const SizedBox(height: AppSpacing.spacing3),
-                Wrap(
-                  spacing: AppSpacing.spacing2,
-                  runSpacing: AppSpacing.spacing2,
+                // 主操作整行：裁切到列表占主宽度，选择整段为等高次按钮
+                Row(
                   children: [
-                    FilledButton.icon(
-                      onPressed: canCut && !loading ? onCut : null,
-                      icon: const Icon(
-                        Icons.content_cut_rounded,
-                        size: AppSizes.iconXs,
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size.fromHeight(
+                            AppSizes.playerTouchHeight,
+                          ),
+                        ),
+                        onPressed: canCut && !loading ? onCut : null,
+                        icon: const Icon(
+                          Icons.content_cut_rounded,
+                          size: AppSizes.iconXs,
+                        ),
+                        label: const Text('裁切到列表'),
                       ),
-                      label: const Text('裁切到列表'),
                     ),
+                    const SizedBox(width: AppSpacing.spacing2),
                     OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(
+                          0,
+                          AppSizes.playerTouchHeight,
+                        ),
+                      ),
                       onPressed: canEdit ? onSelectWhole : null,
                       child: const Text('选择整段'),
                     ),

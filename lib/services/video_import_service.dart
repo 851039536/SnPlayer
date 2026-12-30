@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import '../config/crypto.dart';
 import 'output_path_coordinator.dart';
 import 'path_provider_service.dart';
+import 'safe_delete_helper.dart';
 import 'thumbnail_service.dart';
 import 'v3_output_writer.dart';
 
@@ -16,16 +17,22 @@ import 'v3_output_writer.dart';
 class VideoImportService {
   VideoImportService._();
 
-  /// 批量加密视频文件，返回成功/失败计数
+  /// 批量加密视频文件，返回成功/失败/删除计数
   ///
   /// 加密只写 v3 `.enc`：磁盘名为随机 `sn3_<fileIdHex>.enc`，原始名称
   /// 写入头部 AES-GCM 名称槽。默认使用默认密钥；可通过 [password] 写自定义密码文件。
   /// 输出分配/加密/提交统一委托 [V3OutputWriter]（随机 fileId 冲突重试、
   /// 路径预留、临时件原子 rename、不覆盖已有文件）。
-  static Future<({int success, int failed})> importVideos(
+  ///
+  /// [deleteSourceOnSuccess] 为 true 时，仅在单个文件**加密提交成功**（且缩略图
+  /// 尽力生成完成）后删除其源文件；失败的文件保留源文件。删除走快速删除（不做
+  /// 零覆写），并拒绝删除受管目录（加密库/导出/缓存）内的路径。
+  static Future<({int success, int failed, int deleted, int deleteFailed})>
+      importVideos(
     List<String> paths, {
     String? targetFolder,
     String password = defaultPassword,
+    bool deleteSourceOnSuccess = false,
     void Function({
       required String fileName,
       required int current,
@@ -35,7 +42,12 @@ class VideoImportService {
   }) async {
     int success = 0;
     int failed = 0;
+    int deleted = 0;
+    int deleteFailed = 0;
     final cacheDir = await PathProviderService.getThumbCacheDir();
+    final protectedDirs = deleteSourceOnSuccess
+        ? await _protectedSourceDirs(cacheDir)
+        : null;
 
     for (int i = 0; i < paths.length; i++) {
       final path = paths[i];
@@ -66,6 +78,15 @@ class VideoImportService {
               '缩略图生成失败 $path');
         }
         success++;
+        // 仅本文件已完成加密提交（且不再需要源文件生成缩略图）才删除源文件
+        if (deleteSourceOnSuccess) {
+          final removed = await _deleteSourceAfterImport(path, protectedDirs);
+          if (removed) {
+            deleted++;
+          } else {
+            deleteFailed++;
+          }
+        }
       } on OutputPathConflictException catch (e) {
         // 目标被并发写入占用：按既有行为失败而不是覆盖
         debugPrint('[SnPlayer] VideoImportService.importVideos: '
@@ -77,6 +98,53 @@ class VideoImportService {
       }
     }
 
-    return (success: success, failed: failed);
+    return (
+      success: success,
+      failed: failed,
+      deleted: deleted,
+      deleteFailed: deleteFailed,
+    );
+  }
+
+  /// 受管目录清单（加密库/导出/缓存）；无法解析时返回 null（调用方据此跳过删除）
+  static Future<List<String>?> _protectedSourceDirs(String cacheDir) async {
+    try {
+      return [
+        await PathProviderService.getVaultDir(),
+        await PathProviderService.getExportDir(),
+        await PathProviderService.getAppCacheRoot(),
+        cacheDir,
+      ];
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoImportService: 无法解析受管目录，跳过源文件删除: $e');
+      return null;
+    }
+  }
+
+  /// 导入成功后删除源文件：受管目录内或无法确认路径时拒绝删除
+  static Future<bool> _deleteSourceAfterImport(
+    String sourcePath,
+    List<String>? protectedDirs,
+  ) async {
+    if (protectedDirs == null || _isInsideAny(sourcePath, protectedDirs)) {
+      debugPrint('[SnPlayer] VideoImportService: 源文件位于受管目录或无法确认路径，跳过删除 $sourcePath');
+      return false;
+    }
+    final removed = await SafeDeleteHelper.fastDelete(sourcePath);
+    if (!removed) {
+      debugPrint('[SnPlayer] VideoImportService: 删除源文件失败 $sourcePath');
+    }
+    return removed;
+  }
+
+  static bool _isInsideAny(String filePath, List<String> dirs) {
+    final normalized = p.normalize(p.absolute(filePath));
+    for (final dir in dirs) {
+      final root = p.normalize(p.absolute(dir));
+      if (p.equals(normalized, root) || p.isWithin(root, normalized)) {
+        return true;
+      }
+    }
+    return false;
   }
 }
