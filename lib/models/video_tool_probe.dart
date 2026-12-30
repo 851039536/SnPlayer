@@ -1,6 +1,6 @@
 // lib/models/video_tool_probe.dart — 原生 probe 结果模型（时长/尺寸/旋转/轨信息）
 
-/// 明文视频轨道信息（由 MediaMetadataRetriever 读取）
+/// 明文视频轨道信息（由 MediaMetadataRetriever + MediaExtractor 读取）
 class VideoToolProbe {
   final int durationMs;
   final int width;
@@ -11,6 +11,13 @@ class VideoToolProbe {
   final int bitrate;
   final String mime;
 
+  /// 轨道级编码 MIME（video/avc、video/hevc、audio/mp4a-latm 等；缺失为空串）
+  final String videoCodecMime;
+  final String audioCodecMime;
+  final int audioSampleRate;
+  final int audioChannelCount;
+  final double frameRate;
+
   const VideoToolProbe({
     required this.durationMs,
     required this.width,
@@ -20,6 +27,11 @@ class VideoToolProbe {
     required this.hasAudio,
     this.bitrate = 0,
     this.mime = '',
+    this.videoCodecMime = '',
+    this.audioCodecMime = '',
+    this.audioSampleRate = 0,
+    this.audioChannelCount = 0,
+    this.frameRate = 0,
   });
 
   /// 从原生 Map 解析（字段缺失/类型异常返回 null）
@@ -35,6 +47,11 @@ class VideoToolProbe {
     final hasAudio = map['hasAudio'] == true;
     final bitrate = (map['bitrate'] as num?)?.toInt() ?? 0;
     final mime = map['mime']?.toString() ?? '';
+    final videoCodecMime = map['videoCodecMime']?.toString() ?? '';
+    final audioCodecMime = map['audioCodecMime']?.toString() ?? '';
+    final audioSampleRate = (map['audioSampleRate'] as num?)?.toInt() ?? 0;
+    final audioChannelCount = (map['audioChannelCount'] as num?)?.toInt() ?? 0;
+    final frameRate = (map['frameRate'] as num?)?.toDouble() ?? 0;
     return VideoToolProbe(
       durationMs: durationMs,
       width: width,
@@ -44,6 +61,11 @@ class VideoToolProbe {
       hasAudio: hasAudio,
       bitrate: bitrate,
       mime: mime,
+      videoCodecMime: videoCodecMime,
+      audioCodecMime: audioCodecMime,
+      audioSampleRate: audioSampleRate,
+      audioChannelCount: audioChannelCount,
+      frameRate: frameRate,
     );
   }
 

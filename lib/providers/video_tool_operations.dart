@@ -45,6 +45,7 @@ class VideoToolOperations {
     VideoItem video,
     VideoCropRange range, {
     String? password,
+    VideoTrimMode? mode,
     required VideoToolProgressController controller,
   }) {
     final ids = [video.id];
@@ -57,6 +58,7 @@ class VideoToolOperations {
         source: video,
         range: range,
         password: password,
+        mode: mode,
         token: token,
         onProgress: onProgress,
       ),
@@ -90,6 +92,7 @@ class VideoToolOperations {
   Future<VideoToolOutcome> merge(
     List<MergeClipSelection> selections,
     Map<String, String> passwordsByVideoId, {
+    VideoTrimMode? mode,
     required VideoToolProgressController controller,
   }) {
     final ids = <String>[];
@@ -106,6 +109,7 @@ class VideoToolOperations {
       action: (token) => _pipeline.merge(
         selections: selections,
         passwordsByVideoId: passwordsByVideoId,
+        mode: mode,
         token: token,
         onProgress: onProgress,
       ),

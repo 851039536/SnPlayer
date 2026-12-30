@@ -4,12 +4,25 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import '../config/crypto.dart';
+import '../config/crypto_tuning.dart';
 import '../utils/crypto_utils.dart';
 import 'crypto_accelerator.dart';
 import 'file_intent_gateway.dart';
 
 /// 原生加速实现：只把计数器与偏移算好交给 Kotlin，格式解析仍在 Dart
 class NativeCryptoAccelerator extends CryptoAccelerator {
+  /// 大文件（≥64MB）按最保守吞吐估算有效超时；部分解密（≤30MB）与小文件保持传入值
+  static Duration effectiveTimeout(int length, Duration timeout) {
+    if (length < parallelDecryptMinFileSize) {
+      return timeout;
+    }
+    final scaled = Duration(
+      seconds: cryptoTimeoutBaseSeconds +
+          (length / cryptoMinThroughputBytesPerSec).ceil(),
+    );
+    return scaled > timeout ? scaled : timeout;
+  }
+
   @override
   Future<void> processFile({
     required String taskId,
@@ -25,6 +38,10 @@ class NativeCryptoAccelerator extends CryptoAccelerator {
     required Duration timeout,
     required String timeoutMessage,
   }) async {
+    final effective = effectiveTimeout(length, timeout);
+    final effectiveMessage = effective == timeout
+        ? timeoutMessage
+        : '$timeoutMessage（有效超时 ${effective.inSeconds} 秒）';
     var timedOut = false;
     try {
       await FileIntentGateway.cryptoProcessFile(
@@ -44,11 +61,11 @@ class NativeCryptoAccelerator extends CryptoAccelerator {
                   onProgress(progress);
                 }
               },
-      ).timeout(timeout);
+      ).timeout(effective);
     } on TimeoutException {
       timedOut = true;
       await FileIntentGateway.cryptoCancelFile(taskId);
-      throw TimeoutException(timeoutMessage);
+      throw TimeoutException(effectiveMessage);
     }
   }
 

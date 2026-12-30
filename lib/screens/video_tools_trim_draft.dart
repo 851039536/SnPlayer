@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../config/video_tools.dart';
 import '../models/video_crop_range.dart';
 import '../models/video_item.dart';
+import '../utils/video_tool_time.dart';
 import '../utils/video_tool_trim_range.dart';
 
 /// 起止输入框的草稿文本
@@ -215,6 +216,15 @@ class VideoToolTrimController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 清空当前提示（如切换裁剪模式后旧的吸附提示不再适用）
+  void clearNotice() {
+    if (_notice.isEmpty) {
+      return;
+    }
+    _notice = '';
+    notifyListeners();
+  }
+
   /// 外部提交/改变选区（拖动时间轴等）：覆盖陈旧输入草稿
   void updateRange(VideoCropRange range) {
     _startMs = range.startMs;
@@ -341,6 +351,20 @@ class VideoToolTrimController extends ChangeNotifier {
     _startMs = trimStartAtPlayhead(positionMs, _endMs, _durationMs);
     _notice = '';
     _error = null;
+    _draft.sync(_startMs, _endMs);
+    notifyListeners();
+  }
+
+  /// 应用快速模式起点关键帧吸附（终点不变；已有提示不覆盖）
+  void applyKeyframeSnap(int snappedStartMs) {
+    if (_source == null || snappedStartMs < 0 || snappedStartMs >= _endMs) {
+      return;
+    }
+    _startMs = snappedStartMs;
+    _error = null;
+    if (_notice.isEmpty) {
+      _notice = '起点已吸附到关键帧 ${formatVideoToolTime(snappedStartMs)}。';
+    }
     _draft.sync(_startMs, _endMs);
     notifyListeners();
   }

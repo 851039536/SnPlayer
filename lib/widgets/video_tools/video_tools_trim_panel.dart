@@ -6,6 +6,7 @@ import 'package:video_player/video_player.dart';
 import '../../config/video_tools.dart';
 import '../../models/video_crop_range.dart';
 import '../../models/video_item.dart';
+import '../../models/video_tool_options.dart';
 import '../../theme/app_font_size.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
@@ -102,7 +103,10 @@ class VideoToolsTrimPanel extends StatelessWidget {
   final String? cutDisabledReason;
   final bool canCut;
   final bool processing;
+  final VideoTrimMode trimMode;
+  final ValueChanged<VideoTrimMode>? onTrimModeChanged;
   final ValueChanged<VideoCropRange> onRangeChanged;
+  final VoidCallback? onRangeCommitted;
   final void Function(bool isStart, String text) onTrimDraftChanged;
   final void Function(bool isStart, String text) onTrimCommitField;
   final ValueChanged<bool> onPauseOnScrubChanged;
@@ -145,7 +149,10 @@ class VideoToolsTrimPanel extends StatelessWidget {
     this.cutDisabledReason,
     required this.canCut,
     required this.processing,
+    required this.trimMode,
+    this.onTrimModeChanged,
     required this.onRangeChanged,
+    this.onRangeCommitted,
     required this.onTrimDraftChanged,
     required this.onTrimCommitField,
     required this.onPauseOnScrubChanged,
@@ -220,6 +227,36 @@ class VideoToolsTrimPanel extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Wrap(
+                  spacing: AppSpacing.spacing2,
+                  runSpacing: AppSpacing.spacing2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '裁剪模式',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                        fontSize: AppFontSize.xs,
+                      ),
+                    ),
+                    for (final mode in VideoTrimMode.values)
+                      ChoiceChip(
+                        label: Text(mode.label),
+                        selected: mode == trimMode,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: canEdit
+                            ? (_) => onTrimModeChanged?.call(mode)
+                            : null,
+                      ),
+                  ],
+                ),
+                if (trimMode.isFast)
+                  Text(
+                    '快速模式按关键帧切割、不重编码，速度快且画质无损；'
+                    '起点会吸附到最近的关键帧（可能偏差几秒）。需要帧级精确请切到「精确（重编码）」。',
+                    style: hintStyle,
+                  ),
+                const SizedBox(height: AppSpacing.spacing2),
                 TrimRangeEditor(
                   startMs: trimStartMs,
                   endMs: trimEndMs,
@@ -257,6 +294,7 @@ class VideoToolsTrimPanel extends StatelessWidget {
                   pauseOnScrub: pauseOnScrub,
                   enabled: canEdit,
                   onRangeChanged: onRangeChanged,
+                  onRangeCommitted: onRangeCommitted,
                   onSeek: onSeek,
                   onRequestPause: onRequestPause,
                 ),

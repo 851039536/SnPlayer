@@ -12,6 +12,10 @@ VideoToolProbe _probe({
   bool hasVideo = true,
   bool hasAudio = true,
   int rotation = 0,
+  String videoCodecMime = '',
+  String audioCodecMime = '',
+  int audioSampleRate = 0,
+  int audioChannelCount = 0,
 }) {
   return VideoToolProbe(
     durationMs: durationMs,
@@ -20,6 +24,10 @@ VideoToolProbe _probe({
     rotation: rotation,
     hasVideo: hasVideo,
     hasAudio: hasAudio,
+    videoCodecMime: videoCodecMime,
+    audioCodecMime: audioCodecMime,
+    audioSampleRate: audioSampleRate,
+    audioChannelCount: audioChannelCount,
   );
 }
 
@@ -127,6 +135,82 @@ void main() {
           _probe(durationMs: 0),
         ])!.code,
         'PROBE_FAILED',
+      );
+    });
+
+    test('requireCodecMatch=true：编码/采样率/声道不一致拒绝；精确模式不受影响', () {
+      final avc = _probe(
+        videoCodecMime: 'video/avc',
+        audioCodecMime: 'audio/mp4a-latm',
+        audioSampleRate: 44100,
+        audioChannelCount: 2,
+      );
+      final hevc = _probe(
+        videoCodecMime: 'video/hevc',
+        audioCodecMime: 'audio/mp4a-latm',
+        audioSampleRate: 44100,
+        audioChannelCount: 2,
+      );
+      // 精确模式（默认）不要求编码一致
+      expect(
+        VideoToolMetrics.validateMergeCompatibility([avc, hevc]),
+        isNull,
+      );
+      final videoMismatch = VideoToolMetrics.validateMergeCompatibility(
+        [avc, hevc],
+        requireCodecMatch: true,
+      )!;
+      expect(videoMismatch.code, 'MERGE_CODEC_MISMATCH');
+      expect(videoMismatch.detail, contains('H.264'));
+      expect(videoMismatch.detail, contains('H.265'));
+
+      final same = _probe(
+        videoCodecMime: 'video/avc',
+        audioCodecMime: 'audio/mp4a-latm',
+        audioSampleRate: 44100,
+        audioChannelCount: 2,
+      );
+      expect(
+        VideoToolMetrics.validateMergeCompatibility(
+          [avc, same],
+          requireCodecMatch: true,
+        ),
+        isNull,
+      );
+
+      final otherAudio = _probe(
+        videoCodecMime: 'video/avc',
+        audioCodecMime: 'audio/mp4a-latm',
+        audioSampleRate: 48000,
+        audioChannelCount: 2,
+      );
+      expect(
+        VideoToolMetrics.validateMergeCompatibility(
+          [avc, otherAudio],
+          requireCodecMatch: true,
+        )!.code,
+        'MERGE_CODEC_MISMATCH',
+      );
+      final mono = _probe(
+        videoCodecMime: 'video/avc',
+        audioCodecMime: 'audio/mp4a-latm',
+        audioSampleRate: 44100,
+        audioChannelCount: 1,
+      );
+      expect(
+        VideoToolMetrics.validateMergeCompatibility(
+          [avc, mono],
+          requireCodecMatch: true,
+        )!.code,
+        'MERGE_CODEC_MISMATCH',
+      );
+      // 字段缺失的段跳过编码检查（兼容旧 probe 数据）
+      expect(
+        VideoToolMetrics.validateMergeCompatibility(
+          [avc, _probe()],
+          requireCodecMatch: true,
+        ),
+        isNull,
       );
     });
   });

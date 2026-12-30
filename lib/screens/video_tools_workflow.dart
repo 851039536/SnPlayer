@@ -1,5 +1,7 @@
 // lib/screens/video_tools_workflow.dart — 视频工具工作流（片段草稿/时间输入委托/合并与批量压缩执行）
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../config/video_tools.dart';
@@ -8,6 +10,7 @@ import '../models/video_item.dart';
 import '../models/video_tool_draft_clip.dart';
 import '../models/video_tool_options.dart';
 import '../providers/video_tool_operations.dart';
+import '../services/video_keyframe_service.dart';
 import '../services/video_tool_pipeline.dart';
 import '../utils/video_tool_errors.dart';
 import '../utils/video_tool_time.dart';
@@ -27,10 +30,12 @@ class VideoToolsWorkflow extends ChangeNotifier {
     VideoToolPasswordCollector? collectPasswords,
     VideoToolNoticePresenter? showNotice,
     VideoToolCancelledPresenter? showCancelled,
+    Future<int?> Function(VideoItem video, int startMs)? snapKeyframe,
   })  : _runWithProgress = runWithProgress ?? VideoToolUi.runProgress,
         _collectPasswords = collectPasswords ?? VideoToolUi.collectPasswords,
         _showNotice = showNotice ?? VideoToolUi.showNotice,
-        _showCancelled = showCancelled ?? VideoToolUi.showCancelled {
+        _showCancelled = showCancelled ?? VideoToolUi.showCancelled,
+        _snapKeyframe = snapKeyframe ?? _defaultSnapKeyframe {
     _compress = VideoToolBatchCompressController(
       runWithProgress: _runWithProgress,
       collectPasswords: _collectPasswords,
@@ -44,6 +49,7 @@ class VideoToolsWorkflow extends ChangeNotifier {
   final VideoToolPasswordCollector _collectPasswords;
   final VideoToolNoticePresenter _showNotice;
   final VideoToolCancelledPresenter _showCancelled;
+  final Future<int?> Function(VideoItem video, int startMs) _snapKeyframe;
   final VideoToolTrimController _trim = VideoToolTrimController();
   late final VideoToolBatchCompressController _compress;
 
@@ -53,6 +59,16 @@ class VideoToolsWorkflow extends ChangeNotifier {
   int _clipCounter = 0;
   String? _mergeError;
   bool _mergeProcessing = false;
+  VideoTrimMode _trimMode = defaultVideoTrimMode();
+  int _snapEpoch = 0;
+
+  static Future<int?> _defaultSnapKeyframe(VideoItem video, int startMs) {
+    return VideoKeyframeService.snapStart(
+      encPath: video.encPath,
+      videoId: video.id,
+      startMs: startMs,
+    );
+  }
 
   VideoItem? get trimSource => _trim.source;
   int get durationMs => _trim.durationMs;
@@ -78,19 +94,79 @@ class VideoToolsWorkflow extends ChangeNotifier {
   bool get processing => _mergeProcessing || _compress.processing;
   int get selectedClipCount => _clips.where((clip) => clip.selected).length;
   bool get compressAtLimit => _compress.atLimit;
+  VideoTrimMode get trimMode => _trimMode;
 
   void _onChildChanged() {
     notifyListeners();
   }
 
+  /// 切换快速/精确模式；切到快速模式时尽力把当前起点吸附到关键帧
+  void setTrimMode(VideoTrimMode mode) {
+    if (_trimMode == mode) {
+      return;
+    }
+    _trimMode = mode;
+    _snapEpoch++;
+    _mergeError = null;
+    _trim.clearNotice();
+    notifyListeners();
+    if (mode.isFast) {
+      unawaited(snapTrimStartToKeyframe());
+    }
+  }
+
+  /// 快速模式下把当前起点吸附到最近关键帧（尽力而为；探测失败/过期结果保持原值）
+  Future<void> snapTrimStartToKeyframe() async {
+    final source = _trim.source;
+    if (source == null || !_trimMode.isFast) {
+      return;
+    }
+    final requestedStart = _trim.startMs;
+    final requestedEnd = _trim.endMs;
+    if (requestedStart <= 0 || requestedStart >= requestedEnd) {
+      return;
+    }
+    final epoch = ++_snapEpoch;
+    int? snapped;
+    try {
+      snapped = await _snapKeyframe(source, requestedStart);
+    } catch (_) {
+      snapped = null;
+    }
+    if (_disposed || epoch != _snapEpoch) {
+      return;
+    }
+    final current = _trim.source;
+    if (current == null || current.id != source.id) {
+      return;
+    }
+    if (_trim.startMs != requestedStart || _trim.endMs != requestedEnd) {
+      return;
+    }
+    if (snapped == null || snapped < 0 || snapped >= requestedEnd) {
+      return;
+    }
+    if (snapped == requestedStart) {
+      return;
+    }
+    _trim.applyKeyframeSnap(snapped);
+  }
+
+  /// 时间轴拖动结束（松开把手）：快速模式下吸附起点
+  void onTrimRangeCommitted() {
+    unawaited(snapTrimStartToKeyframe());
+  }
+
   void setSource(VideoItem video, int durationMs) {
     _lastCommitted = null;
     _mergeError = null;
+    _snapEpoch++;
     _trim.setSource(video, durationMs);
   }
 
   void clearTrimSource() {
     _lastCommitted = null;
+    _snapEpoch++;
     _trim.clearSource();
   }
 
@@ -110,7 +186,11 @@ class VideoToolsWorkflow extends ChangeNotifier {
 
   /// 提交单个起止输入框（失焦/回车）：非法时恢复已提交值并报错
   bool commitTrimField(bool isStart, String rawText) {
-    return _trim.commitField(isStart, rawText);
+    final ok = _trim.commitField(isStart, rawText);
+    if (ok && isStart) {
+      unawaited(snapTrimStartToKeyframe());
+    }
+    return ok;
   }
 
   void setPauseOnScrub(bool value) {
@@ -135,6 +215,7 @@ class VideoToolsWorkflow extends ChangeNotifier {
 
   void snapStart(int positionMs) {
     _trim.snapStart(positionMs);
+    unawaited(snapTrimStartToKeyframe());
   }
 
   void snapEnd(int positionMs) {
@@ -233,6 +314,7 @@ class VideoToolsWorkflow extends ChangeNotifier {
             '${formatVideoToolTime(cutStart)} → ${formatVideoToolTime(cutEnd)}）。'
             '已到原片结尾，不再自动生成尾段；可以拖回起点另选。';
     _trim.applyCutAdvance(next, notice: notice);
+    unawaited(snapTrimStartToKeyframe());
   }
 
   void toggleClip(int index) {
@@ -302,6 +384,7 @@ class VideoToolsWorkflow extends ChangeNotifier {
             clip.video,
             clip.range,
             password: passwords[clip.video.id],
+            mode: _trimMode,
             controller: controller,
           ),
         );
@@ -313,12 +396,18 @@ class VideoToolsWorkflow extends ChangeNotifier {
           action: (controller) => operations.merge(
             [for (final clip in selected) clip.toSelection()],
             passwords,
+            mode: _trimMode,
             controller: controller,
           ),
         );
       }
       if (context.mounted) {
-        _showNotice(context, '已生成「${outcome.displayName}」');
+        final generated = '已生成「${outcome.displayName}」';
+        if (_trimMode.isFast && outcome.transmuxed == false) {
+          _showNotice(context, '$generated（未满足流拷贝条件，已自动重编码）');
+        } else {
+          _showNotice(context, generated);
+        }
       }
     } on VideoToolException catch (e) {
       if (!context.mounted) {

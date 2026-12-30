@@ -27,6 +27,9 @@ class TrimRangeBar extends StatefulWidget {
   final ValueChanged<int> onSeek;
   final VoidCallback? onRequestPause;
 
+  /// 起点把手拖动结束时回调（用于快速模式关键帧吸附）
+  final VoidCallback? onRangeCommitted;
+
   const TrimRangeBar({
     super.key,
     required this.durationMs,
@@ -39,6 +42,7 @@ class TrimRangeBar extends StatefulWidget {
     required this.onRangeChanged,
     required this.onSeek,
     this.onRequestPause,
+    this.onRangeCommitted,
   });
 
   @override
@@ -61,10 +65,14 @@ class _TrimRangeBarState extends State<TrimRangeBar> {
   int _calcScrubMs = 0;
 
   void _endDrag() {
-    if (_dragMode == null) {
+    final mode = _dragMode;
+    if (mode == null) {
       return;
     }
     setState(() => _dragMode = null);
+    if (mode == _DragMode.start) {
+      widget.onRangeCommitted?.call();
+    }
   }
 
   int _rowIndexAt(double dy, int rowCount) {

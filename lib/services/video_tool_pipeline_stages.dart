@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../models/video_transform_event.dart';
 import '../models/video_transform_spec.dart';
 import '../utils/enc_v3_types.dart';
 import '../utils/video_tool_errors.dart';
@@ -100,23 +101,38 @@ class VideoToolPipelineStages {
     }
   }
 
-  Future<void> transform({
+  /// 执行转码；返回原生完成事件附带的导出诊断（无诊断字段时为 null）
+  Future<VideoTransformDiagnostics?> transform({
     required VideoTransformSpec spec,
     required VideoToolJobToken? token,
     required String label,
     required double phaseStart,
     required double phaseEnd,
     required VideoToolProgressCallback onProgress,
+    Duration? overallTimeout,
+    Duration? stallTimeout,
   }) async {
     token?.throwIfCancelled();
     token?.bind(() => _deps.cancelTransform(spec.taskId));
+    VideoTransformDiagnostics? diagnostics;
     try {
-      await _deps.runTransform(spec, onProgress: (progress) {
-        onProgress(VideoToolProgressUpdate(
-          label,
-          VideoToolMetrics.phaseProgress(phaseStart, phaseEnd, progress),
-        ));
-      });
+      await _deps.runTransform(
+        spec,
+        onProgress: (progress) {
+          onProgress(VideoToolProgressUpdate(
+            label,
+            VideoToolMetrics.phaseProgress(phaseStart, phaseEnd, progress),
+          ));
+        },
+        overallTimeout: overallTimeout,
+        stallTimeout: stallTimeout,
+        onDiagnostics: (event) {
+          final parsed = VideoTransformDiagnostics.fromEvent(event);
+          if (parsed != null) {
+            diagnostics = parsed;
+          }
+        },
+      );
     } on VideoToolException {
       rethrow;
     } catch (e) {
@@ -128,6 +144,7 @@ class VideoToolPipelineStages {
       token?.bind(null);
     }
     token?.throwIfCancelled();
+    return diagnostics;
   }
 
   Future<void> save({

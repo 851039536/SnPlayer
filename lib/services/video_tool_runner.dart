@@ -1,7 +1,10 @@
-// lib/services/video_tool_runner.dart — 原生视频转换任务封装（事件过滤/进度/取消等待/整体看门狗）
+// lib/services/video_tool_runner.dart — 原生视频转换任务封装（事件过滤/进度/取消等待/停滞与整体看门狗/诊断回传）
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
+import '../config/video_tools.dart';
 import '../models/video_transform_event.dart';
 import '../models/video_transform_spec.dart';
 import '../utils/video_tool_errors.dart';
@@ -11,13 +14,19 @@ import 'file_intent_gateway.dart';
 ///
 /// 将 MethodChannel 的分散事件收敛为一次 Future：
 /// - 按 taskId 过滤事件；完成返回输出路径，失败/取消抛 [VideoToolException]
-/// - 整体看门狗：原生在超时内既不完成也不失败/取消时，按失败收尾并尽力取消原生任务
+/// - 双层看门狗：整体上限（可按内容时长传入覆盖）与进度停滞上限（连续无任何
+///   本任务事件视为挂死），触发时按失败收尾并尽力取消原生任务
 /// - 取消等待兜底：取消请求发出后等待原生 Cancelled，超时仍未到则按取消完成；
 ///   取消发生在原生 start 返回前时，start 返回后会补发取消，避免丢失取消请求
+/// - 完成/失败事件附带的 ExportResult 诊断字段写入日志，便于定位软编回退/是否流拷贝
 /// - 任何收尾都会清理监听/定时器/活动任务标记（finally），保持 `isBusy` 与监听一致
 class VideoToolRunner {
-  /// 单次转换任务的整体超时上限
+  /// 单次转换任务的整体超时上限（调用方可按内容时长覆盖）
   static const Duration defaultOverallTimeout = Duration(minutes: 30);
+
+  /// 进度停滞超时上限（连续无本任务事件即判挂死）
+  static const Duration defaultStallTimeout =
+      VideoToolsConfig.transformStallTimeout;
 
   /// 取消请求后等待原生 Cancelled 事件的兜底超时
   static const Duration defaultCancelFallbackDelay = Duration(seconds: 3);
@@ -27,12 +36,14 @@ class VideoToolRunner {
   final void Function(void Function(String method, dynamic arguments)?)
       _setListener;
   final Duration overallTimeout;
+  final Duration stallTimeout;
   final Duration cancelFallbackDelay;
 
   String? _activeTaskId;
   Completer<String>? _activeCompleter;
   Timer? _cancelFallback;
   Timer? _watchdog;
+  Timer? _stallWatchdog;
   bool _started = false;
   bool _cancelRequested = false;
 
@@ -42,6 +53,7 @@ class VideoToolRunner {
     void Function(void Function(String method, dynamic arguments)?)?
         setListener,
     this.overallTimeout = defaultOverallTimeout,
+    this.stallTimeout = defaultStallTimeout,
     this.cancelFallbackDelay = defaultCancelFallbackDelay,
   })  : _startTransform = startTransform ?? FileIntentGateway.startVideoTransform,
         _cancelTransform =
@@ -53,11 +65,16 @@ class VideoToolRunner {
   /// 执行转换任务，返回原生产出的明文路径
   Future<String> run(
     VideoTransformSpec spec, {
-    void Function(double progress)? onProgress,
+    void Function(double)? onProgress,
+    Duration? overallTimeout,
+    Duration? stallTimeout,
+    void Function(VideoTransformEvent event)? onDiagnostics,
   }) async {
     if (_activeTaskId != null) {
       throw const VideoToolException(VideoToolErrorMapper.busy);
     }
+    final effectiveOverall = overallTimeout ?? this.overallTimeout;
+    final effectiveStall = stallTimeout ?? this.stallTimeout;
     final completer = Completer<String>();
     _activeTaskId = spec.taskId;
     _activeCompleter = completer;
@@ -65,34 +82,33 @@ class VideoToolRunner {
     _cancelRequested = false;
     _cancelFallback?.cancel();
     _cancelFallback = null;
-    if (overallTimeout > Duration.zero) {
-      _watchdog = Timer(overallTimeout, () {
-        if (_activeTaskId != spec.taskId || completer.isCompleted) {
-          return;
-        }
-        _cancelRequested = true;
-        completer.completeError(VideoToolException(
-          VideoToolErrorMapper.unknown,
-          detail: '原生视频处理超时（${overallTimeout.inSeconds} 秒）',
-        ));
-        if (_started) {
-          unawaited(_sendCancel(spec.taskId));
-        }
+    if (effectiveOverall > Duration.zero) {
+      _watchdog = Timer(effectiveOverall, () {
+        _failWithTimeout(
+          spec.taskId,
+          '原生视频处理超时（${effectiveOverall.inSeconds} 秒）',
+        );
       });
     }
+    _armStallWatchdog(spec.taskId, effectiveStall);
     _setListener((method, arguments) {
       final event = VideoTransformEvent.parse(method, arguments);
       if (event == null || event.taskId != spec.taskId) {
         return;
       }
+      _armStallWatchdog(spec.taskId, effectiveStall);
       switch (event.type) {
         case VideoTransformEventType.progress:
           onProgress?.call(event.progress ?? 0);
         case VideoTransformEventType.completed:
+          _logDiagnostics(spec.taskId, event);
+          onDiagnostics?.call(event);
           if (!completer.isCompleted) {
             completer.complete(event.outputPath ?? spec.outputPath);
           }
         case VideoTransformEventType.failed:
+          _logDiagnostics(spec.taskId, event);
+          onDiagnostics?.call(event);
           if (!completer.isCompleted) {
             completer.completeError(VideoToolException(
               VideoToolErrorMapper.fromNativeCode(event.errorCode),
@@ -125,6 +141,8 @@ class VideoToolRunner {
     } finally {
       _watchdog?.cancel();
       _watchdog = null;
+      _stallWatchdog?.cancel();
+      _stallWatchdog = null;
       _cancelFallback?.cancel();
       _cancelFallback = null;
       _setListener(null);
@@ -133,6 +151,53 @@ class VideoToolRunner {
       _started = false;
       _cancelRequested = false;
     }
+  }
+
+  void _armStallWatchdog(String taskId, Duration stall) {
+    _stallWatchdog?.cancel();
+    _stallWatchdog = null;
+    if (stall <= Duration.zero) {
+      return;
+    }
+    _stallWatchdog = Timer(stall, () {
+      _failWithTimeout(
+        taskId,
+        '原生视频处理无进度超时（${stall.inSeconds} 秒）',
+      );
+    });
+  }
+
+  void _failWithTimeout(String taskId, String detail) {
+    if (_activeTaskId != taskId || _cancelRequested) {
+      return;
+    }
+    final completer = _activeCompleter;
+    if (completer == null || completer.isCompleted) {
+      return;
+    }
+    _cancelRequested = true;
+    completer.completeError(
+      VideoToolException(VideoToolErrorMapper.unknown, detail: detail),
+    );
+    if (_started) {
+      unawaited(_sendCancel(taskId));
+    }
+  }
+
+  void _logDiagnostics(String taskId, VideoTransformEvent event) {
+    if (event.videoConversionProcess == null &&
+        event.audioConversionProcess == null &&
+        event.videoEncoderName == null &&
+        event.audioEncoderName == null &&
+        event.optimizationResult == null) {
+      return;
+    }
+    debugPrint('[SnPlayer] VideoTool $taskId diagnostics: '
+        'videoProcess=${event.videoConversionProcess} '
+        'audioProcess=${event.audioConversionProcess} '
+        'videoEncoder=${event.videoEncoderName} '
+        'audioEncoder=${event.audioEncoderName} '
+        'optimization=${event.optimizationResult}');
   }
 
   /// 请求取消当前任务

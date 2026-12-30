@@ -38,3 +38,14 @@ const int parallelDecryptLargeIsolates = 6;
 /// 并行最大并发数（同一时间最多运行的 Isolate 数）
 /// 分批启动避免瞬时内存压力过大
 const int parallelDecryptMaxConcurrency = 2;
+
+// ═══════════════════════════════════════════════════════════
+// 原生整文件加解密超时缩放（非字节契约，仅影响超时兜底）
+// ═══════════════════════════════════════════════════════════
+
+/// 大文件原生整文件加解密超时基准秒数
+const int cryptoTimeoutBaseSeconds = 60;
+
+/// 最保守吞吐假设（1MB/s）：超时 = 基准 + 文件大小 / 此值
+/// 正常设备 10-30 秒完成 1GB，此处仅避免慢存储被固定超时误杀
+const int cryptoMinThroughputBytesPerSec = 1024 * 1024;

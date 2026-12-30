@@ -1,18 +1,20 @@
 // lib/services/video_tool_pipeline.dart — 视频工具核心管线（解密 → Media3 处理 → 提交加密 → 缩略图 → 清理）
 
+import 'package:flutter/foundation.dart';
+
 import '../config/crypto.dart';
 import '../config/video_tools.dart';
 import '../models/video_crop_range.dart';
 import '../models/video_item.dart';
 import '../models/video_merge_clip.dart';
 import '../models/video_tool_options.dart';
-import '../models/video_tool_probe.dart';
 import '../models/video_transform_spec.dart';
 import '../utils/temp_file_names.dart';
 import '../utils/video_tool_errors.dart';
 import '../utils/video_tool_metrics.dart';
 import '../utils/video_tool_naming.dart';
 import 'video_tool_job_token.dart';
+import 'video_tool_merge_sources.dart';
 import 'video_tool_output.dart';
 import 'video_tool_pipeline_deps.dart';
 import 'video_tool_pipeline_stages.dart';
@@ -44,11 +46,12 @@ class VideoToolPipeline {
   VideoToolPipeline({VideoToolPipelineDeps? deps})
       : _deps = deps ?? VideoToolPipelineDeps();
 
-  /// 裁剪单个视频（精确重编码）
+  /// 裁剪单个视频（快速模式关键帧对齐+流拷贝；精确模式帧级重编码）
   Future<VideoToolOutcome> crop({
     required VideoItem source,
     required VideoCropRange range,
     String? password,
+    VideoTrimMode? mode,
     VideoToolJobToken? token,
     required VideoToolProgressCallback onProgress,
   }) {
@@ -58,6 +61,7 @@ class VideoToolPipeline {
       buildDisplayName: VideoToolNaming.cropName,
       password: password,
       range: range,
+      trimMode: mode ?? defaultVideoTrimMode(),
       token: token,
       onProgress: onProgress,
     );
@@ -86,9 +90,11 @@ class VideoToolPipeline {
   Future<VideoToolOutcome> merge({
     required List<MergeClipSelection> selections,
     required Map<String, String> passwordsByVideoId,
+    VideoTrimMode? mode,
     VideoToolJobToken? token,
     required VideoToolProgressCallback onProgress,
   }) async {
+    final trimMode = mode ?? defaultVideoTrimMode();
     token?.throwIfCancelled();
     if (selections.length < 2) {
       throw const VideoToolException(VideoToolErrorMapper.mergeNotEnough);
@@ -139,53 +145,34 @@ class VideoToolPipeline {
       token?.throwIfCancelled();
 
       final count = selections.length;
-      const decryptWeight = VideoToolsConfig.mergeDecryptWeight;
-      for (int i = 0; i < count; i++) {
-        token?.throwIfCancelled();
-        final clip = selections[i].video;
-        final ext = clip.mediaExtension.trim().toLowerCase();
-        final temp = TempFileNames.videoToolSource(
-          cacheDir,
-          clip.id,
-          ext.isEmpty ? 'mp4' : ext,
-        );
-        pinnedTemps.add(PinnedVideoToolTemp(temp, _deps.pinTemp(temp)));
-        final start = decryptWeight * i / count;
-        final end = decryptWeight * (i + 1) / count;
-        await _stages.decrypt(
-          encPath: clip.encPath,
-          outPath: temp,
-          password: decryptPasswords[i],
-          phaseStart: start,
-          phaseEnd: end,
-          label: '正在解密（${i + 1}/$count）',
-          onProgress: onProgress,
-        );
-        token?.throwIfCancelled();
-      }
-
-      final probes = <VideoToolProbe>[];
-      for (int i = 0; i < count; i++) {
-        token?.throwIfCancelled();
-        final probe = VideoToolValidation.requireProbe(
-          await _deps.probe(pinnedTemps[i].path),
-          segment: '第 ${i + 1} 段',
-        );
-        probes.add(probe);
-      }
+      final sources = await VideoToolMergeSources(_deps, _stages).decryptAndProbe(
+        clips: [for (final selection in selections) selection.video],
+        passwords: decryptPasswords,
+        pinnedTemps: pinnedTemps,
+        cacheDir: cacheDir,
+        token: token,
+        onProgress: onProgress,
+      );
+      final probes = sources.probes;
       token?.throwIfCancelled();
-      VideoToolValidation.ensureMergeCompatible(probes);
+      VideoToolValidation.ensureMergeCompatible(
+        probes,
+        requireCodecMatch: trimMode.isFast,
+      );
 
       final transformClips = <VideoTransformClip>[];
+      var contentDurationMs = 0;
       for (int i = 0; i < count; i++) {
         final range = selections[i].range;
         if (range == null) {
-          transformClips.add(VideoTransformClip(path: pinnedTemps[i].path));
+          contentDurationMs += probes[i].durationMs;
+          transformClips.add(VideoTransformClip(path: sources.tempPaths[i]));
         } else {
           final normalized =
               VideoToolValidation.normalizeRange(range, probes[i].durationMs);
+          contentDurationMs += normalized.endMs - normalized.startMs;
           transformClips.add(VideoTransformClip(
-            path: pinnedTemps[i].path,
+            path: sources.tempPaths[i],
             startMs: normalized.startMs,
             endMs: normalized.endMs,
           ));
@@ -203,14 +190,18 @@ class VideoToolPipeline {
         clips: transformClips,
         outputPath: outputTemp,
         hasAudio: probes.first.hasAudio,
+        fastMode: trimMode.isFast,
       );
-      await _stages.transform(
+      final diagnostics = await _stages.transform(
         spec: spec,
         token: token,
         label: '正在合并视频',
         phaseStart: transformStart,
         phaseEnd: transformEnd,
         onProgress: onProgress,
+        overallTimeout:
+            VideoToolsConfig.transformOverallTimeout(contentDurationMs),
+        stallTimeout: VideoToolsConfig.transformStallTimeout,
       );
       token?.throwIfCancelled();
       await _stages.save(
@@ -233,6 +224,7 @@ class VideoToolPipeline {
         outputPath: output.encPath,
         fileIdHex: output.fileIdHex,
         displayName: displayName,
+        transmuxed: diagnostics?.videoTransmuxed,
       );
     } finally {
       await _stages.cleanupTemps(pinnedTemps);
@@ -250,6 +242,7 @@ class VideoToolPipeline {
     String? password,
     VideoCropRange? range,
     CompressOptions? compressOptions,
+    VideoTrimMode trimMode = VideoTrimMode.precise,
     VideoToolJobToken? token,
     required VideoToolProgressCallback onProgress,
   }) async {
@@ -325,6 +318,7 @@ class VideoToolPipeline {
       int? targetHeight;
       int? videoBitrate;
       int? audioBitrate;
+      int? targetFrameRate;
       if (compressOptions != null) {
         final size = VideoToolMetrics.computeCompressTargetSize(
           probe.width,
@@ -336,6 +330,15 @@ class VideoToolPipeline {
         videoBitrate = compressOptions.videoBitrateKbps;
         audioBitrate =
             probe.hasAudio ? compressOptions.audioBitrateKbps : null;
+        // EditedMediaItem.setFrameRate 是精确帧率（会补帧），只在源帧率超过上限时下发
+        final cap = compressOptions.frameRateCap;
+        if (cap > 0) {
+          if (probe.frameRate > cap) {
+            targetFrameRate = cap;
+          } else if (probe.frameRate <= 0) {
+            debugPrint('[SnPlayer] VideoToolPipeline: 源帧率未知，忽略帧率上限 $cap');
+          }
+        }
       }
 
       final outputTemp = TempFileNames.videoToolOutput(cacheDir);
@@ -343,6 +346,14 @@ class VideoToolPipeline {
       const transformStart = VideoToolsConfig.singleDecryptWeight;
       const transformEnd =
           transformStart + VideoToolsConfig.singleTransformWeight;
+      final int contentDurationMs;
+      if (compressOptions != null) {
+        contentDurationMs = probe.durationMs;
+      } else if (clipStart != null && clipEnd != null) {
+        contentDurationMs = clipEnd - clipStart;
+      } else {
+        contentDurationMs = probe.durationMs;
+      }
       final spec = VideoTransformSpec(
         taskId: _newTaskId(),
         clips: [
@@ -358,14 +369,19 @@ class VideoToolPipeline {
         audioBitrateKbps: audioBitrate,
         targetWidth: targetWidth,
         targetHeight: targetHeight,
+        fastMode: trimMode.isFast,
+        targetFrameRate: targetFrameRate,
       );
-      await _stages.transform(
+      final diagnostics = await _stages.transform(
         spec: spec,
         token: token,
         label: operationLabel,
         phaseStart: transformStart,
         phaseEnd: transformEnd,
         onProgress: onProgress,
+        overallTimeout:
+            VideoToolsConfig.transformOverallTimeout(contentDurationMs),
+        stallTimeout: VideoToolsConfig.transformStallTimeout,
       );
       token?.throwIfCancelled();
       await _stages.save(
@@ -389,6 +405,7 @@ class VideoToolPipeline {
         outputPath: picked.encPath,
         fileIdHex: picked.fileIdHex,
         displayName: displayName,
+        transmuxed: diagnostics?.videoTransmuxed,
       );
     } finally {
       await _stages.cleanupTemps(pinnedTemps);

@@ -4,11 +4,13 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sn_player/config/crypto.dart';
+import 'package:sn_player/config/video_tools.dart';
 import 'package:sn_player/models/video_crop_range.dart';
 import 'package:sn_player/models/video_item.dart';
 import 'package:sn_player/models/video_merge_clip.dart';
 import 'package:sn_player/models/video_tool_options.dart';
 import 'package:sn_player/models/video_tool_probe.dart';
+import 'package:sn_player/models/video_transform_event.dart';
 import 'package:sn_player/models/video_transform_spec.dart';
 import 'package:sn_player/services/cache_activity_registry.dart';
 import 'package:sn_player/services/v3_header_reader.dart';
@@ -40,6 +42,8 @@ VideoToolProbe _probe({
   int width = 1920,
   int height = 1080,
   bool hasAudio = true,
+  String videoCodecMime = '',
+  double frameRate = 0,
 }) {
   return VideoToolProbe(
     durationMs: durationMs,
@@ -47,6 +51,8 @@ VideoToolProbe _probe({
     height: height,
     hasVideo: true,
     hasAudio: hasAudio,
+    videoCodecMime: videoCodecMime,
+    frameRate: frameRate,
   );
 }
 
@@ -66,6 +72,8 @@ class _Recorder {
   final Map<String, String> displayNames = {};
   final List<({String encPath, String? password})> displayNameReads = [];
   final List<VideoTransformSpec> specs = [];
+  final List<Duration?> overallTimeouts = [];
+  final List<Duration?> stallTimeouts = [];
   final List<Map<String, dynamic>> encrypts = [];
   final List<String> thumbIds = [];
   final List<String> cancelledTasks = [];
@@ -84,6 +92,7 @@ class _Recorder {
   bool failEncrypt = false;
   bool failThumbnail = false;
   bool failPickOutput = false;
+  bool emitTransmuxDiagnostics = false;
   VideoToolJobToken? tokenToCancelOnEncrypt;
   bool cancelThenThrowOnEncrypt = false;
 
@@ -143,9 +152,23 @@ VideoToolPipelineDeps _deps(_Recorder rec) {
       }
       return rec.displayNames[encPath] ?? _defaultDisplayName(encPath);
     },
-    runTransform: (spec, {onProgress}) async {
+    runTransform: (spec,
+        {onProgress, overallTimeout, stallTimeout, onDiagnostics}) async {
       rec.events.add('transform');
       rec.specs.add(spec);
+      rec.overallTimeouts.add(overallTimeout);
+      rec.stallTimeouts.add(stallTimeout);
+      if (rec.emitTransmuxDiagnostics) {
+        onDiagnostics?.call(const VideoTransformEvent(
+          type: VideoTransformEventType.completed,
+          taskId: 'diag',
+          videoEncoderName: null,
+          videoConversionProcess:
+              VideoTransformEvent.conversionProcessTransmuxed,
+          audioConversionProcess:
+              VideoTransformEvent.conversionProcessTransmuxed,
+        ));
+      }
       rec.transformPinned[spec.outputPath] =
           CacheActivityRegistry.isPinned(spec.outputPath);
       for (final clip in spec.clips) {
@@ -710,5 +733,212 @@ void main() {
     expect(rec.events, ['pick']);
     expect(rec.deleted, isEmpty);
     expect(rec.releasedOutputs, isEmpty);
+  });
+
+  test('合并同源多段：唯一源只解密/探测一次，多段共享同一明文临时件', () async {
+    final rec = _Recorder();
+    rec.probeByEnc['/lock/a.enc'] = _probe(durationMs: 60000);
+    final source = _video('a');
+    final outcome = await _pipeline(rec).merge(
+      selections: [
+        MergeClipSelection(
+          video: source,
+          range: const VideoCropRange(startMs: 0, endMs: 10000),
+        ),
+        MergeClipSelection(
+          video: source,
+          range: const VideoCropRange(startMs: 10000, endMs: 20000),
+        ),
+        MergeClipSelection(video: source),
+      ],
+      passwordsByVideoId: const {},
+      onProgress: _recordProgress(rec),
+    );
+    expect(rec.decryptOuts.length, 1);
+    expect(rec.events.where((e) => e == 'probe').length, 1);
+    final spec = rec.specs.single;
+    expect(spec.clips.length, 3);
+    expect(spec.clips.map((c) => c.path).toSet(), {rec.decryptOuts.single});
+    expect(spec.clips[0].startMs, 0);
+    expect(spec.clips[0].endMs, 10000);
+    expect(spec.clips[1].startMs, 10000);
+    expect(spec.clips[1].endMs, 20000);
+    expect(spec.clips[2].startMs, isNull);
+    expect(spec.clips[2].endMs, isNull);
+    expect(rec.deleted, contains(rec.decryptOuts.single));
+    expect(rec.deleted, contains(spec.outputPath));
+    expect(rec.deleted, isNot(contains(outcome.outputPath)));
+    expect(rec.allTempPaths.any(CacheActivityRegistry.isPinned), isFalse);
+    expect(rec.releasedOutputs, [outcome.outputPath]);
+    // 看门狗按三段内容时长（10s+10s+60s=80s）计算
+    expect(
+      rec.overallTimeouts.single,
+      VideoToolsConfig.transformOverallTimeout(80000),
+    );
+    expect(rec.stallTimeouts.single, VideoToolsConfig.transformStallTimeout);
+  });
+
+  test('转换看门狗按时长缩放：裁剪用选区时长、压缩用全片探测时长', () async {
+    const ninetyMinutes = 90 * 60 * 1000;
+    final rec = _Recorder();
+    rec.probeByEnc['/lock/a.enc'] = _probe(durationMs: ninetyMinutes);
+    await _pipeline(rec).crop(
+      source: _video('a'),
+      range: const VideoCropRange(startMs: 0, endMs: 600000),
+      onProgress: _recordProgress(rec),
+    );
+    expect(rec.overallTimeouts.single, const Duration(minutes: 50));
+    expect(rec.stallTimeouts.single, VideoToolsConfig.transformStallTimeout);
+
+    final rec2 = _Recorder();
+    rec2.probeByEnc['/lock/a.enc'] = _probe(durationMs: ninetyMinutes);
+    await _pipeline(rec2).compress(
+      source: _video('a'),
+      options: CompressOptions.defaults(),
+      onProgress: _recordProgress(rec2),
+    );
+    expect(rec2.overallTimeouts.single, const Duration(minutes: 240));
+  });
+
+  test('裁剪模式：默认快速 fastMode=true；显式精确 fastMode=false；压缩始终精确', () async {
+    final rec = _Recorder();
+    await _pipeline(rec).crop(
+      source: _video('a'),
+      range: const VideoCropRange(startMs: 0, endMs: 1000),
+      onProgress: _recordProgress(rec),
+    );
+    expect(rec.specs.single.fastMode, isTrue);
+
+    final rec2 = _Recorder();
+    await _pipeline(rec2).crop(
+      source: _video('a'),
+      range: const VideoCropRange(startMs: 0, endMs: 1000),
+      mode: VideoTrimMode.precise,
+      onProgress: _recordProgress(rec2),
+    );
+    expect(rec2.specs.single.fastMode, isFalse);
+
+    final rec3 = _Recorder();
+    await _pipeline(rec3).compress(
+      source: _video('a'),
+      options: CompressOptions.defaults(),
+      onProgress: _recordProgress(rec3),
+    );
+    expect(rec3.specs.single.fastMode, isFalse);
+  });
+
+  test('合并模式：快速合并要求编码一致，精确模式可通过', () async {
+    final rec = _Recorder();
+    rec.probeByEnc['/lock/a.enc'] = _probe(videoCodecMime: 'video/avc');
+    rec.probeByEnc['/lock/b.enc'] = _probe(videoCodecMime: 'video/hevc');
+    await expectLater(
+      _pipeline(rec).merge(
+        selections: [
+          MergeClipSelection(video: _video('a')),
+          MergeClipSelection(video: _video('b')),
+        ],
+        passwordsByVideoId: const {},
+        onProgress: _recordProgress(rec),
+      ),
+      throwsA(
+        isA<VideoToolException>().having(
+          (e) => e.code,
+          'code',
+          VideoToolErrorMapper.mergeCodecMismatch,
+        ),
+      ),
+    );
+    expect(rec.specs, isEmpty);
+    expect(rec.deleted, containsAll(rec.decryptOuts));
+    expect(rec.releasedOutputs, ['/lock/out.enc']);
+
+    final rec2 = _Recorder();
+    rec2.probeByEnc['/lock/a.enc'] = _probe(videoCodecMime: 'video/avc');
+    rec2.probeByEnc['/lock/b.enc'] = _probe(videoCodecMime: 'video/hevc');
+    await _pipeline(rec2).merge(
+      selections: [
+        MergeClipSelection(video: _video('a')),
+        MergeClipSelection(video: _video('b')),
+      ],
+      passwordsByVideoId: const {},
+      mode: VideoTrimMode.precise,
+      onProgress: _recordProgress(rec2),
+    );
+    expect(rec2.specs.single.fastMode, isFalse);
+
+    final rec3 = _Recorder();
+    rec3.probeByEnc['/lock/a.enc'] = _probe(videoCodecMime: 'video/avc');
+    rec3.probeByEnc['/lock/b.enc'] = _probe(videoCodecMime: 'video/avc');
+    await _pipeline(rec3).merge(
+      selections: [
+        MergeClipSelection(video: _video('a')),
+        MergeClipSelection(video: _video('b')),
+      ],
+      passwordsByVideoId: const {},
+      onProgress: _recordProgress(rec3),
+    );
+    expect(rec3.specs.single.fastMode, isTrue);
+  });
+
+  test('导出诊断回传：完成事件含转换过程时 outcome.transmuxed 反映是否流拷贝', () async {
+    final rec = _Recorder()..emitTransmuxDiagnostics = true;
+    final outcome = await _pipeline(rec).crop(
+      source: _video('a'),
+      range: const VideoCropRange(startMs: 0, endMs: 1000),
+      onProgress: _recordProgress(rec),
+    );
+    expect(outcome.transmuxed, isTrue);
+
+    final rec2 = _Recorder();
+    final outcome2 = await _pipeline(rec2).crop(
+      source: _video('a'),
+      range: const VideoCropRange(startMs: 0, endMs: 1000),
+      onProgress: _recordProgress(rec2),
+    );
+    expect(outcome2.transmuxed, isNull);
+  });
+
+  test('压缩帧率上限：源帧率高于上限才下发；源帧率不高于上限或未知则不下发', () async {
+    const options = CompressOptions(
+      resolution: CompressResolution.p720,
+      videoBitrateKbps: 500,
+      audioBitrateKbps: 32,
+      frameRateCap: 30,
+    );
+    final rec60 = _Recorder();
+    rec60.probeByEnc['/lock/a.enc'] = _probe(frameRate: 60);
+    await _pipeline(rec60).compress(
+      source: _video('a'),
+      options: options,
+      onProgress: _recordProgress(rec60),
+    );
+    expect(rec60.specs.single.targetFrameRate, 30);
+
+    final rec24 = _Recorder();
+    rec24.probeByEnc['/lock/a.enc'] = _probe(frameRate: 24);
+    await _pipeline(rec24).compress(
+      source: _video('a'),
+      options: options,
+      onProgress: _recordProgress(rec24),
+    );
+    expect(rec24.specs.single.targetFrameRate, isNull);
+
+    final recUnknown = _Recorder();
+    await _pipeline(recUnknown).compress(
+      source: _video('a'),
+      options: options,
+      onProgress: _recordProgress(recUnknown),
+    );
+    expect(recUnknown.specs.single.targetFrameRate, isNull);
+
+    // 默认上限为 0（保持源帧率）：即使 60fps 源也不下发
+    final recDefault = _Recorder();
+    recDefault.probeByEnc['/lock/a.enc'] = _probe(frameRate: 60);
+    await _pipeline(recDefault).compress(
+      source: _video('a'),
+      options: CompressOptions.defaults(),
+      onProgress: _recordProgress(recDefault),
+    );
+    expect(recDefault.specs.single.targetFrameRate, isNull);
   });
 }

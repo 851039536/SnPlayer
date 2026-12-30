@@ -1,11 +1,18 @@
 // test/video_tools_workflow_test.dart — 视频工具工作流测试（裁切到列表/推进选区/片段排序删除/压缩列表）
 
+import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sn_player/config/video_tools.dart';
 import 'package:sn_player/models/video_crop_range.dart';
 import 'package:sn_player/models/video_item.dart';
+import 'package:sn_player/models/video_merge_clip.dart';
 import 'package:sn_player/models/video_tool_options.dart';
+import 'package:sn_player/providers/video_tool_operations.dart';
+import 'package:sn_player/providers/video_tool_progress_controller.dart';
 import 'package:sn_player/screens/video_tools_workflow.dart';
+import 'package:sn_player/services/video_tool_pipeline.dart';
 
 VideoItem _video(String id, {String? folder}) {
   return VideoItem(
@@ -159,4 +166,165 @@ void main() {
       expect(workflow.compressOptions.videoBitrateKbps, 350);
     });
   });
+
+  group('快速/精确模式与关键帧吸附', () {
+    test('默认快速模式；吸附起点并提示；精确模式不吸附；过期结果丢弃', () async {
+      final workflow = VideoToolsWorkflow(
+        snapKeyframe: (video, startMs) async => 1200,
+      );
+      workflow.setSource(_video('a'), 10000);
+      expect(workflow.trimMode, VideoTrimMode.fast);
+      workflow.updateRange(const VideoCropRange(startMs: 1500, endMs: 5000));
+      await workflow.snapTrimStartToKeyframe();
+      expect(workflow.trimStartMs, 1200);
+      expect(workflow.trimEndMs, 5000);
+      expect(workflow.trimNotice, contains('起点已吸附到关键帧'));
+
+      workflow.setTrimMode(VideoTrimMode.precise);
+      expect(workflow.trimNotice, isEmpty);
+      workflow.updateRange(const VideoCropRange(startMs: 1500, endMs: 5000));
+      await workflow.snapTrimStartToKeyframe();
+      expect(workflow.trimStartMs, 1500);
+
+      final gate = Completer<int?>();
+      final slow = VideoToolsWorkflow(
+        snapKeyframe: (video, startMs) => gate.future,
+      );
+      slow.setSource(_video('a'), 10000);
+      slow.updateRange(const VideoCropRange(startMs: 1500, endMs: 5000));
+      final pending = slow.snapTrimStartToKeyframe();
+      slow.updateRange(const VideoCropRange(startMs: 2000, endMs: 5000));
+      gate.complete(1200);
+      await pending;
+      expect(slow.trimStartMs, 2000, reason: '等待期间选区已变动，过期吸附结果必须丢弃');
+    });
+
+    test('吸附点不早于终点/探测失败时保持原值', () async {
+      final workflow = VideoToolsWorkflow(
+        snapKeyframe: (video, startMs) async => 6000,
+      );
+      workflow.setSource(_video('a'), 10000);
+      workflow.updateRange(const VideoCropRange(startMs: 1500, endMs: 5000));
+      await workflow.snapTrimStartToKeyframe();
+      expect(workflow.trimStartMs, 1500);
+
+      final failed = VideoToolsWorkflow(
+        snapKeyframe: (video, startMs) async => null,
+      );
+      failed.setSource(_video('a'), 10000);
+      failed.updateRange(const VideoCropRange(startMs: 1500, endMs: 5000));
+      await failed.snapTrimStartToKeyframe();
+      expect(failed.trimStartMs, 1500);
+      expect(failed.trimNotice, isEmpty);
+    });
+
+    testWidgets('runMerge 传入当前模式；快速模式实际重编码时提示未满足流拷贝条件',
+        (tester) async {
+      late BuildContext context;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (ctx) {
+              context = ctx;
+              return const Scaffold(body: SizedBox.shrink());
+            },
+          ),
+        ),
+      );
+      final notices = <String>[];
+      final ops = _RecordingOperations()
+        ..transmuxedOutcome = false
+        ..onCrop = (video, range) async {
+          return const VideoToolOutcome(
+            outputPath: '/lock/out.enc',
+            fileIdHex: 'id',
+            displayName: 'demo_裁剪.mp4',
+            transmuxed: false,
+          );
+        };
+      final workflow = VideoToolsWorkflow(
+        runWithProgress: (ctx,
+            {required label,
+            required fileName,
+            required action}) async {
+          final controller =
+              VideoToolProgressController(label: label, fileName: fileName);
+          try {
+            return await action(controller);
+          } finally {
+            controller.dispose();
+          }
+        },
+        collectPasswords: (ctx, videos) async => {},
+        showNotice: (ctx, message) => notices.add(message),
+        showCancelled: (ctx) {},
+      );
+      addTearDown(workflow.dispose);
+      workflow.setSource(_video('a'), 10000);
+      workflow.updateRange(const VideoCropRange(startMs: 1000, endMs: 4000));
+      workflow.cutToMergeList();
+      await workflow.runMerge(context, ops);
+      expect(ops.cropMode, VideoTrimMode.fast);
+      expect(notices.last, contains('已生成「demo_裁剪.mp4」'));
+      expect(notices.last, contains('未满足流拷贝条件'));
+
+      ops.cropMode = null;
+      workflow.setTrimMode(VideoTrimMode.precise);
+      await workflow.runMerge(context, ops);
+      expect(ops.cropMode, VideoTrimMode.precise);
+      expect(notices.last, '已生成「demo_裁剪.mp4」');
+    });
+  });
+}
+
+class _RecordingOperations extends VideoToolOperations {
+  _RecordingOperations()
+      : super(
+          setProcessingState: (_, __) {},
+          removeProcessingState: (_) {},
+          reloadVideos: () async {},
+        );
+
+  VideoTrimMode? cropMode;
+  VideoTrimMode? mergeMode;
+  bool? transmuxedOutcome;
+  Future<VideoToolOutcome> Function(VideoItem video, VideoCropRange range)?
+      onCrop;
+
+  @override
+  Future<VideoToolOutcome> crop(
+    VideoItem video,
+    VideoCropRange range, {
+    String? password,
+    VideoTrimMode? mode,
+    required VideoToolProgressController controller,
+  }) async {
+    cropMode = mode;
+    final handler = onCrop;
+    if (handler != null) {
+      return handler(video, range);
+    }
+    return VideoToolOutcome(
+      outputPath: '/lock/out.enc',
+      fileIdHex: 'id',
+      displayName: 'demo_裁剪.mp4',
+      transmuxed: transmuxedOutcome,
+    );
+  }
+
+  @override
+  Future<VideoToolOutcome> merge(
+    List<MergeClipSelection> selections,
+    Map<String, String> passwordsByVideoId, {
+    VideoTrimMode? mode,
+    required VideoToolProgressController controller,
+  }) async {
+    mergeMode = mode;
+    return VideoToolOutcome(
+      outputPath: '/lock/out.enc',
+      fileIdHex: 'id',
+      displayName: 'demo_合并.mp4',
+      transmuxed: transmuxedOutcome,
+    );
+  }
 }

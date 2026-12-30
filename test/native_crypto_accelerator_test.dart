@@ -125,4 +125,26 @@ void main() {
     final cancelArgs = calls.last.arguments as Map<Object?, Object?>;
     expect(cancelArgs['taskId'], 'task-timeout');
   });
+
+  test('effectiveTimeout：大文件按 1MB/s 缩放，小文件/部分解密保持传入值', () {
+    const fiveMin = Duration(minutes: 5);
+    expect(
+      NativeCryptoAccelerator.effectiveTimeout(
+        30 * 1024 * 1024,
+        const Duration(seconds: 30),
+      ),
+      const Duration(seconds: 30),
+    );
+    expect(
+      NativeCryptoAccelerator.effectiveTimeout(1024 * 1024 * 1024, fiveMin),
+      const Duration(seconds: 60 + 1024),
+    );
+    expect(
+      NativeCryptoAccelerator.effectiveTimeout(
+        64 * 1024 * 1024,
+        const Duration(hours: 1),
+      ),
+      const Duration(hours: 1),
+    );
+  });
 }

@@ -1,6 +1,22 @@
-// lib/models/video_tool_options.dart — 压缩选项模型（分辨率档位、视频/音频码率校验）
+// lib/models/video_tool_options.dart — 裁剪/合并模式与压缩选项模型（分辨率档位、视频/音频码率校验）
 
 import '../config/video_tools.dart';
+
+/// 裁剪/合并模式：快速（关键帧对齐 + 尽量流拷贝）或精确（帧级重编码）
+enum VideoTrimMode { fast, precise }
+
+/// 裁剪/合并模式元信息
+extension VideoTrimModeInfo on VideoTrimMode {
+  String get label =>
+      this == VideoTrimMode.fast ? '快速（关键帧对齐）' : '精确（重编码）';
+
+  bool get isFast => this == VideoTrimMode.fast;
+}
+
+/// 默认裁剪/合并模式（单一来源：[VideoToolsConfig.fastTrimDefaultEnabled]）
+VideoTrimMode defaultVideoTrimMode() => VideoToolsConfig.fastTrimDefaultEnabled
+    ? VideoTrimMode.fast
+    : VideoTrimMode.precise;
 
 /// 压缩分辨率档位
 enum CompressResolution { p720, p480 }
@@ -23,24 +39,32 @@ extension CompressResolutionInfo on CompressResolution {
       : VideoToolsConfig.recommended480pBitrateKbps;
 }
 
+/// 帧率上限选项文案（由 [VideoToolsConfig.frameRateCapOptions] 派生）
+String frameRateCapLabel(int cap) => cap <= 0 ? '保持源帧率' : '$cap fps';
+
 /// 压缩参数
 class CompressOptions {
   final CompressResolution resolution;
   final int videoBitrateKbps;
   final int audioBitrateKbps;
 
+  /// 帧率上限（0=保持源帧率；仅当源帧率高于上限时下发）
+  final int frameRateCap;
+
   const CompressOptions({
     required this.resolution,
     required this.videoBitrateKbps,
     required this.audioBitrateKbps,
+    this.frameRateCap = VideoToolsConfig.defaultFrameRateCap,
   });
 
-  /// 默认选项（720p + 500kbps + 32kbps）
+  /// 默认选项（720p + 500kbps + 32kbps + 保持源帧率）
   factory CompressOptions.defaults() {
     return const CompressOptions(
       resolution: CompressResolution.p720,
       videoBitrateKbps: VideoToolsConfig.defaultVideoBitrateKbps,
       audioBitrateKbps: VideoToolsConfig.defaultAudioBitrateKbps,
+      frameRateCap: VideoToolsConfig.defaultFrameRateCap,
     );
   }
 
@@ -52,6 +76,9 @@ class CompressOptions {
     if (!VideoToolsConfig.audioBitrateOptions.contains(audioBitrateKbps)) {
       return '不支持的音频码率选项';
     }
+    if (!VideoToolsConfig.frameRateCapOptions.contains(frameRateCap)) {
+      return '不支持的帧率上限选项';
+    }
     return null;
   }
 
@@ -59,11 +86,13 @@ class CompressOptions {
     CompressResolution? resolution,
     int? videoBitrateKbps,
     int? audioBitrateKbps,
+    int? frameRateCap,
   }) {
     return CompressOptions(
       resolution: resolution ?? this.resolution,
       videoBitrateKbps: videoBitrateKbps ?? this.videoBitrateKbps,
       audioBitrateKbps: audioBitrateKbps ?? this.audioBitrateKbps,
+      frameRateCap: frameRateCap ?? this.frameRateCap,
     );
   }
 

@@ -65,9 +65,15 @@ class VideoToolValidation {
     return clamped;
   }
 
-  /// 校验合并片段规格（分辨率/旋转/音轨一致）
-  static void ensureMergeCompatible(List<VideoToolProbe> probes) {
-    final mismatch = VideoToolMetrics.validateMergeCompatibility(probes);
+  /// 校验合并片段规格（分辨率/旋转/音轨一致；快速模式另要求编码格式一致）
+  static void ensureMergeCompatible(
+    List<VideoToolProbe> probes, {
+    bool requireCodecMatch = false,
+  }) {
+    final mismatch = VideoToolMetrics.validateMergeCompatibility(
+      probes,
+      requireCodecMatch: requireCodecMatch,
+    );
     if (mismatch != null) {
       throw VideoToolException(mismatch.code, detail: mismatch.detail);
     }

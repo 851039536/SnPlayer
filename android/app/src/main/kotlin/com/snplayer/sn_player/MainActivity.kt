@@ -16,6 +16,7 @@ import com.snplayer.sn_player.crypto.NativeCryptoController
 import com.snplayer.sn_player.video.VideoMetadataException
 import com.snplayer.sn_player.video.VideoMetadataExtractor
 import com.snplayer.sn_player.video.VideoToolProbe
+import com.snplayer.sn_player.video.VideoTrackFormatExtractor
 import com.snplayer.sn_player.video.VideoTransformController
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -140,6 +141,14 @@ class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 handleVideoToolProbe(path, result)
+            } else if (call.method == "snapVideoKeyFrames") {
+                val path = call.argument<String>("path")
+                val timesMs = call.argument<List<Number>>("timesMs")
+                if (path == null || timesMs == null) {
+                    result.error("INVALID_ARGS", "path/timesMs required", null)
+                    return@setMethodCallHandler
+                }
+                handleSnapVideoKeyFrames(path, timesMs, result)
             } else {
                 result.notImplemented()
             }
@@ -317,6 +326,23 @@ class MainActivity : FlutterActivity() {
     private fun handleVideoToolProbe(path: String, result: Result) {
         dispatchMetadataTask("PROBE_FAILED", result) {
             VideoToolProbe.probe(path)
+        }
+    }
+
+    /**
+     * snapVideoKeyFrames：返回每个时间点不晚于它的最近关键帧时间（毫秒，-1 表示未探测到）。
+     */
+    private fun handleSnapVideoKeyFrames(
+        path: String,
+        timesMs: List<Number>,
+        result: Result
+    ) {
+        dispatchMetadataTask("SNAP_FAILED", result) {
+            val snapped = VideoTrackFormatExtractor.snapToPreviousSync(
+                path,
+                timesMs.map { it.toLong() }
+            )
+            mapOf("snappedMs" to snapped)
         }
     }
 

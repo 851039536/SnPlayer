@@ -16,7 +16,9 @@ data class VideoTransformRequest(
     val videoBitrateBps: Int?,
     val audioBitrateBps: Int?,
     val targetWidth: Int?,
-    val targetHeight: Int?
+    val targetHeight: Int?,
+    val fastMode: Boolean,
+    val targetFrameRate: Int?
 ) {
     companion object {
         fun parse(args: Map<String, Any?>): VideoTransformRequest? {
@@ -49,19 +51,37 @@ data class VideoTransformRequest(
                 }
                 clips.add(TransformClip(path, startMs, endMs))
             }
+            val videoBitrateBps = (args["videoBitrateKbps"] as? Number)?.toInt()?.let {
+                if (it > 0) it * 1000 else null
+            }
+            val audioBitrateBps = (args["audioBitrateKbps"] as? Number)?.toInt()?.let {
+                if (it > 0) it * 1000 else null
+            }
+            val targetWidth = (args["targetWidth"] as? Number)?.toInt()?.takeIf { it > 0 }
+            val targetHeight = (args["targetHeight"] as? Number)?.toInt()?.takeIf { it > 0 }
+            val fastMode = args["fastMode"] as? Boolean ?: false
+            val targetFrameRate =
+                (args["targetFrameRate"] as? Number)?.toInt()?.takeIf { it > 0 }
+            // 快速模式只做关键帧对齐 + 流拷贝，不接受压缩参数（会阻断 transmux）
+            if (fastMode && (
+                    videoBitrateBps != null || audioBitrateBps != null ||
+                    targetWidth != null || targetHeight != null ||
+                    targetFrameRate != null
+                )
+            ) {
+                return null
+            }
             return VideoTransformRequest(
                 taskId = taskId,
                 clips = clips,
                 outputPath = outputPath,
                 hasAudio = args["hasAudio"] as? Boolean ?: true,
-                videoBitrateBps = (args["videoBitrateKbps"] as? Number)?.toInt()?.let {
-                    if (it > 0) it * 1000 else null
-                },
-                audioBitrateBps = (args["audioBitrateKbps"] as? Number)?.toInt()?.let {
-                    if (it > 0) it * 1000 else null
-                },
-                targetWidth = (args["targetWidth"] as? Number)?.toInt()?.takeIf { it > 0 },
-                targetHeight = (args["targetHeight"] as? Number)?.toInt()?.takeIf { it > 0 }
+                videoBitrateBps = videoBitrateBps,
+                audioBitrateBps = audioBitrateBps,
+                targetWidth = targetWidth,
+                targetHeight = targetHeight,
+                fastMode = fastMode,
+                targetFrameRate = targetFrameRate
             )
         }
     }

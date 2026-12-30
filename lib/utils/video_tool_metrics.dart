@@ -47,9 +47,13 @@ class VideoToolMetrics {
   }
 
   /// 合并兼容性校验：返回错误码与详情，或 null 表示兼容
+  ///
+  /// [requireCodecMatch] 为 true（快速模式流拷贝）时额外要求片段编码格式一致：
+  /// 视频/音频编码 MIME、音频采样率与声道数（字段缺失的段跳过该项检查）。
   static ({String code, String? detail})? validateMergeCompatibility(
-    List<VideoToolProbe> probes,
-  ) {
+    List<VideoToolProbe> probes, {
+    bool requireCodecMatch = false,
+  }) {
     if (probes.length < 2) {
       return (code: 'MERGE_NOT_ENOUGH', detail: null);
     }
@@ -83,8 +87,85 @@ class VideoToolMetrics {
           detail: '第 ${i + 1} 段${probe.hasAudio ? '有' : '无'}音轨',
         );
       }
+      if (requireCodecMatch) {
+        final codecMismatch = _codecMismatch(first, probe, i);
+        if (codecMismatch != null) {
+          return codecMismatch;
+        }
+      }
     }
     return null;
+  }
+
+  static ({String code, String? detail})? _codecMismatch(
+    VideoToolProbe first,
+    VideoToolProbe probe,
+    int index,
+  ) {
+    final segment = '第 ${index + 1} 段';
+    if (first.videoCodecMime.isNotEmpty &&
+        probe.videoCodecMime.isNotEmpty &&
+        first.videoCodecMime != probe.videoCodecMime) {
+      return (
+        code: 'MERGE_CODEC_MISMATCH',
+        detail:
+            '第 1 段为 ${_codecLabel(first.videoCodecMime)}，$segment为 ${_codecLabel(probe.videoCodecMime)}',
+      );
+    }
+    if (!first.hasAudio || !probe.hasAudio) {
+      return null;
+    }
+    if (first.audioCodecMime.isNotEmpty &&
+        probe.audioCodecMime.isNotEmpty &&
+        first.audioCodecMime != probe.audioCodecMime) {
+      return (
+        code: 'MERGE_CODEC_MISMATCH',
+        detail:
+            '第 1 段音频为 ${_codecLabel(first.audioCodecMime)}，$segment为 ${_codecLabel(probe.audioCodecMime)}',
+      );
+    }
+    if (first.audioSampleRate > 0 &&
+        probe.audioSampleRate > 0 &&
+        first.audioSampleRate != probe.audioSampleRate) {
+      return (
+        code: 'MERGE_CODEC_MISMATCH',
+        detail: '$segment音频采样率与第 1 段不一致',
+      );
+    }
+    if (first.audioChannelCount > 0 &&
+        probe.audioChannelCount > 0 &&
+        first.audioChannelCount != probe.audioChannelCount) {
+      return (
+        code: 'MERGE_CODEC_MISMATCH',
+        detail: '$segment声道数与第 1 段不一致',
+      );
+    }
+    return null;
+  }
+
+  static String _codecLabel(String mime) {
+    switch (mime) {
+      case 'video/avc':
+        return 'H.264';
+      case 'video/hevc':
+        return 'H.265';
+      case 'video/x-vnd.on2.vp9':
+        return 'VP9';
+      case 'video/av01':
+        return 'AV1';
+      case 'video/mp4v-es':
+        return 'MPEG-4';
+      case 'audio/mp4a-latm':
+        return 'AAC';
+      case 'audio/opus':
+        return 'Opus';
+      case 'audio/vorbis':
+        return 'Vorbis';
+      case 'audio/mpeg':
+        return 'MP3';
+      default:
+        return mime;
+    }
   }
 
   /// 阶段内进度映射到总进度

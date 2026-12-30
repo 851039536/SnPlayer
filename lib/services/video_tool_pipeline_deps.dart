@@ -2,6 +2,7 @@
 
 import '../models/video_item.dart';
 import '../models/video_tool_probe.dart';
+import '../models/video_transform_event.dart';
 import '../models/video_transform_spec.dart';
 import 'atomic_file_writer.dart';
 import 'cache_activity_registry.dart';
@@ -35,10 +36,14 @@ class VideoToolOutcome {
   final String fileIdHex;
   final String displayName;
 
+  /// 原生转换是否对视频走了流拷贝（transmux）；未知为 null
+  final bool? transmuxed;
+
   const VideoToolOutcome({
     required this.outputPath,
     required this.fileIdHex,
     required this.displayName,
+    this.transmuxed,
   });
 }
 
@@ -55,8 +60,13 @@ class VideoToolPipelineDeps {
   }) encrypt;
   final Future<VideoToolProbe?> Function(String plainPath) probe;
   final Future<bool> Function(String encPath) requiresPassword;
-  final Future<String> Function(VideoTransformSpec spec,
-      {void Function(double)? onProgress}) runTransform;
+  final Future<String> Function(
+    VideoTransformSpec spec, {
+    void Function(double)? onProgress,
+    Duration? overallTimeout,
+    Duration? stallTimeout,
+    void Function(VideoTransformEvent event)? onDiagnostics,
+  }) runTransform;
   final Future<void> Function(String taskId) cancelTransform;
   final Future<String?> Function(String plainPath, String cacheDir, String videoId)
       thumbnail;
@@ -87,8 +97,13 @@ class VideoToolPipelineDeps {
             {void Function(double)? onProgress})? encrypt,
     Future<VideoToolProbe?> Function(String plainPath)? probe,
     Future<bool> Function(String encPath)? requiresPassword,
-    Future<String> Function(VideoTransformSpec spec,
-            {void Function(double)? onProgress})? runTransform,
+    Future<String> Function(
+      VideoTransformSpec spec, {
+      void Function(double)? onProgress,
+      Duration? overallTimeout,
+      Duration? stallTimeout,
+      void Function(VideoTransformEvent event)? onDiagnostics,
+    })? runTransform,
     Future<void> Function(String taskId)? cancelTransform,
     Future<String?> Function(String plainPath, String cacheDir, String videoId)?
         thumbnail,

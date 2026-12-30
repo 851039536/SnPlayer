@@ -27,6 +27,8 @@ class VideoTransformSpec {
   final int? audioBitrateKbps;
   final int? targetWidth;
   final int? targetHeight;
+  final bool fastMode;
+  final int? targetFrameRate;
 
   const VideoTransformSpec({
     required this.taskId,
@@ -37,6 +39,8 @@ class VideoTransformSpec {
     this.audioBitrateKbps,
     this.targetWidth,
     this.targetHeight,
+    this.fastMode = false,
+    this.targetFrameRate,
   });
 
   Map<String, dynamic> toMap() {
@@ -49,6 +53,8 @@ class VideoTransformSpec {
       if (audioBitrateKbps != null) 'audioBitrateKbps': audioBitrateKbps,
       if (targetWidth != null) 'targetWidth': targetWidth,
       if (targetHeight != null) 'targetHeight': targetHeight,
+      if (fastMode) 'fastMode': true,
+      if (targetFrameRate != null) 'targetFrameRate': targetFrameRate,
     };
   }
 }

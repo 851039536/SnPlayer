@@ -97,6 +97,7 @@ class _FakeOperations extends VideoToolOperations {
     VideoItem video,
     VideoCropRange range, {
     String? password,
+    VideoTrimMode? mode,
     required VideoToolProgressController controller,
   }) {
     final handler = onCrop;
@@ -110,6 +111,7 @@ class _FakeOperations extends VideoToolOperations {
   Future<VideoToolOutcome> merge(
     List<MergeClipSelection> selections,
     Map<String, String> passwordsByVideoId, {
+    VideoTrimMode? mode,
     required VideoToolProgressController controller,
   }) {
     final handler = onMerge;

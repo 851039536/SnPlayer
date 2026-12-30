@@ -43,4 +43,43 @@ void main() {
     );
     expect(clamped!.progress, 1.0);
   });
+
+  test('完成/失败事件解析 ExportResult 诊断字段，缺省保持 null 兼容', () {
+    final completed = VideoTransformEvent.parse(
+      'videoTransformCompleted',
+      {
+        'taskId': 't1',
+        'outputPath': '/cache/out.mp4',
+        'videoEncoderName': 'c2.android.avc.encoder',
+        'audioEncoderName': 'c2.android.aac.encoder',
+        'videoConversionProcess': 2,
+        'audioConversionProcess': 2,
+        'optimizationResult': 0,
+      },
+    );
+    expect(completed!.videoEncoderName, 'c2.android.avc.encoder');
+    expect(completed.audioEncoderName, 'c2.android.aac.encoder');
+    expect(completed.videoConversionProcess, 2);
+    expect(completed.audioConversionProcess, 2);
+    expect(completed.optimizationResult, 0);
+
+    final legacy = VideoTransformEvent.parse(
+      'videoTransformCompleted',
+      {'taskId': 't1', 'outputPath': '/cache/out.mp4'},
+    );
+    expect(legacy!.videoEncoderName, isNull);
+    expect(legacy.videoConversionProcess, isNull);
+
+    final failed = VideoTransformEvent.parse(
+      'videoTransformFailed',
+      {
+        'taskId': 't1',
+        'errorCode': 'ENCODE_FAILED',
+        'message': 'x',
+        'videoConversionProcess': 1,
+      },
+    );
+    expect(failed!.videoConversionProcess, 1);
+    expect(failed.audioConversionProcess, isNull);
+  });
 }

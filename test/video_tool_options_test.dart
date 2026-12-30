@@ -42,4 +42,33 @@ void main() {
     final copied = options.copyWith(resolution: CompressResolution.p480);
     expect(copied.resolution, CompressResolution.p480);
   });
+
+  test('裁剪/合并模式：标签与默认模式由配置派生', () {
+    expect(VideoTrimMode.fast.label, '快速（关键帧对齐）');
+    expect(VideoTrimMode.precise.label, '精确（重编码）');
+    expect(VideoTrimMode.fast.isFast, isTrue);
+    expect(VideoTrimMode.precise.isFast, isFalse);
+    expect(
+      defaultVideoTrimMode(),
+      VideoToolsConfig.fastTrimDefaultEnabled
+          ? VideoTrimMode.fast
+          : VideoTrimMode.precise,
+    );
+    expect(defaultVideoTrimMode(), VideoTrimMode.fast);
+  });
+
+  test('帧率上限：白名单校验、默认保持源帧率、文案由白名单派生', () {
+    expect(VideoToolsConfig.frameRateCapOptions, [0, 30, 24]);
+    expect(CompressOptions.defaults().frameRateCap, 0);
+    expect(CompressOptions.defaults().validate(), isNull);
+    expect(
+      VideoToolsConfig.frameRateCapOptions.map(frameRateCapLabel).toList(),
+      ['保持源帧率', '30 fps', '24 fps'],
+    );
+    final capped = CompressOptions.defaults().copyWith(frameRateCap: 30);
+    expect(capped.frameRateCap, 30);
+    expect(capped.validate(), isNull);
+    final bad = CompressOptions.defaults().copyWith(frameRateCap: 25);
+    expect(bad.validate(), isNotNull);
+  });
 }

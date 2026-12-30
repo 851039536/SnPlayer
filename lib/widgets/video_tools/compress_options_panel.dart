@@ -105,6 +105,21 @@ class _CompressOptionsPanelState extends State<CompressOptionsPanel> {
           }).toList(),
         ),
         const SizedBox(height: AppSpacing.spacing4),
+        _label(textTheme, '帧率上限（降低可提速）'),
+        Wrap(
+          spacing: AppSpacing.spacing2,
+          runSpacing: AppSpacing.spacing2,
+          children: VideoToolsConfig.frameRateCapOptions.map((cap) {
+            return ChoiceChip(
+              label: Text(frameRateCapLabel(cap)),
+              selected: options.frameRateCap == cap,
+              onSelected: (_) {
+                widget.onChanged(options.copyWith(frameRateCap: cap));
+              },
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: AppSpacing.spacing4),
         Text(
           estimateText,
           style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),

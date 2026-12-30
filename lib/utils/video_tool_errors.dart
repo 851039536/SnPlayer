@@ -23,6 +23,7 @@ class VideoToolErrorMapper {
   static const String noVideoTrack = 'NO_VIDEO_TRACK';
   static const String mergeSpecMismatch = 'MERGE_SPEC_MISMATCH';
   static const String mergeAudioMismatch = 'MERGE_AUDIO_MISMATCH';
+  static const String mergeCodecMismatch = 'MERGE_CODEC_MISMATCH';
   static const String mergeNotEnough = 'MERGE_NOT_ENOUGH';
   static const String mergeTooMany = 'MERGE_TOO_MANY';
   static const String invalidRange = 'INVALID_RANGE';
@@ -98,6 +99,10 @@ class VideoToolErrorMapper {
         return detail == null
             ? '合并要求所有片段的音轨状态一致（不能部分有音轨、部分无音轨）'
             : '合并要求所有片段音轨一致（$detail）';
+      case mergeCodecMismatch:
+        return detail == null
+            ? '快速合并要求片段编码格式一致，可切换到精确模式重编码合并'
+            : '快速合并要求片段编码格式一致（$detail），可切换到精确模式重编码合并';
       case mergeNotEnough:
         return '合并至少需要 2 个片段';
       case mergeTooMany:

@@ -301,4 +301,86 @@ void main() {
     expect(cancelCalls, 1);
     expect(runner.isBusy, isFalse);
   });
+
+  test('进度停滞看门狗：进度事件持续重置计时，静默超过上限按失败收尾并取消原生任务', () async {
+    void Function(String, dynamic)? listener;
+    final cancelledTasks = <String>[];
+    final runner = VideoToolRunner(
+      setListener: (cb) => listener = cb,
+      startTransform: (_) async {},
+      cancelTransform: (taskId) async {
+        cancelledTasks.add(taskId);
+      },
+      overallTimeout: const Duration(seconds: 10),
+      stallTimeout: const Duration(milliseconds: 120),
+      cancelFallbackDelay: const Duration(milliseconds: 30),
+    );
+    final progress = <double>[];
+    final future = runner.run(_spec('stall'), onProgress: progress.add);
+    for (var i = 0; i < 4; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      listener?.call('videoTransformProgress', {
+        'taskId': 'stall',
+        'progress': 0.2 * (i + 1),
+      });
+    }
+    // 已运行约 200ms > stallTimeout(120ms)，但进度事件持续重置，不应超时
+    expect(progress.length, 4);
+    await expectLater(
+      future,
+      throwsA(
+        isA<VideoToolException>()
+            .having((e) => e.code, 'code', VideoToolErrorMapper.unknown)
+            .having((e) => e.detail, 'detail', contains('无进度超时')),
+      ),
+    );
+    expect(cancelledTasks, ['stall']);
+    expect(runner.isBusy, isFalse);
+    expect(listener, isNull);
+  });
+
+  test('run 传入的 overallTimeout 覆盖构造默认值', () async {
+    final runner = VideoToolRunner(
+      setListener: (_) {},
+      startTransform: (_) async {},
+      cancelTransform: (_) async {},
+      overallTimeout: const Duration(minutes: 10),
+    );
+    await expectLater(
+      runner.run(
+        _spec('override'),
+        overallTimeout: const Duration(milliseconds: 30),
+      ),
+      throwsA(
+        isA<VideoToolException>()
+            .having((e) => e.code, 'code', VideoToolErrorMapper.unknown)
+            .having((e) => e.detail, 'detail', contains('原生视频处理超时')),
+      ),
+    );
+    expect(runner.isBusy, isFalse);
+  });
+
+  test('完成事件附带 ExportResult 诊断字段时正常完成并记录', () async {
+    void Function(String, dynamic)? listener;
+    final runner = VideoToolRunner(
+      setListener: (cb) => listener = cb,
+      startTransform: (args) async {
+        final taskId = args['taskId'] as String;
+        scheduleMicrotask(() {
+          listener?.call('videoTransformCompleted', {
+            'taskId': taskId,
+            'outputPath': args['outputPath'],
+            'videoEncoderName': 'c2.android.avc.encoder',
+            'audioEncoderName': 'c2.android.aac.encoder',
+            'videoConversionProcess': 2,
+            'audioConversionProcess': 2,
+            'optimizationResult': 0,
+          });
+        });
+      },
+      cancelTransform: (_) async {},
+    );
+    expect(await runner.run(_spec('diag')), '/tmp/out.mp4');
+    expect(runner.isBusy, isFalse);
+  });
 }

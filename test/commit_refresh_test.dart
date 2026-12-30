@@ -40,7 +40,9 @@ VideoToolPipeline _fakePipeline() {
     ),
     requiresPassword: (encPath) async => false,
     readDisplayName: (encPath, {password}) async => 'a.mp4',
-    runTransform: (spec, {onProgress}) async => spec.outputPath,
+    runTransform: (spec,
+            {onProgress, overallTimeout, stallTimeout, onDiagnostics}) async =>
+        spec.outputPath,
     cancelTransform: (taskId) async {},
     thumbnail: (plainPath, cacheDir, videoId) async => null,
     cacheDir: () async => '/cache',

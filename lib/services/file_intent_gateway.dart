@@ -108,6 +108,41 @@ class FileIntentGateway {
     }
   }
 
+  /// 关键帧吸附探测：返回与 [timesMs] 等长的「不晚于该点的最近关键帧」时间（毫秒），
+  /// 单个点探测失败为 -1；整体失败/通道异常返回 null（调用方跳过 UI 吸附）
+  static Future<List<int>?> snapVideoKeyFrames(
+    String path,
+    List<int> timesMs,
+  ) async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'snapVideoKeyFrames',
+        {'path': path, 'timesMs': timesMs},
+      );
+      if (raw is! Map) {
+        return null;
+      }
+      final snapped = raw['snappedMs'];
+      if (snapped is! List || snapped.length != timesMs.length) {
+        return null;
+      }
+      final result = <int>[];
+      for (final item in snapped) {
+        if (item is! num) {
+          return null;
+        }
+        result.add(item.toInt());
+      }
+      return result;
+    } on PlatformException catch (e) {
+      debugPrint('[SnPlayer] FileIntentGateway.snapVideoKeyFrames: '
+          'code=${e.code}, msg=${e.message}');
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   /// 启动原生 Media3 视频转换任务
   static Future<void> startVideoTransform(Map<String, dynamic> args) =>
       _invoke('startVideoTransform', args);

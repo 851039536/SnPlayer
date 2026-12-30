@@ -1,33 +1,22 @@
 package com.snplayer.sn_player.video
 
 import android.content.Context
-import android.net.Uri
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
-import androidx.media3.common.C
-import androidx.media3.common.Effect
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
-import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.Presentation
-import androidx.media3.transformer.AudioEncoderSettings
 import androidx.media3.transformer.Composition
-import androidx.media3.transformer.DefaultEncoderFactory
-import androidx.media3.transformer.EditedMediaItem
-import androidx.media3.transformer.EditedMediaItemSequence
-import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
-import androidx.media3.transformer.VideoEncoderSettings
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 /**
  * Media3 Transformer 单任务控制器：处理裁剪/合并/压缩，向 Dart 回传进度与结果。
- * 同一时间只允许一个任务，取消/释放时清理输出文件。
+ * Transformer 与全部任务状态运行在专用 HandlerThread（application Looper），
+ * 主线程只接收 Flutter 调用与回发事件；同一时间只允许一个任务，取消/释放时清理输出文件。
  */
 @UnstableApi
 class VideoTransformController(
@@ -35,6 +24,10 @@ class VideoTransformController(
     private val channel: MethodChannel
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var transformThread: HandlerThread? = null
+    private var transformHandler: Handler? = null
+
+    // 以下状态只在 transformHandler 线程读写（ensureHandler 也只在主线程调用）
     private var activeTaskId: String? = null
     private var activeOutputPath: String? = null
     private var activeTransformer: Transformer? = null
@@ -52,84 +45,158 @@ class VideoTransformController(
             val state = transformer.getProgress(holder)
             if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
                 val fraction = (holder.progress / 100.0).coerceIn(0.0, 1.0)
-                channel.invokeMethod(
+                invokeOnMain(
                     "videoTransformProgress",
                     mapOf("taskId" to taskId, "progress" to fraction)
                 )
             }
-            mainHandler.postDelayed(this, PROGRESS_POLL_MS)
+            transformHandler?.postDelayed(this, PROGRESS_POLL_MS)
         }
     }
 
     fun start(args: Map<String, Any?>, result: MethodChannel.Result) {
-        if (activeTaskId != null) {
-            result.error("BUSY", "已有视频处理任务正在进行中", null)
-            return
-        }
-        val request = VideoTransformRequest.parse(args)
-        if (request == null) {
-            result.error("INVALID_ARGS", "视频处理参数无效或源文件缺失", null)
-            return
-        }
-        val outputFile = File(request.outputPath)
-        if (outputFile.exists()) {
-            result.error("OUTPUT_EXISTS", "输出文件已存在", null)
-            return
-        }
-        try {
-            outputFile.parentFile?.mkdirs()
-            val transformer = buildTransformer(request)
-            activeTaskId = request.taskId
-            activeOutputPath = request.outputPath
-            activeTransformer = transformer
-            cancelRequested = false
-            val sequence = buildSequence(request)
-            val composition = Composition.Builder(listOf(sequence)).build()
-            transformer.start(composition, request.outputPath)
-            mainHandler.postDelayed(progressRunnable, PROGRESS_POLL_MS)
-            result.success(true)
-        } catch (e: Exception) {
-            cleanupActive()
-            result.error("START_FAILED", e.message ?: "无法启动视频处理", null)
+        val handler = ensureHandler()
+        handler.post {
+            if (activeTaskId != null) {
+                replyErrorOnMain(result, "BUSY", "已有视频处理任务正在进行中")
+                return@post
+            }
+            val request = VideoTransformRequest.parse(args)
+            if (request == null) {
+                replyErrorOnMain(result, "INVALID_ARGS", "视频处理参数无效或源文件缺失")
+                return@post
+            }
+            val outputFile = File(request.outputPath)
+            if (outputFile.exists()) {
+                replyErrorOnMain(result, "OUTPUT_EXISTS", "输出文件已存在")
+                return@post
+            }
+            try {
+                outputFile.parentFile?.mkdirs()
+                val transformer = VideoTransformComposer.buildTransformer(
+                    context,
+                    handler.looper,
+                    request,
+                    object : Transformer.Listener {
+                        override fun onCompleted(
+                            composition: Composition,
+                            exportResult: ExportResult
+                        ) {
+                            val taskId = activeTaskId ?: return
+                            val outputPath = activeOutputPath ?: return
+                            finishTask()
+                            invokeOnMain(
+                                "videoTransformCompleted",
+                                diagnosticsPayload(
+                                    mapOf("taskId" to taskId, "outputPath" to outputPath),
+                                    exportResult
+                                )
+                            )
+                        }
+
+                        override fun onError(
+                            composition: Composition,
+                            exportResult: ExportResult,
+                            exportException: ExportException
+                        ) {
+                            val taskId = activeTaskId ?: return
+                            cleanupActive()
+                            invokeOnMain(
+                                "videoTransformFailed",
+                                diagnosticsPayload(
+                                    mapOf(
+                                        "taskId" to taskId,
+                                        "errorCode" to mapExportError(exportException.errorCode),
+                                        "message" to exportException.errorCodeName
+                                    ),
+                                    exportResult
+                                )
+                            )
+                        }
+                    }
+                )
+                activeTaskId = request.taskId
+                activeOutputPath = request.outputPath
+                activeTransformer = transformer
+                cancelRequested = false
+                val composition = VideoTransformComposer.buildComposition(request)
+                transformer.start(composition, request.outputPath)
+                handler.postDelayed(progressRunnable, PROGRESS_POLL_MS)
+                replySuccessOnMain(result, true)
+            } catch (e: Exception) {
+                cleanupActive()
+                replyErrorOnMain(result, "START_FAILED", e.message ?: "无法启动视频处理")
+            }
         }
     }
 
     fun cancel(taskId: String, result: MethodChannel.Result) {
-        if (activeTaskId != taskId) {
-            result.success(false)
-            return
+        val handler = ensureHandler()
+        handler.post {
+            if (activeTaskId != taskId) {
+                replySuccessOnMain(result, false)
+                return@post
+            }
+            cancelRequested = true
+            handler.removeCallbacks(progressRunnable)
+            val transformer = activeTransformer
+            val outputPath = activeOutputPath
+            activeTaskId = null
+            activeOutputPath = null
+            activeTransformer = null
+            try {
+                transformer?.cancel()
+            } catch (_: Exception) {
+                // 忽略取消失败，继续清理输出
+            }
+            if (outputPath != null) {
+                deleteOutput(outputPath)
+            }
+            invokeOnMain("videoTransformCancelled", mapOf("taskId" to taskId))
+            replySuccessOnMain(result, true)
         }
-        cancelRequested = true
-        mainHandler.removeCallbacks(progressRunnable)
-        val transformer = activeTransformer
-        val outputPath = activeOutputPath
-        activeTaskId = null
-        activeOutputPath = null
-        activeTransformer = null
-        try {
-            transformer?.cancel()
-        } catch (_: Exception) {
-            // 忽略取消失败，继续清理输出
-        }
-        if (outputPath != null) {
-            deleteOutput(outputPath)
-        }
-        channel.invokeMethod("videoTransformCancelled", mapOf("taskId" to taskId))
-        result.success(true)
     }
 
     fun release() {
-        val transformer = activeTransformer
-        cleanupActive()
-        try {
-            transformer?.cancel()
-        } catch (_: Exception) {
-            // 忽略释放异常
+        val thread = transformThread ?: return
+        val handler = transformHandler
+        transformThread = null
+        transformHandler = null
+        handler?.post {
+            val transformer = activeTransformer
+            handler.removeCallbacks(progressRunnable)
+            val outputPath = activeOutputPath
+            activeTaskId = null
+            activeOutputPath = null
+            activeTransformer = null
+            cancelRequested = false
+            if (!outputPath.isNullOrEmpty()) {
+                deleteOutput(outputPath)
+            }
+            try {
+                transformer?.cancel()
+            } catch (_: Exception) {
+                // 忽略释放异常
+            }
         }
+        thread.quitSafely()
+    }
+
+    private fun ensureHandler(): Handler {
+        val existing = transformHandler
+        if (existing != null && transformThread?.isAlive == true) {
+            return existing
+        }
+        val thread = HandlerThread("SnVideoTransform")
+        thread.start()
+        transformThread = thread
+        val handler = Handler(thread.looper)
+        transformHandler = handler
+        return handler
     }
 
     private fun cleanupActive() {
-        mainHandler.removeCallbacks(progressRunnable)
+        transformHandler?.removeCallbacks(progressRunnable)
         val outputPath = activeOutputPath
         activeTaskId = null
         activeOutputPath = null
@@ -151,115 +218,64 @@ class VideoTransformController(
         }
     }
 
-    private fun buildTransformer(request: VideoTransformRequest): Transformer {
-        val encoderBuilder = DefaultEncoderFactory.Builder(context)
-        val videoBitrate = request.videoBitrateBps
-        val audioBitrate = request.audioBitrateBps
-        if (videoBitrate != null) {
-            encoderBuilder.setRequestedVideoEncoderSettings(
-                VideoEncoderSettings.Builder().setBitrate(videoBitrate).build()
-            )
-        }
-        if (audioBitrate != null) {
-            encoderBuilder.setRequestedAudioEncoderSettings(
-                AudioEncoderSettings.Builder().setBitrate(audioBitrate).build()
-            )
-        }
-        val builder = Transformer.Builder(context)
-            .setLooper(Looper.getMainLooper())
-            .setVideoMimeType(MimeTypes.VIDEO_H264)
-            .setAudioMimeType(MimeTypes.AUDIO_AAC)
-            .setEncoderFactory(encoderBuilder.build())
-            .addListener(object : Transformer.Listener {
-                override fun onCompleted(
-                    composition: Composition,
-                    exportResult: ExportResult
-                ) {
-                    val taskId = activeTaskId ?: return
-                    val outputPath = activeOutputPath ?: return
-                    finishTask()
-                    channel.invokeMethod(
-                        "videoTransformCompleted",
-                        mapOf("taskId" to taskId, "outputPath" to outputPath)
-                    )
-                }
-
-                override fun onError(
-                    composition: Composition,
-                    exportResult: ExportResult,
-                    exportException: ExportException
-                ) {
-                    val taskId = activeTaskId ?: return
-                    cleanupActive()
-                    channel.invokeMethod(
-                        "videoTransformFailed",
-                        mapOf(
-                            "taskId" to taskId,
-                            "errorCode" to mapExportError(exportException.errorCode),
-                            "message" to exportException.errorCodeName
-                        )
-                    )
-                }
-            })
-        return builder.build()
-    }
-
-    private fun buildSequence(request: VideoTransformRequest): EditedMediaItemSequence {
-        val items = request.clips.map { clip ->
-            val mediaBuilder = MediaItem.Builder()
-                .setUri(Uri.fromFile(File(clip.path)))
-            val startMs = clip.startMs
-            val endMs = clip.endMs
-            if (startMs != null || endMs != null) {
-                val clipping = MediaItem.ClippingConfiguration.Builder()
-                    .setStartsAtKeyFrame(false)
-                if (startMs != null) {
-                    clipping.setStartPositionMs(startMs)
-                }
-                if (endMs != null) {
-                    clipping.setEndPositionMs(endMs)
-                }
-                mediaBuilder.setClippingConfiguration(clipping.build())
-            }
-            val itemBuilder = EditedMediaItem.Builder(mediaBuilder.build())
-            val targetWidth = request.targetWidth
-            val targetHeight = request.targetHeight
-            if (targetWidth != null && targetHeight != null) {
-                val presentation = Presentation.createForWidthAndHeight(
-                    targetWidth,
-                    targetHeight,
-                    Presentation.LAYOUT_SCALE_TO_FIT
-                )
-                itemBuilder.setEffects(
-                    Effects(
-                        emptyList<AudioProcessor>(),
-                        listOf<Effect>(presentation)
-                    )
-                )
-            }
-            itemBuilder.build()
-        }
-        val trackTypes = if (request.hasAudio) {
-            setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO)
-        } else {
-            setOf(C.TRACK_TYPE_VIDEO)
-        }
-        return EditedMediaItemSequence.Builder(trackTypes)
-            .addItems(items)
-            .build()
-    }
-
     private fun finishTask() {
         val taskId = activeTaskId ?: return
-        mainHandler.removeCallbacks(progressRunnable)
+        transformHandler?.removeCallbacks(progressRunnable)
         activeTaskId = null
         activeOutputPath = null
         activeTransformer = null
         cancelRequested = false
-        channel.invokeMethod(
+        invokeOnMain(
             "videoTransformProgress",
             mapOf("taskId" to taskId, "progress" to 1.0)
         )
+    }
+
+    private fun diagnosticsPayload(
+        base: Map<String, Any?>,
+        exportResult: ExportResult
+    ): Map<String, Any?> {
+        val payload = HashMap<String, Any?>(base)
+        payload["videoEncoderName"] = exportResult.videoEncoderName
+        payload["audioEncoderName"] = exportResult.audioEncoderName
+        payload["videoConversionProcess"] = exportResult.videoConversionProcess
+        payload["audioConversionProcess"] = exportResult.audioConversionProcess
+        payload["optimizationResult"] = exportResult.optimizationResult
+        return payload
+    }
+
+    private fun invokeOnMain(method: String, args: Map<String, Any?>) {
+        mainHandler.post {
+            try {
+                channel.invokeMethod(method, args)
+            } catch (_: Exception) {
+                // Activity 已销毁时忽略事件回发失败
+            }
+        }
+    }
+
+    private fun replySuccessOnMain(result: MethodChannel.Result, value: Any?) {
+        mainHandler.post {
+            try {
+                result.success(value)
+            } catch (_: Exception) {
+                // 忽略回发失败
+            }
+        }
+    }
+
+    private fun replyErrorOnMain(
+        result: MethodChannel.Result,
+        code: String,
+        message: String
+    ) {
+        mainHandler.post {
+            try {
+                result.error(code, message, null)
+            } catch (_: Exception) {
+                // 忽略回发失败
+            }
+        }
     }
 
     private fun mapExportError(errorCode: Int): String {
