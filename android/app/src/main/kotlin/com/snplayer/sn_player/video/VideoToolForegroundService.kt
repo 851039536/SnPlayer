@@ -110,7 +110,9 @@ class VideoToolForegroundService : Service() {
             Notification.Builder(this)
         }
         builder
-            .setSmallIcon(applicationInfo.icon)
+            // 必须使用带透明通道的纯图标；mipmap/ic_launcher 自适应图标作为小图标
+            // 在部分 ROM 上会导致 startForeground 失败（前台服务退化/被杀）
+            .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle("视频处理中")
             .setContentText("SnPlayer 正在处理视频，息屏不影响进度")
             .setOngoing(true)

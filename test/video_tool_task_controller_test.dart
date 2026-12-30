@@ -34,14 +34,42 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
     });
-    final tasks = VideoToolTaskController();
+    final tasks = VideoToolTaskController(keepAliveStopDelay: Duration.zero);
     await tasks.run('正在压缩视频', 'a.mp4', (controller) async => _outcome);
     await Future<void>.delayed(Duration.zero);
     expect(calls, [true, false]);
   });
 
+  test('连续任务共用一次保活会话：批量压缩文件间不停止前台服务', () async {
+    const channel = MethodChannel('com.snplayer.sn_player/file');
+    final calls = <bool>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'setVideoToolTaskActive') {
+        final args = call.arguments as Map;
+        calls.add(args['active'] as bool);
+      }
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+    final tasks = VideoToolTaskController(
+      keepAliveStopDelay: const Duration(milliseconds: 80),
+    );
+    addTearDown(tasks.dispose);
+    await tasks.run('正在压缩视频', 'a.mp4', (controller) async => _outcome);
+    await tasks.run('正在压缩视频', 'b.mp4', (controller) async => _outcome);
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, [true], reason: '两个文件紧邻执行期间不得停止保活服务');
+
+    await Future<void>.delayed(const Duration(milliseconds: 160));
+    expect(calls, [true, false], reason: '整批结束后再延迟停止保活服务');
+  });
+
   test('run 期间 active、进度可达、结束/异常后清空并可再次运行', () async {
-    final tasks = VideoToolTaskController();
+    final tasks = VideoToolTaskController(keepAliveStopDelay: Duration.zero);
     var notifications = 0;
     tasks.addListener(() => notifications++);
     final gate = Completer<VideoToolOutcome>();
@@ -71,7 +99,7 @@ void main() {
   });
 
   test('单任务互斥：进行中再次 run 抛 BUSY', () async {
-    final tasks = VideoToolTaskController();
+    final tasks = VideoToolTaskController(keepAliveStopDelay: Duration.zero);
     final gate = Completer<VideoToolOutcome>();
     final first = tasks.run('正在合并视频', 'a.mp4', (controller) => gate.future);
     await Future<void>.delayed(Duration.zero);
@@ -92,7 +120,7 @@ void main() {
 
   testWidgets('进度横幅：任务中显示阶段/文件/百分比，点击取消触发 requestCancel，结束后消失',
       (tester) async {
-    final tasks = VideoToolTaskController();
+    final tasks = VideoToolTaskController(keepAliveStopDelay: Duration.zero);
     final gate = Completer<VideoToolOutcome>();
     var cancelRequested = false;
     final run = tasks.run('正在合并视频', 'a.mp4', (controller) async {
