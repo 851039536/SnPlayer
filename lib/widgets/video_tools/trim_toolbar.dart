@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../config/video_tools.dart';
 import '../../theme/app_font_size.dart';
+import '../../theme/app_radius.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 
@@ -187,7 +188,7 @@ class _CheckLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: enabled ? () => onChanged(!value) : null,
-      borderRadius: BorderRadius.circular(AppSpacing.spacing1),
+      borderRadius: BorderRadius.circular(AppRadius.sm),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

@@ -7,11 +7,12 @@ import 'package:flutter/material.dart';
 import '../utils/lock_clock_format.dart';
 import '../widgets/lock/home_lock_overlay.dart';
 
-/// 首页入口的隐私遮罩。
+/// 应用入口的隐私遮罩。
 ///
-/// 冷启动时先显示假日记本页面与时间，首次解锁前不构建 [child]，从而避免
-/// 首页初始化、权限提示和扫描任务提前发生。首次解锁后保留 [child] 的
-/// State；应用退到后台再回来时重新上锁，但不销毁首页状态。
+/// 挂在 `MaterialApp.builder` 上，位于 Navigator 之上：冷启动时先显示假日记本
+/// 页面与时间，首次解锁前不构建 Navigator 与首页，从而避免首页初始化、权限提示
+/// 和扫描任务提前发生；首次解锁后保留 Navigator/页面 State，应用退到后台再回来
+/// 时重新上锁并覆盖所有路由（含播放页、云空间页与弹窗），但不销毁页面状态。
 class HomeLockGate extends StatefulWidget {
   const HomeLockGate({super.key, required this.child, this.now});
 

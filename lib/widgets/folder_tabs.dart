@@ -11,6 +11,7 @@ import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 import '../utils/color_utils.dart';
+import 'app_pressable.dart';
 
 /// 文件夹标签栏组件
 ///
@@ -51,6 +52,7 @@ class FolderTabs extends StatelessWidget {
                     color: AppColors.brand,
                     showDot: false,
                     onTap: () => onSelect(null),
+                    onLongPress: onManage,
                   );
                 }
 
@@ -93,12 +95,10 @@ class FolderTabs extends StatelessWidget {
 
   /// 标签栏高度：随系统字号放大而增高，避免标签文字被裁切
   double _tabBarHeight(BuildContext context) {
-    final labelHeight = MediaQuery.textScalerOf(context)
-            .scale(AppFontSize.compact) *
-        1.5;
-    final content = labelHeight +
-        AppSpacing.spacing2 * 2 +
-        AppSpacing.spacing1 * 2;
+    final labelHeight =
+        MediaQuery.textScalerOf(context).scale(AppFontSize.compact) * 1.5;
+    final content =
+        labelHeight + AppSpacing.spacing2 * 2 + AppSpacing.spacing1 * 2;
     return math.max(AppSizes.folderTabsHeight, content);
   }
 
@@ -112,10 +112,13 @@ class FolderTabs extends StatelessWidget {
     required VoidCallback onTap,
     VoidCallback? onLongPress,
   }) {
-    return GestureDetector(
+    return AppPressable(
       key: key,
       onTap: onTap,
       onLongPress: onLongPress,
+      selected: isSelected,
+      semanticLabel: label,
+      borderRadius: BorderRadius.circular(AppRadius.card),
       child: Container(
         margin: const EdgeInsets.only(
           right: AppSpacing.spacing3,

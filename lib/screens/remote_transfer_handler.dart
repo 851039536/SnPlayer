@@ -16,7 +16,7 @@ import '../services/video_file_picker.dart';
 import '../utils/remote_operation_message.dart';
 import '../widgets/app_dialog.dart';
 import '../widgets/app_snack_bar.dart';
-import '../widgets/remote/local_video_picker_sheet.dart';
+import '../widgets/local_video_picker_sheet.dart';
 import '../widgets/remote/remote_progress_dialog.dart';
 import '../widgets/remote/remote_upload_sheet.dart';
 
@@ -71,7 +71,14 @@ class RemoteTransferHandler {
       AppSnackBar.showError(context, '本地加密库暂无视频');
       return;
     }
-    final selected = await LocalVideoPickerSheet.show(context, videos);
+    final selected = await LocalVideoPickerSheet.showMulti(
+      context,
+      videos: videos,
+      title: '选择本地加密视频',
+      confirmLabel: '上传',
+      confirmLabelForCount: (count) => '上传（$count）',
+      emptyText: '本地加密库暂无视频',
+    );
     if (selected == null || selected.isEmpty || !context.mounted) {
       return;
     }

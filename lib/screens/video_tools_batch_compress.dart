@@ -50,6 +50,9 @@ class VideoToolBatchCompressController extends ChangeNotifier {
   bool get atLimit => _items.length >= VideoToolsConfig.compressMaxBatch;
 
   void addVideos(List<VideoItem> videos) {
+    if (_processing) {
+      return;
+    }
     var overflow = false;
     for (final video in videos) {
       if (_items.any((item) => item.id == video.id)) {
@@ -83,6 +86,9 @@ class VideoToolBatchCompressController extends ChangeNotifier {
   }
 
   void setOptions(CompressOptions options) {
+    if (_processing) {
+      return;
+    }
     _options = options;
     notifyListeners();
   }
@@ -226,9 +232,7 @@ class VideoToolBatchCompressController extends ChangeNotifier {
 
   String _cancelNotice(int success, int remaining) {
     if (remaining <= 0) {
-      return success > 0
-          ? '已取消；已保存 $success 个新视频，没有待压缩的视频。'
-          : '已取消；未保存新视频。';
+      return success > 0 ? '已取消；已保存 $success 个新视频，没有待压缩的视频。' : '已取消；未保存新视频。';
     }
     return success > 0
         ? '已取消；已保存 $success 个新视频，剩余 $remaining 个未压缩。'

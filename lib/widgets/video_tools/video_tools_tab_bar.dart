@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme/app_font_size.dart';
+import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
 
 /// 视频工具页签栏
@@ -25,7 +26,8 @@ class VideoToolsTabBar extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         border: Border(
-          bottom: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+          bottom:
+              BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
         ),
       ),
       child: Row(
@@ -48,6 +50,7 @@ class VideoToolsTabBar extends StatelessWidget {
     int badgeCount,
   ) {
     final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
     final active = currentIndex == index;
     return InkWell(
       onTap: () => onChanged(index),
@@ -66,10 +69,9 @@ class VideoToolsTabBar extends StatelessWidget {
           children: [
             Text(
               label,
-              style: TextStyle(
-                color: active
-                    ? colorScheme.primary
-                    : colorScheme.onSurfaceVariant,
+              style: textTheme.bodySmall?.copyWith(
+                color:
+                    active ? colorScheme.primary : colorScheme.onSurfaceVariant,
                 fontSize: AppFontSize.compact,
                 fontWeight: active ? FontWeight.w600 : FontWeight.w400,
               ),
@@ -85,11 +87,11 @@ class VideoToolsTabBar extends StatelessWidget {
                   color: active
                       ? colorScheme.primary
                       : colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(AppSpacing.spacing3),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
                 ),
                 child: Text(
                   '$badgeCount',
-                  style: TextStyle(
+                  style: textTheme.labelSmall?.copyWith(
                     color: active
                         ? colorScheme.onPrimary
                         : colorScheme.onSurfaceVariant,

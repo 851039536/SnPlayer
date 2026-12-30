@@ -464,7 +464,7 @@ void main() {
       );
       workflow.setSource(_video('demo'), 10000);
       workflow.updateRange(const VideoCropRange(startMs: 0, endMs: 2000));
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       await workflow.runMerge(context, ops);
       expect(cropCalls.length, 1);
       expect(cropCalls.single.$1, 'demo');
@@ -475,7 +475,7 @@ void main() {
 
       // 再裁一段并取消选中第一段? 两段均选中 → merge
       workflow.updateRange(const VideoCropRange(startMs: 2000, endMs: 5000));
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       expect(workflow.clips.length, 2);
       await workflow.runMerge(context, ops);
       expect(mergeCalls.length, 1);

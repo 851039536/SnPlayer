@@ -8,12 +8,14 @@ import '../../models/video_crop_range.dart';
 import '../../models/video_item.dart';
 import '../../models/video_tool_options.dart';
 import '../../theme/app_font_size.dart';
+import '../../theme/app_radius.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 import 'trim_range_bar.dart';
 import 'trim_range_editor.dart';
 import 'trim_toolbar.dart';
 import 'video_preview_dock.dart';
+import 'video_tool_panel_card.dart';
 
 /// 未选择视频时的空态编辑区
 class VideoToolsEmptySourceCard extends StatelessWidget {
@@ -36,25 +38,13 @@ class VideoToolsEmptySourceCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.spacing4),
-      decoration: BoxDecoration(
-        border: Border.all(color: colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(AppSpacing.spacing2),
-        color: colorScheme.surface,
-      ),
+    return VideoToolPanelCard(
+      title: '当前未选择视频',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '当前未选择视频',
-            style: textTheme.titleSmall?.copyWith(fontSize: AppFontSize.compact),
-          ),
-          const SizedBox(height: AppSpacing.spacing1),
-          Text(
-            clipCount > 0
-                ? '添加一个视频即可继续裁剪；下方片段列表会保留。'
-                : '添加一个视频，在时间轴上拖出要保留的范围。',
+            clipCount > 0 ? '添加一个视频即可继续裁剪；下方片段列表会保留。' : '添加一个视频，在时间轴上拖出要保留的范围。',
             style: textTheme.bodySmall?.copyWith(
               color: colorScheme.onSurfaceVariant,
               fontSize: AppFontSize.xs,
@@ -110,6 +100,9 @@ class VideoToolsTrimPanel extends StatelessWidget {
   final VoidCallback? onRangeCommitted;
   final void Function(bool isStart, String text) onTrimDraftChanged;
   final void Function(bool isStart, String text) onTrimCommitField;
+
+  /// 输入框提交完成回调（把焦点还给页面根节点以恢复快捷键）
+  final VoidCallback? onTrimFieldCommitted;
   final ValueChanged<bool> onPauseOnScrubChanged;
   final ValueChanged<bool> onFineTrimRowChanged;
   final ValueChanged<bool> onKeyboardShortcutsChanged;
@@ -120,8 +113,8 @@ class VideoToolsTrimPanel extends StatelessWidget {
   final ValueChanged<int> onSeek;
   final VoidCallback onRequestPause;
   final VoidCallback onTogglePlay;
-  final VoidCallback onReplace;
-  final VoidCallback onClear;
+  final VoidCallback? onReplace;
+  final VoidCallback? onClear;
   final VoidCallback onCut;
   final VoidCallback onSelectWhole;
 
@@ -157,6 +150,7 @@ class VideoToolsTrimPanel extends StatelessWidget {
     this.onRangeCommitted,
     required this.onTrimDraftChanged,
     required this.onTrimCommitField,
+    this.onTrimFieldCommitted,
     required this.onPauseOnScrubChanged,
     required this.onFineTrimRowChanged,
     required this.onKeyboardShortcutsChanged,
@@ -167,8 +161,8 @@ class VideoToolsTrimPanel extends StatelessWidget {
     required this.onSeek,
     required this.onRequestPause,
     required this.onTogglePlay,
-    required this.onReplace,
-    required this.onClear,
+    this.onReplace,
+    this.onClear,
     required this.onCut,
     required this.onSelectWhole,
   });
@@ -188,7 +182,7 @@ class VideoToolsTrimPanel extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         border: Border.all(color: colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(AppSpacing.spacing2),
+        borderRadius: BorderRadius.circular(AppRadius.card),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -269,6 +263,7 @@ class VideoToolsTrimPanel extends StatelessWidget {
                   enabled: canEdit,
                   onDraftChanged: onTrimDraftChanged,
                   onCommitField: onTrimCommitField,
+                  onCommitted: onTrimFieldCommitted,
                 ),
                 const SizedBox(height: AppSpacing.spacing2),
                 TrimToolbar(

@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 import '../../utils/remote_path.dart';
-import '../app_icon_tile.dart';
-import '../sheet_handle.dart';
+import '../app_bottom_sheet.dart';
+import '../app_sheet_frame.dart';
 
 /// 选择移动目标文件夹；返回目标目录前缀，取消返回 null。
 class RemoteFolderPicker extends StatefulWidget {
@@ -33,9 +33,8 @@ class RemoteFolderPicker extends StatefulWidget {
     String? excludedPrefix,
   }) {
     final root = normalizeRemotePrefix(rootPrefix);
-    return showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
+    return AppBottomSheet.show<String>(
+      context,
       builder: (_) => RemoteFolderPicker(
         rootPrefix: root,
         initialPrefix: root,
@@ -126,95 +125,72 @@ class _RemoteFolderPickerState extends State<RemoteFolderPicker> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final height = MediaQuery.sizeOf(context).height * 0.7;
-    return SafeArea(
-      child: SizedBox(
-        height: height,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    return AppSheetFrame(
+      title: '移动到',
+      leadingIcon: Icons.drive_file_move_outlined,
+      heightFactor: 0.7,
+      footer: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.sheetHorizontal,
+          AppSpacing.spacing3,
+          AppSpacing.sheetHorizontal,
+          AppSpacing.spacing3,
+        ),
+        child: Row(
           children: [
-            const SheetHandle(
-              topPadding: AppSpacing.spacing2,
-              bottomPadding: AppSpacing.spacing2,
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.sheetHorizontal,
-                vertical: AppSpacing.spacing3,
-              ),
-              child: Row(
-                children: [
-                  AppIconTile(
-                    icon: Icons.drive_file_move_outlined,
-                    color: theme.colorScheme.primary,
-                    size: AppSizes.iconButtonSm,
-                    iconSize: AppSizes.iconSm,
-                  ),
-                  const SizedBox(width: AppSpacing.spacing3),
-                  Text('移动到', style: theme.textTheme.titleMedium),
-                ],
-              ),
-            ),
-            Row(
-              children: [
-                IconButton(
-                  tooltip: '返回上级',
-                  onPressed: _currentPrefix == widget.rootPrefix ? null : _goUp,
-                  icon: const Icon(Icons.arrow_upward_rounded),
+            Expanded(
+              child: OutlinedButton(
+                onPressed: () => Navigator.of(context).pop(),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, AppSizes.playerTouchHeight),
                 ),
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    reverse: true,
-                    padding: const EdgeInsets.only(right: AppSpacing.spacing4),
-                    child: Text(
-                      _currentPrefix.isEmpty ? '存储桶根目录' : '/$_currentPrefix',
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const Divider(height: 1),
-            Expanded(child: _buildBody(theme)),
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.sheetHorizontal,
-                AppSpacing.spacing3,
-                AppSpacing.sheetHorizontal,
-                AppSpacing.spacing3,
+                child: const Text('取消'),
               ),
-              child: Row(
-                children: [
-                  OutlinedButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, AppSizes.playerTouchHeight),
-                    ),
-                    child: const Text('取消'),
-                  ),
-                  const SizedBox(width: AppSpacing.spacing3),
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: _canSelect
-                          ? () => Navigator.of(context).pop(_currentPrefix)
-                          : null,
-                      style: FilledButton.styleFrom(
-                        minimumSize:
-                            const Size.fromHeight(AppSizes.playerTouchHeight),
-                      ),
-                      icon: const Icon(Icons.drive_file_move_rounded),
-                      label: Text(
-                        _currentPrefix == widget.noOpPrefix ? '已在该目录' : '移动到这里',
-                      ),
-                    ),
-                  ),
-                ],
+            ),
+            const SizedBox(width: AppSpacing.spacing3),
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: _canSelect
+                    ? () => Navigator.of(context).pop(_currentPrefix)
+                    : null,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, AppSizes.playerTouchHeight),
+                ),
+                icon: const Icon(Icons.drive_file_move_rounded),
+                label: Text(
+                  _currentPrefix == widget.noOpPrefix ? '已在该目录' : '移动到这里',
+                ),
               ),
             ),
           ],
         ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              IconButton(
+                tooltip: '返回上级',
+                onPressed: _currentPrefix == widget.rootPrefix ? null : _goUp,
+                icon: const Icon(Icons.arrow_upward_rounded),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  reverse: true,
+                  padding: const EdgeInsets.only(right: AppSpacing.spacing4),
+                  child: Text(
+                    _currentPrefix.isEmpty ? '存储桶根目录' : '/$_currentPrefix',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const Divider(height: 1),
+          Expanded(child: _buildBody(theme)),
+        ],
       ),
     );
   }

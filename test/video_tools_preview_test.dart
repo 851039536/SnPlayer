@@ -359,6 +359,29 @@ void main() {
     expect(readyCalls, 0);
   });
 
+  test('clear/dispose 立即取消在途 open 会话，不等待初始化门控', () async {
+    final c1 = FakeVideoPlayerController()
+      ..initializeGate = Completer<void>();
+    final p1 = _FakeProxy();
+    final preview = _buildPreview(controllers: [c1], proxies: [p1]);
+    addTearDown(() {
+      try {
+        preview.dispose();
+      } catch (_) {}
+    });
+    final open = preview.open(_video('v1'));
+    await _waitUntil(() => c1.initializeCalls == 1);
+    preview.clear();
+    await _waitUntil(
+      () => c1.disposeCalls == 1 && p1.stopped,
+      reason: 'clear 后立即释放在途会话资源（不依赖 open 完成）',
+    );
+    c1.initializeGate!.complete();
+    await open;
+    expect(preview.hasSource, isFalse);
+    expect(preview.loading, isFalse);
+  });
+
   test('ToolPreviewSession：控制器 dispose 抛异常时 finally 仍释放播放源与缓存租约', () async {
     const cachePath = '/cache/play_v1.mp4';
     final controller = FakeVideoPlayerController()

@@ -36,11 +36,11 @@ void main() {
       expect(workflow.canCut, isTrue);
     });
 
-    test('裁切到列表追加片段并自动把起点推进到上次终点', () {
+    test('裁切到列表追加片段并自动把起点推进到上次终点', () async {
       final workflow = VideoToolsWorkflow();
       workflow.setSource(_video('a'), 10000);
       workflow.updateRange(const VideoCropRange(startMs: 1000, endMs: 4000));
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       expect(workflow.clips.length, 1);
       expect(workflow.clips.first.startMs, 1000);
       expect(workflow.clips.first.endMs, 4000);
@@ -50,7 +50,7 @@ void main() {
       expect(workflow.trimNotice, contains('已加入第 1 段'));
       expect(workflow.trimNotice, contains('下一段起点'));
 
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       expect(workflow.clips.length, 2);
       expect(workflow.clips.last.startMs, 4000);
       expect(workflow.clips.last.endMs, 10000);
@@ -58,21 +58,21 @@ void main() {
       expect(workflow.canCut, isFalse);
     });
 
-    test('相同范围未改动不可重复加入，改动或删除后可再次加入', () {
+    test('相同范围未改动不可重复加入，改动或删除后可再次加入', () async {
       final workflow = VideoToolsWorkflow();
       workflow.setSource(_video('a'), 10000);
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       expect(workflow.clips.length, 1);
       expect(workflow.canCut, isFalse);
       expect(workflow.cutDisabledReason, contains('已经加入列表'));
 
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       expect(workflow.clips.length, 1);
       expect(workflow.trimError, contains('未重复加入'));
 
       workflow.updateRange(const VideoCropRange(startMs: 0, endMs: 8000));
       expect(workflow.canCut, isTrue);
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       expect(workflow.clips.length, 2);
 
       workflow.removeClip(workflow.clips.length - 1);
@@ -85,28 +85,28 @@ void main() {
       expect(workflow.canCut, isTrue);
     });
 
-    test('加入 A 后再加入 B，拖回 A 仍按列表内容判重', () {
+    test('加入 A 后再加入 B，拖回 A 仍按列表内容判重', () async {
       final workflow = VideoToolsWorkflow();
       workflow.setSource(_video('a'), 10000);
       workflow.updateRange(const VideoCropRange(startMs: 0, endMs: 3000));
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       workflow.updateRange(const VideoCropRange(startMs: 3000, endMs: 6000));
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       expect(workflow.clips.length, 2);
       workflow.updateRange(const VideoCropRange(startMs: 0, endMs: 3000));
       expect(workflow.canCut, isFalse);
       expect(workflow.cutDisabledReason, contains('已经加入列表'));
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       expect(workflow.clips.length, 2);
     });
 
-    test('片段可勾选、上下移动与删除', () {
+    test('片段可勾选、上下移动与删除', () async {
       final workflow = VideoToolsWorkflow();
       workflow.setSource(_video('a'), 10000);
       workflow.updateRange(const VideoCropRange(startMs: 0, endMs: 3000));
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       workflow.updateRange(const VideoCropRange(startMs: 3000, endMs: 6000));
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       expect(workflow.selectedClipCount, 2);
 
       workflow.toggleClip(0);
@@ -122,10 +122,10 @@ void main() {
       expect(workflow.clips.first.startMs, 0);
     });
 
-    test('清空当前视频保留片段列表', () {
+    test('清空当前视频保留片段列表', () async {
       final workflow = VideoToolsWorkflow();
       workflow.setSource(_video('a'), 10000);
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       workflow.clearTrimSource();
       expect(workflow.trimSource, isNull);
       expect(workflow.clips.length, 1);
@@ -234,6 +234,82 @@ void main() {
       await failed.snapTrimStartToKeyframe();
       expect(failed.trimStartMs, 1500);
       expect(failed.trimNotice, isEmpty);
+      expect(failed.keyframeUnknownNotice, isNotNull);
+      // 起点回到片头后无需吸附，陈旧「无法确认关键帧」提示必须清除
+      failed.selectWhole();
+      await Future<void>.delayed(Duration.zero);
+      expect(failed.keyframeUnknownNotice, isNull);
+    });
+
+    test('裁切推进后起点吸附回退：提示重叠，显示值与入列表值一致', () async {
+      final workflow = VideoToolsWorkflow(
+        snapKeyframe: (video, startMs) async => 3000,
+      );
+      addTearDown(workflow.dispose);
+      workflow.setSource(_video('a'), 10000);
+      workflow.updateRange(const VideoCropRange(startMs: 1000, endMs: 4000));
+      await workflow.cutToMergeList();
+      expect(workflow.clips.length, 1);
+      // 推进到 [4000, 10000] 后自动吸附回退到关键帧 3000
+      await Future<void>.delayed(Duration.zero);
+      expect(workflow.trimStartMs, 3000);
+      expect(workflow.trimNotice, contains('重叠'));
+      expect(workflow.trimNotice, contains('精确模式'));
+
+      // 再裁一段：入列表的起点就是界面显示的起点
+      await workflow.cutToMergeList();
+      expect(workflow.clips.length, 2);
+      expect(workflow.clips.last.startMs, 3000);
+      expect(workflow.clips.last.startMs, lessThan(workflow.clips.first.endMs));
+    });
+
+    test('吸附在途时点裁切：等待吸附结果后按吸附值入列表', () async {
+      final gate = Completer<int?>();
+      final workflow = VideoToolsWorkflow(
+        snapKeyframe: (video, startMs) => gate.future,
+      );
+      addTearDown(workflow.dispose);
+      workflow.setSource(_video('a'), 10000);
+      workflow.updateRange(const VideoCropRange(startMs: 1500, endMs: 5000));
+      final pendingSnap = workflow.snapTrimStartToKeyframe();
+      final cut = workflow.cutToMergeList();
+      expect(workflow.canCut, isFalse, reason: '等待吸附期间不可重复触发裁切');
+      expect(workflow.clips, isEmpty, reason: '不得按未吸附的起点先行入列表');
+
+      gate.complete(1200);
+      await pendingSnap;
+      await cut;
+      expect(workflow.clips.length, 1);
+      expect(workflow.clips.first.startMs, 1200);
+      expect(workflow.clips.first.endMs, 5000);
+    });
+
+    test('区间不足 100ms 不可裁切，也不加入列表', () async {
+      final workflow = VideoToolsWorkflow();
+      addTearDown(workflow.dispose);
+      workflow.setSource(_video('a'), 10000);
+      workflow.updateRange(const VideoCropRange(startMs: 1000, endMs: 1050));
+      expect(workflow.canCut, isFalse);
+      expect(workflow.cutDisabledReason, contains('有效的片段范围'));
+      await workflow.cutToMergeList();
+      expect(workflow.clips, isEmpty);
+      expect(workflow.trimError, contains('有效的片段范围'));
+    });
+
+    test('加入第 64 段后达到上限：不再推进选区，提示上限', () async {
+      final workflow = VideoToolsWorkflow();
+      addTearDown(workflow.dispose);
+      workflow.setTrimMode(VideoTrimMode.precise);
+      workflow.setSource(_video('a'), 10000);
+      for (var i = 0; i < VideoToolsConfig.mergeMaxClips; i++) {
+        workflow.updateRange(VideoCropRange(startMs: i * 100, endMs: i * 100 + 100));
+        await workflow.cutToMergeList();
+      }
+      expect(workflow.clips.length, VideoToolsConfig.mergeMaxClips);
+      expect(workflow.canCut, isFalse);
+      expect(workflow.trimStartMs, (VideoToolsConfig.mergeMaxClips - 1) * 100,
+          reason: '达到上限后不再推进到下一段');
+      expect(workflow.trimNotice, contains('上限'));
     });
 
     testWidgets('runMerge 传入当前模式；快速模式不再自动回退重编码（提示保持已生成）',
@@ -280,7 +356,7 @@ void main() {
       addTearDown(workflow.dispose);
       workflow.setSource(_video('a'), 10000);
       workflow.updateRange(const VideoCropRange(startMs: 1000, endMs: 4000));
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       await workflow.runMerge(context, ops);
       expect(ops.cropMode, VideoTrimMode.fast);
       expect(notices.last, '已生成「demo_裁剪.mp4」');

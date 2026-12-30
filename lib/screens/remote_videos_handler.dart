@@ -53,44 +53,36 @@ class RemoteVideosHandler {
     if (!entry.isVideo || entry.header == null) {
       return;
     }
-    var current = entry;
-    if (current.nameLocked) {
-      final unlocked = await VideoDialogs.showPasswordDialog(
-        context,
-        onSubmit: (password) => provider.unlock(current, password),
-      );
-      if (unlocked != true || !context.mounted) {
-        return;
-      }
-      current = provider.entryForKey(entry.key) ?? current;
-    }
     final service = provider.videoService;
-    EncryptedFileInfo info;
-    try {
-      info = service.playbackInfo(current);
-    } on V3PasswordRequiredException {
-      if (!context.mounted) {
-        return;
-      }
-      final unlocked = await VideoDialogs.showPasswordDialog(
-        context,
-        onSubmit: (password) => provider.unlock(current, password),
-      );
-      if (unlocked != true || !context.mounted) {
-        return;
-      }
-      current = provider.entryForKey(entry.key) ?? current;
+    var current = entry;
+    EncryptedFileInfo? info;
+    for (var attempt = 0; attempt < 2; attempt++) {
       try {
         info = service.playbackInfo(current);
+        break;
+      } on V3PasswordRequiredException {
+        if (!context.mounted) {
+          return;
+        }
+        final unlocked = await VideoDialogs.showPasswordDialog(
+          context,
+          onSubmit: (password) => provider.unlock(current, password),
+        );
+        if (unlocked != true || !context.mounted) {
+          return;
+        }
+        current = provider.entryForKey(entry.key) ?? current;
       } catch (e) {
         if (context.mounted) {
           AppSnackBar.showError(context, '无法播放：$e');
         }
         return;
       }
-    } catch (e) {
+    }
+    final playbackInfo = info;
+    if (playbackInfo == null) {
       if (context.mounted) {
-        AppSnackBar.showError(context, '无法播放：$e');
+        AppSnackBar.showError(context, '无法播放：需要密码解锁');
       }
       return;
     }
@@ -106,9 +98,7 @@ class RemoteVideosHandler {
     }
     final active = provider.activeConnection;
     if (active == null) {
-      if (context.mounted) {
-        AppSnackBar.showError(context, '无法播放：当前没有可用的云空间连接');
-      }
+      AppSnackBar.showError(context, '无法播放：当前没有可用的云空间连接');
       return;
     }
     // 播放会话持有独立客户端快照，避免后续自动切换端点关闭正在使用的连接。
@@ -117,7 +107,7 @@ class RemoteVideosHandler {
     final sessionContext = RemotePlaybackSessionContext(
       service: playbackService,
       entry: current,
-      info: info,
+      info: playbackInfo,
       onDispose: playbackClient.close,
     );
     final bucket = provider.connection?.bucket.trim() ?? '';
@@ -130,16 +120,19 @@ class RemoteVideosHandler {
             encPath: '',
             cacheKey: PlaybackCacheKey(
               videoId: 'remote:$bucket/${current.key}',
-              mediaExtension: info.mediaExtension,
+              mediaExtension: playbackInfo.mediaExtension,
             ),
             title: current.displayName,
             sessionContext: sessionContext,
           ),
         ),
       );
+    } catch (e) {
+      // 路由入栈失败时没有会话负责释放客户端，这里兜底关闭（幂等）。
+      playbackClient.close();
+      rethrow;
     } finally {
       provider.setActivePlaybackKey(null);
-      playbackClient.close();
     }
   }
 }

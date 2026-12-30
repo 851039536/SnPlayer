@@ -8,6 +8,7 @@ import 'package:video_player/video_player.dart';
 import '../../models/video_item.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_font_size.dart';
+import '../../theme/app_radius.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 import '../../utils/percent.dart';
@@ -33,7 +34,8 @@ class VideoPreviewStage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final screenSize = MediaQuery.sizeOf(context);
-    final height = math.min(screenSize.width * 9 / 16, screenSize.height * 0.38);
+    final height =
+        math.min(screenSize.width * 9 / 16, screenSize.height * 0.38);
     final Widget child;
     final currentError = error;
     if (loading) {
@@ -142,8 +144,8 @@ class PreviewPlayerBar extends StatelessWidget {
   final VoidCallback onSeekStart;
   final VoidCallback onTogglePlay;
   final VoidCallback onSeekEnd;
-  final VoidCallback onReplace;
-  final VoidCallback onClear;
+  final VoidCallback? onReplace;
+  final VoidCallback? onClear;
 
   const PreviewPlayerBar({
     super.key,
@@ -306,7 +308,7 @@ class PreviewPlayerBar extends StatelessWidget {
   Widget _textButton({
     required IconData icon,
     required String label,
-    required VoidCallback onPressed,
+    required VoidCallback? onPressed,
     Color color = AppColors.playerOnSurface,
   }) {
     return TextButton.icon(
@@ -354,7 +356,7 @@ class CollapsedPreviewBar extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.canvasSubtle,
         border: Border.all(color: colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(AppSpacing.spacing2),
+        borderRadius: BorderRadius.circular(AppRadius.card),
       ),
       child: Row(
         children: [

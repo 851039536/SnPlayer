@@ -16,11 +16,14 @@ class AppSnackBar {
     Duration? duration,
     SnackBarAction? action,
   }) {
+    // 页面已销毁时静默跳过（所有提示统一守卫，避免调用方各自重复判断）
+    if (!context.mounted) {
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
-        backgroundColor:
-            isError ? Theme.of(context).colorScheme.error : null,
+        backgroundColor: isError ? Theme.of(context).colorScheme.error : null,
         duration: duration ?? const Duration(milliseconds: 4000),
         action: action,
       ),
@@ -29,9 +32,6 @@ class AppSnackBar {
 
   /// 错误提示（页面已销毁时静默跳过）
   static void showError(BuildContext context, String message) {
-    if (!context.mounted) {
-      return;
-    }
     show(context, message, isError: true);
   }
 }

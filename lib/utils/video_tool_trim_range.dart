@@ -20,7 +20,11 @@ TrimSecondsParseResult parseTrimSecondsText(String raw) {
   if (seconds == null || seconds.isNaN || seconds.isInfinite || seconds < 0) {
     return const TrimSecondsParseResult(error: '请输入有效的秒数。');
   }
-  return TrimSecondsParseResult(valueMs: (seconds * 1000).round());
+  final ms = seconds * 1000;
+  if (!ms.isFinite) {
+    return const TrimSecondsParseResult(error: '请输入有效的秒数。');
+  }
+  return TrimSecondsParseResult(valueMs: ms.round());
 }
 
 /// 最短选区时长：短片退化为整片时长

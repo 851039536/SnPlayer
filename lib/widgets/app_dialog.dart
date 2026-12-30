@@ -1,4 +1,4 @@
-// lib/widgets/app_dialog.dart — 统一对话框（确认框/文本输入框：标题、按钮区、错误提示与危险操作样式）
+// lib/widgets/app_dialog.dart — 统一对话框（通用外壳/确认框/文本输入框/消息提示：图标标题、按钮区与危险样式）
 
 import 'package:flutter/material.dart';
 
@@ -8,8 +8,8 @@ import 'app_icon_tile.dart';
 
 /// 统一对话框
 ///
-/// 圆角、表面色、标题与正文样式由 [ThemeData.dialogTheme] 提供；这里只
-/// 统一按钮区：左「取消」右「确认」，危险操作使用 error 色填充按钮。
+/// 圆角、表面色、标题与正文样式由 [ThemeData.dialogTheme] 提供；这里统一
+/// 图标标题行与按钮区：左「取消」右「确认」，危险操作使用 error 色填充按钮。
 class AppDialog {
   AppDialog._();
 
@@ -18,6 +18,39 @@ class AppDialog {
     return FilledButton.styleFrom(
       backgroundColor: colorScheme.error,
       foregroundColor: colorScheme.onError,
+    );
+  }
+
+  /// 构建统一样式对话框（图标底板标题 + 内容 + 操作按钮）
+  ///
+  /// 供需要持有自身 State 的对话框（表单、改色、配置等）复用外壳，
+  /// 避免各自拼标题行与按钮区导致风格不一致。
+  static AlertDialog build(
+    BuildContext context, {
+    required String title,
+    IconData? icon,
+    bool destructive = false,
+    required Widget content,
+    List<Widget> actions = const <Widget>[],
+  }) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: icon == null
+          ? Text(title)
+          : Row(
+              children: [
+                AppIconTile(
+                  icon: icon,
+                  color: destructive ? colorScheme.error : colorScheme.primary,
+                  size: AppSizes.iconButtonSm,
+                  iconSize: AppSizes.iconSm,
+                ),
+                const SizedBox(width: AppSpacing.spacing3),
+                Expanded(child: Text(title)),
+              ],
+            ),
+      content: content,
+      actions: actions.isEmpty ? null : actions,
     );
   }
 
@@ -73,30 +106,12 @@ class AppDialog {
       context: context,
       builder: (ctx) {
         final colorScheme = Theme.of(ctx).colorScheme;
-        return AlertDialog(
-          title: icon == null
-              ? Text(title)
-              : Row(
-                  children: [
-                    AppIconTile(
-                      icon: icon,
-                      color: destructive
-                          ? colorScheme.error
-                          : colorScheme.primary,
-                      size: AppSizes.iconButtonSm,
-                      iconSize: AppSizes.iconSm,
-                    ),
-                    const SizedBox(width: AppSpacing.spacing3),
-                    Expanded(child: Text(title)),
-                  ],
-                ),
-          content: Text(
-            message,
-            style: TextStyle(
-              color: colorScheme.onSurfaceVariant,
-              height: 1.5,
-            ),
-          ),
+        return build(
+          ctx,
+          title: title,
+          icon: icon,
+          destructive: destructive,
+          content: Text(message),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -110,6 +125,33 @@ class AppDialog {
           ],
         );
       },
+    );
+  }
+
+  /// 单按钮消息提示（错误/结果等）
+  static Future<void> showMessage(
+    BuildContext context, {
+    required String title,
+    required String message,
+    IconData? icon,
+    bool destructive = false,
+    String confirmText = '知道了',
+  }) {
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => build(
+        ctx,
+        title: title,
+        icon: icon,
+        destructive: destructive,
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(confirmText),
+          ),
+        ],
+      ),
     );
   }
 }

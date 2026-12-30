@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/remote_video.dart';
 import '../../utils/file_utils.dart';
+import '../app_menu_item.dart';
 
 enum _EntryAction { move, delete }
 
@@ -124,19 +125,18 @@ class RemoteEntryTile extends StatelessWidget {
         if (canMove)
           const PopupMenuItem<_EntryAction>(
             value: _EntryAction.move,
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(Icons.drive_file_move_outline),
-              title: Text('移动到…'),
+            child: AppMenuItem(
+              icon: Icons.drive_file_move_outline,
+              label: '移动到…',
             ),
           ),
         if (canDelete)
           const PopupMenuItem<_EntryAction>(
             value: _EntryAction.delete,
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(Icons.delete_outline_rounded),
-              title: Text('删除'),
+            child: AppMenuItem(
+              icon: Icons.delete_outline_rounded,
+              label: '删除',
+              destructive: true,
             ),
           ),
       ],

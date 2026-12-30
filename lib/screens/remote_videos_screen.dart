@@ -6,8 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/remote_videos_provider.dart';
+import '../theme/app_radius.dart';
+import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 import '../widgets/remote/remote_entry_tile.dart';
+import '../widgets/status_view.dart';
 import 'remote_object_handler.dart';
 import 'remote_transfer_handler.dart';
 import 'remote_videos_handler.dart';
@@ -131,23 +134,25 @@ class _RemoteVideosViewState extends State<_RemoteVideosView>
       return const Center(child: CircularProgressIndicator());
     }
     if (provider.loadError != null && entries.isEmpty) {
-      return _MessageView(
+      return StatusView(
         icon: Icons.cloud_off_rounded,
         title: '无法加载云空间目录',
         message: provider.loadError!,
-        actionLabel: '重试',
-        onAction: () {
-          if (provider.activeConnection == null ||
-              provider.endpointError != null) {
-            unawaited(provider.recheckEndpoint(force: true));
-          } else {
-            unawaited(provider.loadDirectory());
-          }
-        },
+        action: FilledButton(
+          onPressed: () {
+            if (provider.activeConnection == null ||
+                provider.endpointError != null) {
+              unawaited(provider.recheckEndpoint(force: true));
+            } else {
+              unawaited(provider.loadDirectory());
+            }
+          },
+          child: const Text('重试'),
+        ),
       );
     }
     if (entries.isEmpty && !provider.loading) {
-      return const _MessageView(
+      return const StatusView(
         icon: Icons.folder_open_rounded,
         title: '当前目录暂无文件',
         message: '可点击右上角「上传」把本地加密视频传到此目录',
@@ -281,24 +286,28 @@ class _EndpointBadge extends StatelessWidget {
     return Tooltip(
       message: tooltip.toString(),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.spacing3,
+          vertical: AppSpacing.spacing1,
+        ),
         decoration: BoxDecoration(
           border: Border.all(color: color.withValues(alpha: 0.4)),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (checking)
               SizedBox(
-                width: 10,
-                height: 10,
+                width: AppSizes.badgeIndicator,
+                height: AppSizes.badgeIndicator,
                 child:
                     CircularProgressIndicator(strokeWidth: 1.5, color: color),
               )
             else
-              Icon(Icons.circle, size: 8, color: color),
-            const SizedBox(width: 6),
+              Icon(Icons.circle,
+                  size: AppSizes.badgeIndicator - 2, color: color),
+            const SizedBox(width: AppSpacing.spacing2),
             Text(
               label,
               style: theme.textTheme.bodySmall?.copyWith(color: color),
@@ -317,57 +326,14 @@ class _ConfigGuide extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _MessageView(
+    return StatusView(
       icon: Icons.cloud_off_rounded,
       title: '尚未配置云空间',
       message: provider.connectionError ??
           '配置 S3 兼容服务（AWS S3 / MinIO 等）后，可在线播放云端加密视频、上传、下载、移动和删除。',
-      actionLabel: '配置 S3',
-      onAction: () => RemoteVideosHandler.openConfig(context, provider),
-    );
-  }
-}
-
-class _MessageView extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String message;
-  final String? actionLabel;
-  final VoidCallback? onAction;
-
-  const _MessageView({
-    required this.icon,
-    required this.title,
-    required this.message,
-    this.actionLabel,
-    this.onAction,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.spacing6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 48, color: theme.colorScheme.onSurfaceVariant),
-            const SizedBox(height: AppSpacing.spacing4),
-            Text(title, style: theme.textTheme.titleMedium),
-            const SizedBox(height: AppSpacing.spacing2),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-            ),
-            if (actionLabel != null && onAction != null) ...[
-              const SizedBox(height: AppSpacing.spacing4),
-              FilledButton(onPressed: onAction, child: Text(actionLabel!)),
-            ],
-          ],
-        ),
+      action: FilledButton(
+        onPressed: () => RemoteVideosHandler.openConfig(context, provider),
+        child: const Text('配置 S3'),
       ),
     );
   }

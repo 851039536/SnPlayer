@@ -47,18 +47,12 @@ class VideoToolUi {
     final message = error is VideoToolException
         ? error.message
         : VideoToolErrorMapper.messageFor(VideoToolErrorMapper.unknown);
-    return showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('处理失败'),
-        content: Text(message),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('知道了'),
-          ),
-        ],
-      ),
+    return AppDialog.showMessage(
+      context,
+      title: '处理失败',
+      message: message,
+      icon: Icons.error_outline_rounded,
+      destructive: true,
     );
   }
 
@@ -116,7 +110,8 @@ class VideoToolUi {
       }
       final bool requires;
       try {
-        requires = await VideoToolPasswordService.requiresPassword(video.encPath);
+        requires =
+            await VideoToolPasswordService.requiresPassword(video.encPath);
       } catch (e) {
         throw VideoToolException(
           VideoToolErrorMapper.ioError,

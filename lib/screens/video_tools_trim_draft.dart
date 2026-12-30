@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import '../config/video_tools.dart';
 import '../models/video_crop_range.dart';
 import '../models/video_item.dart';
-import '../utils/video_tool_time.dart';
 import '../utils/video_tool_trim_range.dart';
 
 /// 起止输入框的草稿文本
@@ -75,19 +74,19 @@ TrimFieldCommitResult validateTrimFieldCommit({
   required int endMs,
   required int durationMs,
 }) {
+  if (valueMs > durationMs) {
+    return TrimFieldCommitResult(
+      startMs: startMs,
+      endMs: endMs,
+      error: '时间不能超过原视频时长。',
+    );
+  }
   if (isStart) {
     if (valueMs >= endMs) {
       return TrimFieldCommitResult(
         startMs: startMs,
         endMs: endMs,
         error: '开始时间必须早于结束时间。',
-      );
-    }
-    if (valueMs > durationMs) {
-      return TrimFieldCommitResult(
-        startMs: startMs,
-        endMs: endMs,
-        error: '时间不能超过原视频时长。',
       );
     }
     return TrimFieldCommitResult(
@@ -100,13 +99,6 @@ TrimFieldCommitResult validateTrimFieldCommit({
       startMs: startMs,
       endMs: endMs,
       error: '结束时间必须晚于开始时间。',
-    );
-  }
-  if (valueMs > durationMs) {
-    return TrimFieldCommitResult(
-      startMs: startMs,
-      endMs: endMs,
-      error: '时间不能超过原视频时长。',
     );
   }
   return TrimFieldCommitResult(
@@ -259,9 +251,19 @@ class VideoToolTrimController extends ChangeNotifier {
       _rejectInput(parsed.error!, fieldIsStart: isStart);
       return false;
     }
+    final valueMs = parsed.valueMs!;
+    // 解析值与已提交毫秒值相同：不篡改区间（保住毫秒精度），仅归一化显示文本
+    if (valueMs == (isStart ? _startMs : _endMs)) {
+      final formatted = formatTrimSecondsText(valueMs);
+      if (rawText != formatted) {
+        _draft.resetField(isStart, valueMs);
+        notifyListeners();
+      }
+      return true;
+    }
     final result = validateTrimFieldCommit(
       isStart: isStart,
-      valueMs: parsed.valueMs!,
+      valueMs: valueMs,
       startMs: _startMs,
       endMs: _endMs,
       durationMs: _durationMs,
@@ -349,40 +351,42 @@ class VideoToolTrimController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void snapStart(int positionMs) {
+  bool snapStart(int positionMs) {
     if (_source == null || !flushDraft()) {
-      return;
+      return false;
     }
     _startMs = trimStartAtPlayhead(positionMs, _endMs, _durationMs);
     _notice = '';
     _error = null;
     _draft.sync(_startMs, _endMs);
     notifyListeners();
+    return true;
   }
 
-  /// 应用快速模式起点关键帧吸附（终点不变；已有提示不覆盖）
-  void applyKeyframeSnap(int snappedStartMs) {
+  /// 应用快速模式起点关键帧吸附（终点不变；提示由调用方按吸附结果给出）
+  void applyKeyframeSnap(int snappedStartMs, {required String notice}) {
     if (_source == null || snappedStartMs < 0 || snappedStartMs >= _endMs) {
       return;
     }
-    _startMs = snappedStartMs;
-    _error = null;
-    if (_notice.isEmpty) {
-      _notice = '起点已吸附到关键帧 ${formatVideoToolTime(snappedStartMs)}。';
+    if (_endMs - snappedStartMs < trimMinimumGapMs(_durationMs)) {
+      return;
     }
+    _startMs = snappedStartMs;
+    _notice = notice;
     _draft.sync(_startMs, _endMs);
     notifyListeners();
   }
 
-  void snapEnd(int positionMs) {
+  bool snapEnd(int positionMs) {
     if (_source == null || !flushDraft()) {
-      return;
+      return false;
     }
     _endMs = trimEndAtPlayhead(positionMs, _startMs, _durationMs);
     _notice = '';
     _error = null;
     _draft.sync(_startMs, _endMs);
     notifyListeners();
+    return true;
   }
 
   /// 裁切加入列表后推进选区并展示提示（[next] 为 null 时保持当前范围）

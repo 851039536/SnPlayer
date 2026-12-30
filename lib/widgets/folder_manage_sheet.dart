@@ -10,6 +10,7 @@ import '../theme/app_spacing.dart';
 import '../utils/color_utils.dart';
 import 'app_bottom_sheet.dart';
 import 'app_icon_tile.dart';
+import 'app_menu_item.dart';
 import 'app_snack_bar.dart';
 import 'folder_edit_dialogs.dart';
 
@@ -21,7 +22,8 @@ class FolderManageSheet extends StatefulWidget {
 
   /// 物理目录名 → 视频数量（由调用方聚合，避免弹窗层感知视频列表）
   final Map<String, int> videoCounts;
-  final Future<VideoFolder?> Function(String displayName, String color) onCreate;
+  final Future<VideoFolder?> Function(String displayName, String color)
+      onCreate;
   final Future<bool> Function(String folderName, String newName) onRename;
   final Future<bool> Function(String folderName, String color) onRecolor;
   final Future<DeleteFolderResult> Function(String folderName) onDelete;
@@ -111,11 +113,12 @@ class _FolderManageSheetState extends State<FolderManageSheet> {
     return ListView.separated(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sheetHorizontal),
+      padding:
+          const EdgeInsets.symmetric(horizontal: AppSpacing.sheetHorizontal),
       itemCount: _folders.length,
-      separatorBuilder: (_, __) =>
-          const SizedBox(height: AppSpacing.spacing3),
-      itemBuilder: (context, index) => _buildFolderRow(context, _folders[index]),
+      separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.spacing3),
+      itemBuilder: (context, index) =>
+          _buildFolderRow(context, _folders[index]),
     );
   }
 
@@ -137,10 +140,11 @@ class _FolderManageSheetState extends State<FolderManageSheet> {
           alpha: 0.2,
         ),
         title: Text(folder.displayName),
-        subtitle: Text('${_countOf(folder)} 个视频',
+        subtitle: Text(
+          '${_countOf(folder)} 个视频',
           style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: colorScheme.onSurfaceVariant,
-          ),
+                color: colorScheme.onSurfaceVariant,
+              ),
         ),
         trailing: PopupMenuButton<String>(
           onSelected: (action) {
@@ -156,15 +160,28 @@ class _FolderManageSheetState extends State<FolderManageSheet> {
                 break;
             }
           },
-          itemBuilder: (_) => [
-            const PopupMenuItem(value: 'rename', child: Text('重命名')),
-            const PopupMenuItem(value: 'color', child: Text('修改颜色')),
+          itemBuilder: (_) => const [
+            PopupMenuItem(
+              value: 'rename',
+              child: AppMenuItem(
+                icon: Icons.edit_rounded,
+                label: '重命名',
+              ),
+            ),
+            PopupMenuItem(
+              value: 'color',
+              child: AppMenuItem(
+                icon: Icons.color_lens_outlined,
+                label: '修改颜色',
+              ),
+            ),
             PopupMenuItem(
               value: 'delete',
-              child: Text('删除',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Theme.of(context).colorScheme.error,
-                    )),
+              child: AppMenuItem(
+                icon: Icons.delete_outline_rounded,
+                label: '删除',
+                destructive: true,
+              ),
             ),
           ],
         ),
@@ -175,9 +192,9 @@ class _FolderManageSheetState extends State<FolderManageSheet> {
   Future<void> _showCreateDialog(BuildContext context) async {
     final created = await FolderEditDialogs.showCreate(
       context,
-      isDuplicate: (name, {excludeName}) =>
-          VideoFolder.hasDuplicateDisplayName(_folders, name,
-              excludeName: excludeName),
+      isDuplicate: (name, {excludeName}) => VideoFolder.hasDuplicateDisplayName(
+          _folders, name,
+          excludeName: excludeName),
       onCreate: widget.onCreate,
     );
     if (!mounted || created == null) {
@@ -193,9 +210,9 @@ class _FolderManageSheetState extends State<FolderManageSheet> {
     final newName = await FolderEditDialogs.showRename(
       context,
       folder,
-      isDuplicate: (name, {excludeName}) =>
-          VideoFolder.hasDuplicateDisplayName(_folders, name,
-              excludeName: excludeName),
+      isDuplicate: (name, {excludeName}) => VideoFolder.hasDuplicateDisplayName(
+          _folders, name,
+          excludeName: excludeName),
       onRename: widget.onRename,
     );
     if (!mounted || newName == null) {

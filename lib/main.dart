@@ -27,7 +27,12 @@ class SnPlayerApp extends StatelessWidget {
         title: 'SnPlayer',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light,
-        home: const HomeLockGate(child: VideoListScreen()),
+        // 锁屏覆盖在 Navigator 之上：冷启动首次解锁前不构建 Navigator/首页；
+        // 解锁后保留 Navigator 状态，退后台时覆盖当前路由（含播放页/云空间页）。
+        builder: (context, child) => HomeLockGate(
+          child: child ?? const SizedBox.shrink(),
+        ),
+        home: const VideoListScreen(),
       ),
     );
   }

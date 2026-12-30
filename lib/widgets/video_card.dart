@@ -7,7 +7,6 @@ import '../models/video_item.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_font_size.dart';
 import '../theme/app_spacing.dart';
-import '../utils/file_utils.dart';
 import 'processing_badge.dart';
 import 'video_thumbnail.dart';
 
@@ -73,8 +72,7 @@ class VideoCard extends StatelessWidget {
       color: AppColors.textPrimary,
       height: 1.35,
     );
-    final meta =
-        '${video.formattedSize} · ${FileUtils.formatDateTimeMinute(video.encryptedAt)}';
+    final meta = video.sizeAndTimeLabel;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -90,10 +88,10 @@ class VideoCard extends StatelessWidget {
             child: Text.rich(
               TextSpan(
                 children: [
-                  TextSpan(text: video.displayName),
-                  if (video.nameLocked)
+                  TextSpan(text: video.listTitle),
+                  if (video.lockedNameHint != null)
                     TextSpan(
-                      text: '（解锁后显示原名称）',
+                      text: video.lockedNameHint!,
                       style: titleStyle?.copyWith(
                         color: AppColors.textMuted,
                         fontWeight: FontWeight.w400,

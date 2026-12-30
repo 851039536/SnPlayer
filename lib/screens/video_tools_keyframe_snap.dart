@@ -1,4 +1,4 @@
-// lib/screens/video_tools_keyframe_snap.dart — 快速模式起点关键帧吸附协调（世代守卫/探测失败状态）
+// lib/screens/video_tools_keyframe_snap.dart — 快速模式起点关键帧吸附协调（世代守卫/在途等待/探测失败状态）
 
 import 'package:flutter/foundation.dart';
 
@@ -16,9 +16,22 @@ class VideoToolsKeyframeSnap {
   int _epoch = 0;
   bool _disposed = false;
   bool _unknown = false;
+  Future<void>? _inFlight;
+  int? _inFlightStartMs;
+  int? _inFlightEndMs;
 
   /// 最近一次吸附探测是否无法确认关键帧位置
   bool get unknown => _unknown;
+
+  /// 是否有在途吸附探测（裁切入列表前据此决定是否等待）
+  bool get hasInFlight => _inFlight != null;
+
+  /// 是否有针对指定区间的在途吸附（区间已变的陈旧探测无需等待）
+  bool isInFlightFor(int startMs, int endMs) {
+    return _inFlight != null &&
+        _inFlightStartMs == startMs &&
+        _inFlightEndMs == endMs;
+  }
 
   /// 换源时重置（丢弃在途结果并清除未知状态）
   void reset() {
@@ -36,6 +49,15 @@ class VideoToolsKeyframeSnap {
     _epoch++;
   }
 
+  /// 等待在途吸附结束（无在途立即完成）
+  Future<void> settle() {
+    final pending = _inFlight;
+    if (pending == null) {
+      return Future<void>.value();
+    }
+    return pending;
+  }
+
   Future<void> snap({
     required VideoItem source,
     required int requestedStart,
@@ -46,8 +68,43 @@ class VideoToolsKeyframeSnap {
     required void Function(bool unknown) onUnknownChanged,
   }) async {
     if (requestedStart <= 0 || requestedStart >= requestedEnd) {
+      // 起点已到片头/无效：无需吸附，同时清掉陈旧的「无法确认关键帧」提示
+      if (!_disposed) {
+        _setUnknown(false, onUnknownChanged);
+      }
       return;
     }
+    final task = _probeAndApply(
+      source: source,
+      requestedStart: requestedStart,
+      requestedEnd: requestedEnd,
+      stillApplicable: stillApplicable,
+      apply: apply,
+      onUnknownChanged: onUnknownChanged,
+    );
+    _inFlight = task;
+    _inFlightStartMs = requestedStart;
+    _inFlightEndMs = requestedEnd;
+    try {
+      await task;
+    } finally {
+      if (identical(_inFlight, task)) {
+        _inFlight = null;
+        _inFlightStartMs = null;
+        _inFlightEndMs = null;
+      }
+    }
+  }
+
+  Future<void> _probeAndApply({
+    required VideoItem source,
+    required int requestedStart,
+    required int requestedEnd,
+    required bool Function(VideoItem source, int startMs, int endMs)
+        stillApplicable,
+    required void Function(int snappedMs) apply,
+    required void Function(bool unknown) onUnknownChanged,
+  }) async {
     final epoch = ++_epoch;
     int? snapped;
     try {

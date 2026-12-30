@@ -8,6 +8,7 @@ import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 import '../utils/color_utils.dart';
 import 'app_dialog.dart';
+import 'app_pressable.dart';
 
 /// 文件夹编辑相关对话框
 ///
@@ -38,8 +39,11 @@ class FolderEditDialogs {
       extra: (ctx, setDialogState) => Wrap(
         spacing: AppSpacing.spacing3,
         children: presetColors.map((color) {
-          return GestureDetector(
+          return AppPressable(
             onTap: () => setDialogState(() => selectedColor = color),
+            selected: selectedColor == color,
+            semanticLabel: '选择颜色',
+            borderRadius: BorderRadius.circular(AppSizes.colorSwatch / 2),
             child: _Swatch(
               color: color,
               isSelected: selectedColor == color,
@@ -107,32 +111,7 @@ class FolderEditDialogs {
   }) {
     return showDialog<({bool success, String color})>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('修改颜色'),
-        content: Wrap(
-          spacing: AppSpacing.spacing4,
-          runSpacing: AppSpacing.spacing4,
-          children: presetColors.map((color) {
-            final isSelected = folder.color == color;
-            return GestureDetector(
-              onTap: () async {
-                final ok = await onRecolor(folder.name, color);
-                if (!ctx.mounted) {
-                  return;
-                }
-                Navigator.pop(ctx, (success: ok, color: color));
-              },
-              child: _Swatch(
-                color: color,
-                isSelected: isSelected,
-                size: AppSizes.iconButtonMd,
-                borderWidth: 3,
-                showCheck: isSelected,
-              ),
-            );
-          }).toList(),
-        ),
-      ),
+      builder: (_) => _ColorPickerDialog(folder: folder, onRecolor: onRecolor),
     );
   }
 
@@ -153,6 +132,81 @@ class FolderEditDialogs {
       return null;
     }
     return onDelete(folder.name);
+  }
+}
+
+/// 文件夹颜色选择对话框（提交中禁用色块，避免连点并发写盘）
+class _ColorPickerDialog extends StatefulWidget {
+  final VideoFolder folder;
+  final Future<bool> Function(String folderName, String color) onRecolor;
+
+  const _ColorPickerDialog({
+    required this.folder,
+    required this.onRecolor,
+  });
+
+  @override
+  State<_ColorPickerDialog> createState() => _ColorPickerDialogState();
+}
+
+class _ColorPickerDialogState extends State<_ColorPickerDialog> {
+  bool _submitting = false;
+
+  Future<void> _select(String color) async {
+    if (_submitting) {
+      return;
+    }
+    setState(() => _submitting = true);
+    final ok = await widget.onRecolor(widget.folder.name, color);
+    if (!mounted) {
+      return;
+    }
+    Navigator.pop(context, (success: ok, color: color));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AppDialog.build(
+      context,
+      title: '修改颜色',
+      icon: Icons.color_lens_outlined,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: AppSpacing.spacing4,
+            runSpacing: AppSpacing.spacing4,
+            children: FolderEditDialogs.presetColors.map((color) {
+              final isSelected = widget.folder.color == color;
+              return AppPressable(
+                onTap: _submitting ? null : () => _select(color),
+                selected: isSelected,
+                semanticLabel: '选择颜色',
+                borderRadius: BorderRadius.circular(AppSizes.iconButtonMd / 2),
+                child: _Swatch(
+                  color: color,
+                  isSelected: isSelected,
+                  size: AppSizes.iconButtonMd,
+                  borderWidth: 3,
+                  showCheck: isSelected,
+                ),
+              );
+            }).toList(),
+          ),
+          if (_submitting) ...[
+            const SizedBox(height: AppSpacing.spacing3),
+            Text(
+              '正在保存…',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }
 

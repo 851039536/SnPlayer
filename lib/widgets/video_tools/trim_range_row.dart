@@ -3,7 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme/app_font_size.dart';
-import '../../theme/app_spacing.dart';
+import '../../theme/app_radius.dart';
 import '../../utils/video_tool_time.dart';
 import '../../utils/video_tool_trim_range.dart';
 
@@ -84,7 +84,7 @@ class TrimTimelineRowView extends StatelessWidget {
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       color: colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(AppSpacing.spacing3),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
                     ),
                   ),
                 ),
@@ -97,7 +97,7 @@ class TrimTimelineRowView extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: colorScheme.onSurface.withValues(alpha: 0.18),
                       borderRadius: const BorderRadius.horizontal(
-                        left: Radius.circular(AppSpacing.spacing3),
+                        left: Radius.circular(AppRadius.md),
                       ),
                     ),
                   ),
@@ -111,7 +111,7 @@ class TrimTimelineRowView extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: colorScheme.onSurface.withValues(alpha: 0.18),
                       borderRadius: const BorderRadius.horizontal(
-                        right: Radius.circular(AppSpacing.spacing3),
+                        right: Radius.circular(AppRadius.md),
                       ),
                     ),
                   ),
@@ -163,7 +163,8 @@ class TrimTimelineRowView extends StatelessWidget {
             height: TrimTimelineMetrics.scaleHeight,
             child: Row(
               children: [
-                Text(formatVideoToolTime(row.startMs), style: _scaleStyle(context)),
+                Text(formatVideoToolTime(row.startMs),
+                    style: _scaleStyle(context)),
                 Expanded(
                   child: Text(
                     rows.length > 1
@@ -174,7 +175,8 @@ class TrimTimelineRowView extends StatelessWidget {
                     style: _scaleStyle(context),
                   ),
                 ),
-                Text(formatVideoToolTime(row.endMs), style: _scaleStyle(context)),
+                Text(formatVideoToolTime(row.endMs),
+                    style: _scaleStyle(context)),
               ],
             ),
           ),
@@ -212,8 +214,8 @@ class TrimTimelineRowView extends StatelessWidget {
         decoration: BoxDecoration(
           color: color,
           borderRadius: BorderRadius.horizontal(
-            left: Radius.circular(isStart ? 3 : 0),
-            right: Radius.circular(isStart ? 0 : 3),
+            left: Radius.circular(isStart ? AppRadius.sm : 0),
+            right: Radius.circular(isStart ? 0 : AppRadius.sm),
           ),
           boxShadow: active
               ? [

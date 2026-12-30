@@ -25,6 +25,9 @@ class CompressOptionsPanel extends StatefulWidget {
   final bool bitrateTouched;
   final VoidCallback? onBitrateTouched;
 
+  /// 任务运行中禁用参数修改（实际执行使用开始时快照，避免界面与执行不一致）
+  final bool enabled;
+
   const CompressOptionsPanel({
     super.key,
     required this.options,
@@ -34,6 +37,7 @@ class CompressOptionsPanel extends StatefulWidget {
     this.sourceHeight,
     this.bitrateTouched = false,
     this.onBitrateTouched,
+    this.enabled = true,
   });
 
   @override
@@ -82,15 +86,17 @@ class _CompressOptionsPanelState extends State<CompressOptionsPanel> {
             return ChoiceChip(
               label: Text(resolution.label),
               selected: options.resolution == resolution,
-              onSelected: (_) {
-                final nextBitrate = widget.bitrateTouched
-                    ? options.videoBitrateKbps
-                    : resolution.recommendedVideoBitrateKbps;
-                widget.onChanged(options.copyWith(
-                  resolution: resolution,
-                  videoBitrateKbps: nextBitrate,
-                ));
-              },
+              onSelected: widget.enabled
+                  ? (_) {
+                      final nextBitrate = widget.bitrateTouched
+                          ? options.videoBitrateKbps
+                          : resolution.recommendedVideoBitrateKbps;
+                      widget.onChanged(options.copyWith(
+                        resolution: resolution,
+                        videoBitrateKbps: nextBitrate,
+                      ));
+                    }
+                  : null,
             );
           }).toList(),
         ),
@@ -114,9 +120,10 @@ class _CompressOptionsPanelState extends State<CompressOptionsPanel> {
             return ChoiceChip(
               label: Text(codec.label),
               selected: options.codec == codec,
-              onSelected: codec == CompressCodec.hevc && !hevcReady
-                  ? null
-                  : (_) => widget.onChanged(options.copyWith(codec: codec)),
+              onSelected:
+                  !widget.enabled || (codec == CompressCodec.hevc && !hevcReady)
+                      ? null
+                      : (_) => widget.onChanged(options.copyWith(codec: codec)),
             );
           }).toList(),
         ),
@@ -138,10 +145,13 @@ class _CompressOptionsPanelState extends State<CompressOptionsPanel> {
             return ChoiceChip(
               label: Text('$kbps kbps'),
               selected: options.videoBitrateKbps == kbps,
-              onSelected: (_) {
-                widget.onBitrateTouched?.call();
-                widget.onChanged(options.copyWith(videoBitrateKbps: kbps));
-              },
+              onSelected: widget.enabled
+                  ? (_) {
+                      widget.onBitrateTouched?.call();
+                      widget
+                          .onChanged(options.copyWith(videoBitrateKbps: kbps));
+                    }
+                  : null,
             );
           }).toList(),
         ),
@@ -154,9 +164,12 @@ class _CompressOptionsPanelState extends State<CompressOptionsPanel> {
             return ChoiceChip(
               label: Text('$kbps kbps'),
               selected: options.audioBitrateKbps == kbps,
-              onSelected: (_) {
-                widget.onChanged(options.copyWith(audioBitrateKbps: kbps));
-              },
+              onSelected: widget.enabled
+                  ? (_) {
+                      widget
+                          .onChanged(options.copyWith(audioBitrateKbps: kbps));
+                    }
+                  : null,
             );
           }).toList(),
         ),
@@ -178,9 +191,11 @@ class _CompressOptionsPanelState extends State<CompressOptionsPanel> {
             return ChoiceChip(
               label: Text(frameRateCapLabel(cap)),
               selected: options.frameRateCap == cap,
-              onSelected: (_) {
-                widget.onChanged(options.copyWith(frameRateCap: cap));
-              },
+              onSelected: widget.enabled
+                  ? (_) {
+                      widget.onChanged(options.copyWith(frameRateCap: cap));
+                    }
+                  : null,
             );
           }).toList(),
         ),

@@ -25,6 +25,9 @@ class TrimRangeEditor extends StatefulWidget {
   final void Function(bool isStart, String text) onDraftChanged;
   final void Function(bool isStart, String text) onCommitField;
 
+  /// 提交完成后的回调（用于把焦点还给页面根节点，恢复快捷键）
+  final VoidCallback? onCommitted;
+
   const TrimRangeEditor({
     super.key,
     required this.startMs,
@@ -36,6 +39,7 @@ class TrimRangeEditor extends StatefulWidget {
     this.enabled = true,
     required this.onDraftChanged,
     required this.onCommitField,
+    this.onCommitted,
   });
 
   @override
@@ -92,11 +96,16 @@ class _TrimRangeEditorState extends State<TrimRangeEditor> {
   }
 
   void _commit(bool isStart) {
-    if (!mounted) {
+    if (!mounted || !widget.enabled) {
       return;
     }
     final text = isStart ? _startController.text : _endController.text;
-    widget.onCommitField(isStart, text);
+    final committed = isStart ? widget.startText : widget.endText;
+    // 文本与已提交值一致（未编辑即失焦）不提交，避免把毫秒精度区间按 0.1 秒文本改写
+    if (text != committed) {
+      widget.onCommitField(isStart, text);
+    }
+    widget.onCommitted?.call();
   }
 
   @override

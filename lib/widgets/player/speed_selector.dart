@@ -9,6 +9,7 @@ import '../../theme/app_font_size.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
 import '../app_bottom_sheet.dart';
+import '../app_pressable.dart';
 
 /// 倍速选择底部弹窗
 ///
@@ -103,11 +104,14 @@ class SpeedSelector extends StatelessWidget {
 
   Widget _buildSpeedOption(BuildContext context, double speed, double width) {
     final isSelected = (currentSpeed - speed).abs() < 0.001;
-    return GestureDetector(
+    return AppPressable(
       onTap: () {
         onSpeedSelected(speed);
         Navigator.pop(context);
       },
+      selected: isSelected,
+      semanticLabel: '${_speedLabel(speed)} 倍速',
+      borderRadius: BorderRadius.circular(AppRadius.button),
       child: AnimatedContainer(
         duration: AppDuration.standard,
         width: width,
@@ -118,16 +122,16 @@ class SpeedSelector extends StatelessWidget {
               : AppColors.playerSurfaceVariant,
           borderRadius: BorderRadius.circular(AppRadius.button),
           border: Border.all(
-            color: isSelected ? AppColors.playerAccent : AppColors.playerOutline,
+            color:
+                isSelected ? AppColors.playerAccent : AppColors.playerOutline,
           ),
         ),
         child: Text(
           _speedLabel(speed),
           textAlign: TextAlign.center,
           style: TextStyle(
-            color: isSelected
-                ? AppColors.playerAccent
-                : AppColors.playerOnSurface,
+            color:
+                isSelected ? AppColors.playerAccent : AppColors.playerOnSurface,
             fontSize: AppFontSize.compact,
             fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
           ),

@@ -46,6 +46,7 @@ class VideoToolsPreviewController extends ChangeNotifier {
 
   bool _disposed = false;
   ToolPreviewSession? _session;
+  ToolPreviewSession? _pendingSession;
   VideoPlayerController? _controller;
   VoidCallback? _tickListener;
   int _openGen = 0;
@@ -61,6 +62,8 @@ class VideoToolsPreviewController extends ChangeNotifier {
   VideoItem? _video;
   int _durationMs = 0;
   int _positionMs = 0;
+
+  static const String _seekErrorText = '定位失败，请重试';
 
   /// 新来源预览成功就绪时回调（用于重置裁剪区间等）
   void Function(VideoItem video, int durationMs)? onSourceReady;
@@ -86,6 +89,12 @@ class VideoToolsPreviewController extends ChangeNotifier {
 
   Future<void> open(VideoItem video) async {
     final gen = ++_openGen;
+    // 取消上一次尚未完成的新会话，避免旧请求继续解密/占缓存租约
+    final previousPending = _pendingSession;
+    _pendingSession = null;
+    if (previousPending != null) {
+      unawaited(previousPending.dispose());
+    }
     // 切换开始时暂停旧源（失败保留旧会话，但保持暂停可用状态）
     final oldController = _controller;
     if (oldController != null && oldController.value.isPlaying) {
@@ -115,11 +124,18 @@ class VideoToolsPreviewController extends ChangeNotifier {
       ),
       (value) => _reportProgress(gen, value),
     );
+    _pendingSession = session;
     try {
       await session.open();
       if (gen != _openGen || _disposed) {
+        if (identical(_pendingSession, session)) {
+          _pendingSession = null;
+        }
         await session.dispose();
         return;
+      }
+      if (identical(_pendingSession, session)) {
+        _pendingSession = null;
       }
       final newController = session.controller;
       if (newController == null) {
@@ -153,6 +169,9 @@ class VideoToolsPreviewController extends ChangeNotifier {
         unawaited(oldSession.dispose());
       }
     } catch (e) {
+      if (identical(_pendingSession, session)) {
+        _pendingSession = null;
+      }
       await session.dispose();
       if (gen != _openGen || _disposed) {
         return;
@@ -239,10 +258,19 @@ class VideoToolsPreviewController extends ChangeNotifier {
     unawaited(() async {
       try {
         await controller.seekTo(Duration(milliseconds: target));
+        if (!_disposed && epoch == _controllerEpoch) {
+          if (_switchError == _seekErrorText) {
+            _switchError = null;
+            notifyListeners();
+          }
+        }
       } catch (e) {
         debugPrint('[SnPlayer] VideoToolsPreview seekTo 失败: $e');
         if (!_disposed && epoch == _controllerEpoch) {
-          _switchError = '定位失败，请重试';
+          // 乐观更新的位置回滚为控制器实际位置，避免显示时间与画面不一致
+          final actual = controller.value.position.inMilliseconds;
+          _positionMs = actual.clamp(0, _durationMs < 0 ? 0 : _durationMs);
+          _switchError = _seekErrorText;
           notifyListeners();
         }
       }
@@ -281,12 +309,13 @@ class VideoToolsPreviewController extends ChangeNotifier {
   }
 
   void _runControl(Future<void> Function() action) {
+    final epoch = _controllerEpoch;
     unawaited(() async {
       try {
         await action();
       } catch (e) {
         debugPrint('[SnPlayer] VideoToolsPreview 播放控制失败: $e');
-        if (!_disposed) {
+        if (!_disposed && epoch == _controllerEpoch) {
           _switchError = '播放控制失败，请重试';
           notifyListeners();
         }
@@ -298,6 +327,8 @@ class VideoToolsPreviewController extends ChangeNotifier {
     _openGen++;
     _controllerEpoch++;
     _detachTickListener();
+    final pending = _pendingSession;
+    _pendingSession = null;
     final oldSession = _session;
     _session = null;
     _controller = null;
@@ -316,6 +347,9 @@ class VideoToolsPreviewController extends ChangeNotifier {
     if (oldSession != null) {
       unawaited(oldSession.dispose());
     }
+    if (pending != null) {
+      unawaited(pending.dispose());
+    }
   }
 
   @override
@@ -333,12 +367,17 @@ class VideoToolsPreviewController extends ChangeNotifier {
     _detachTickListener();
     final session = _session;
     _session = null;
+    final pending = _pendingSession;
+    _pendingSession = null;
     _controller = null;
     _seeking = false;
     _pendingSeekMs = null;
     if (session != null) {
       // ToolPreviewSession.dispose 内部 try/finally 释放控制器与播放源，不会再抛
       unawaited(session.dispose());
+    }
+    if (pending != null) {
+      unawaited(pending.dispose());
     }
     super.dispose();
   }

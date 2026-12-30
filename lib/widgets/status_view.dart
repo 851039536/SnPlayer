@@ -2,7 +2,6 @@
 
 import 'package:flutter/material.dart';
 
-import '../theme/app_colors.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
@@ -47,11 +46,15 @@ class StatusView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final foreground = foregroundColor ?? AppColors.textPrimary;
+    final colorScheme = Theme.of(context).colorScheme;
+    final foreground = foregroundColor ?? colorScheme.onSurface;
     final muted = foregroundColor == null
-        ? AppColors.textMuted
+        ? colorScheme.onSurfaceVariant
         : foreground.withValues(alpha: 0.72);
-    final accent = foregroundColor ?? AppColors.brand;
+    final accent = foregroundColor ?? colorScheme.primary;
+    final progressTrack = foregroundColor == null
+        ? colorScheme.outlineVariant
+        : accent.withValues(alpha: 0.18);
 
     return Center(
       child: Padding(
@@ -60,12 +63,12 @@ class StatusView extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (loading)
-              _buildLoading(accent)
+              _buildLoading(accent, progressTrack)
             else if (icon != null)
               Icon(
                 icon,
                 size: AppSizes.iconXxl,
-                color: AppColors.textMuted.withValues(alpha: 0.55),
+                color: colorScheme.onSurfaceVariant.withValues(alpha: 0.55),
               ),
             const SizedBox(height: AppSpacing.spacing4),
             Text(
@@ -91,7 +94,7 @@ class StatusView extends StatelessWidget {
     );
   }
 
-  Widget _buildLoading(Color color) {
+  Widget _buildLoading(Color color, Color trackColor) {
     if (progress == null) {
       return SizedBox(
         width: AppSizes.iconSm,
@@ -110,9 +113,7 @@ class StatusView extends StatelessWidget {
           value: progress,
           minHeight: AppSizes.progressBarHeight,
           color: color,
-          backgroundColor: foregroundColor == null
-              ? AppColors.borderMuted
-              : color.withValues(alpha: 0.18),
+          backgroundColor: trackColor,
         ),
       ),
     );

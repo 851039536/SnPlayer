@@ -1,5 +1,7 @@
 // lib/screens/video_tools_screen.dart — 视频工具统一页（分割合并/压缩、常驻预览、裁剪时间轴与片段草稿）
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -12,8 +14,8 @@ import '../services/video_tool_validation.dart';
 import '../theme/app_font_size.dart';
 import '../theme/app_spacing.dart';
 import '../utils/video_tool_errors.dart';
+import '../widgets/local_video_picker_sheet.dart';
 import '../widgets/video_tools/video_preview_dock.dart';
-import '../widgets/video_tools/video_tool_picker.dart';
 import '../widgets/video_tools/video_tool_task_banner.dart';
 import '../widgets/video_tools/video_tools_clip_panel.dart';
 import '../widgets/video_tools/video_tools_compress_panel.dart';
@@ -47,6 +49,7 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
   late final VideoToolsPreviewController _preview;
   late final bool _ownsPreview;
   late final VideoToolsWorkflow _workflow;
+  final FocusNode _rootFocus = FocusNode(debugLabel: 'VideoToolsScreen');
   int _tab = _mergeTab;
 
   @override
@@ -108,7 +111,18 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
       return;
     }
     final videos = context.read<VideoListProvider>().videos;
-    final picked = await VideoToolPicker.pickOne(context, videos: videos);
+    final picked = await LocalVideoPickerSheet.showSingle(
+      context,
+      videos: videos,
+      validateSingle: (video) {
+        try {
+          VideoToolValidation.ensureSupported(video);
+          return null;
+        } on VideoToolException catch (e) {
+          return e.message;
+        }
+      },
+    );
     if (picked == null || !context.mounted) {
       return;
     }
@@ -116,8 +130,27 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
   }
 
   void _clearSource() {
+    if (_workflow.processing) {
+      return;
+    }
     _preview.clear();
     _workflow.clearTrimSource();
+  }
+
+  /// 输入框提交后把焦点还给页面根节点，恢复方向键/A/D/S 等快捷键
+  ///
+  /// 仅当焦点已不在具体控件上（落在焦点作用域/根节点）时才收回；
+  /// 若焦点已交给另一个输入框或按钮则保持不动，避免和点击目标抢焦点。
+  void _restoreRootFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary == null || primary == _rootFocus || primary is FocusScopeNode) {
+        _rootFocus.requestFocus();
+      }
+    });
   }
 
   Future<void> _addCompressItems(BuildContext context) async {
@@ -131,12 +164,14 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
       return;
     }
     final videos = context.read<VideoListProvider>().videos;
-    final picked = await VideoToolPicker.pickMany(
+    final picked = await LocalVideoPickerSheet.showMulti(
       context,
       videos: videos,
+      title: '添加要压缩的视频',
+      confirmLabel: '添加',
       alreadyAdded: {for (final video in _workflow.compressItems) video.id},
-      remainingSlots: VideoToolsConfig.compressMaxBatch -
-          _workflow.compressItems.length,
+      maxSelection:
+          VideoToolsConfig.compressMaxBatch - _workflow.compressItems.length,
     );
     if (picked == null || picked.isEmpty || !context.mounted) {
       return;
@@ -155,16 +190,17 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
     if (event is! KeyDownEvent) {
       return KeyEventResult.ignored;
     }
+    // 仅当焦点落在页面根节点（无子控件聚焦）时响应快捷键，
+    // 避免抢占按钮上的空格/回车/方向键（按钮自身需要这些键触发）。
+    if (FocusManager.instance.primaryFocus != _rootFocus) {
+      return KeyEventResult.ignored;
+    }
     final workflow = _workflow;
     if (workflow.processing ||
         _preview.loading ||
         _tab != _mergeTab ||
         !_preview.hasSource ||
         workflow.trimSource == null) {
-      return KeyEventResult.ignored;
-    }
-    final primary = FocusManager.instance.primaryFocus;
-    if (primary != null && primary.context?.widget is EditableText) {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
@@ -196,7 +232,10 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.enter) {
-      workflow.cutToMergeList();
+      if (!workflow.canCut) {
+        return KeyEventResult.ignored;
+      }
+      unawaited(workflow.cutToMergeList());
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -209,6 +248,7 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
       _preview.dispose();
     }
     _workflow.dispose();
+    _rootFocus.dispose();
     super.dispose();
   }
 
@@ -220,6 +260,7 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
       appBar: AppBar(title: const Text('视频工具')),
       body: SafeArea(
         child: Focus(
+          focusNode: _rootFocus,
           autofocus: true,
           onKeyEvent: _onKeyEvent,
           child: ListenableBuilder(
@@ -277,21 +318,57 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
   }
 
   Widget _buildMergeTab(BuildContext context) {
-    return ListenableBuilder(
-      listenable: _preview,
-      builder: (context, _) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: _buildMergeTabChildren(context),
-      ),
+    final workflow = _workflow;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 只有裁剪面板依赖预览状态（播放 tick 只重建这一块）；
+        // 片段列表只依赖工作流状态，随外层 workflow 监听重建。
+        ListenableBuilder(
+          listenable: _preview,
+          builder: (context, _) => _buildTrimSection(context),
+        ),
+        VideoToolsClipPanel(
+          clips: workflow.clips,
+          processing: workflow.processing,
+          mergeError: workflow.mergeError,
+          nameTimestamp: workflow.clipNameTimestamp,
+          onToggle: workflow.toggleClip,
+          onMoveUp: (index) => workflow.moveClip(index, -1),
+          onMoveDown: (index) => workflow.moveClip(index, 1),
+          onRemove: workflow.removeClip,
+          onStartMerge: () => workflow.runMerge(
+            context,
+            context.read<VideoListProvider>().videoTools,
+          ),
+        ),
+      ],
     );
   }
 
-  List<Widget> _buildMergeTabChildren(BuildContext context) {
+  Widget _buildTrimSection(BuildContext context) {
     final preview = _preview;
     final workflow = _workflow;
     final source = preview.video;
-    return [
-      if (source != null && workflow.trimSource != null) ...[
+    if (source == null || workflow.trimSource == null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          VideoToolsEmptySourceCard(
+            clipCount: workflow.clips.length,
+            previewError: preview.error,
+            loading: preview.loading,
+            processing: workflow.processing,
+            onPick: () => _pickSource(context),
+          ),
+          const SizedBox(height: AppSpacing.spacing3),
+        ],
+      );
+    }
+    final processing = workflow.processing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         VideoToolsTrimPanel(
           source: source,
           controller: preview.controller,
@@ -316,13 +393,14 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
           keyframeNotice: workflow.keyframeUnknownNotice,
           cutDisabledReason: workflow.cutDisabledReason,
           canCut: workflow.canCut,
-          processing: workflow.processing,
+          processing: processing,
           trimMode: workflow.trimMode,
           onTrimModeChanged: workflow.setTrimMode,
           onRangeChanged: workflow.updateRange,
           onRangeCommitted: workflow.onTrimRangeCommitted,
           onTrimDraftChanged: workflow.updateTrimDraft,
           onTrimCommitField: workflow.commitTrimField,
+          onTrimFieldCommitted: _restoreRootFocus,
           onPauseOnScrubChanged: workflow.setPauseOnScrub,
           onFineTrimRowChanged: workflow.setFineTrimRow,
           onKeyboardShortcutsChanged: workflow.setKeyboardShortcuts,
@@ -335,37 +413,16 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
           onSeek: preview.seekTo,
           onRequestPause: preview.pause,
           onTogglePlay: preview.togglePlay,
-          onReplace: () => _pickSource(context),
-          onClear: _clearSource,
-          onCut: workflow.cutToMergeList,
+          onReplace: processing ? null : () => _pickSource(context),
+          onClear: processing ? null : _clearSource,
+          onCut: () {
+            unawaited(workflow.cutToMergeList());
+          },
           onSelectWhole: workflow.selectWhole,
         ),
         const SizedBox(height: AppSpacing.spacing3),
-      ] else ...[
-        VideoToolsEmptySourceCard(
-          clipCount: workflow.clips.length,
-          previewError: preview.error,
-          loading: preview.loading,
-          processing: workflow.processing,
-          onPick: () => _pickSource(context),
-        ),
-        const SizedBox(height: AppSpacing.spacing3),
       ],
-      VideoToolsClipPanel(
-        clips: workflow.clips,
-        processing: workflow.processing,
-        mergeError: workflow.mergeError,
-        onToggle: workflow.toggleClip,
-        onMoveUp: (index) => workflow.moveClip(index, -1),
-        onMoveDown: (index) => workflow.moveClip(index, 1),
-        onRemove: workflow.removeClip,
-        onStartMerge: () =>
-            workflow.runMerge(
-              context,
-              context.read<VideoListProvider>().videoTools,
-            ),
-      ),
-    ];
+    );
   }
 
   Widget _buildCompressTab(BuildContext context) {
@@ -408,11 +465,10 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
           onOptionsChanged: workflow.setCompressOptions,
           bitrateTouched: workflow.compressBitrateTouched,
           onBitrateTouched: workflow.markCompressBitrateTouched,
-          onStart: () =>
-              workflow.runCompress(
-                context,
-                context.read<VideoListProvider>().videoTools,
-              ),
+          onStart: () => workflow.runCompress(
+            context,
+            context.read<VideoListProvider>().videoTools,
+          ),
         ),
       ],
     );

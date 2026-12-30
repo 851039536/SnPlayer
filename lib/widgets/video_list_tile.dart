@@ -7,7 +7,6 @@ import '../models/video_item.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_font_size.dart';
 import '../theme/app_spacing.dart';
-import '../utils/file_utils.dart';
 import 'processing_badge.dart';
 
 /// 紧凑列表单行（对齐 fnEncryptedPlayer 紧凑行）
@@ -30,8 +29,7 @@ class VideoListTile extends StatelessWidget {
       fontSize: AppFontSize.compact,
       color: AppColors.textPrimary,
     );
-    final meta =
-        '${video.formattedSize} · ${FileUtils.formatDateTimeMinute(video.encryptedAt)}';
+    final meta = video.sizeAndTimeLabel;
 
     return SizedBox(
       height: ListLayout.itemExtent,
@@ -53,12 +51,12 @@ class VideoListTile extends StatelessWidget {
                   TextSpan(
                     children: [
                       TextSpan(
-                        text: video.nameLocked ? '名称已锁定' : video.displayName,
+                        text: video.listTitle,
                         style: titleStyle,
                       ),
-                      if (video.nameLocked)
+                      if (video.lockedNameHint != null)
                         TextSpan(
-                          text: '（解锁后显示原名称）',
+                          text: video.lockedNameHint!,
                           style: titleStyle?.copyWith(
                             color: AppColors.textMuted,
                             fontSize: AppFontSize.xs,

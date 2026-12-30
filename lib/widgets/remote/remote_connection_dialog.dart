@@ -6,6 +6,7 @@ import '../../models/s3_connection.dart';
 import '../../services/remote_endpoint_manager.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
+import '../app_dialog.dart';
 
 /// S3 连接配置对话框
 class RemoteConnectionDialog extends StatefulWidget {
@@ -159,130 +160,142 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
     final colorScheme = theme.colorScheme;
     final current = _buildConnection();
     final usesPlainHttp = current.usesPlainHttp || current.lanUsesPlainHttp;
-    return AlertDialog(
-      title: const Text('S3 连接配置'),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildField(_endpoint, '默认 / 外网端点', hint: 'http(s)://主机:端口'),
-              _buildField(
-                _lanEndpoint,
-                '局域网端点（可选）',
-                hint: '如 http://192.168.1.10:9000',
-              ),
-              Text(
-                '填写同一台 NAS 的内网 S3 地址；留空则不自动切换。'
-                '仅填写可信地址，HTTP 会明文传输凭证与视频。',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: colorScheme.onSurfaceVariant),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('自动优先局域网'),
-                subtitle: const Text('局域网端点可用时自动直连，不可用时回退默认端点'),
-                value: _autoLan,
-                onChanged: (value) => setState(() => _autoLan = value),
-              ),
-              const SizedBox(height: AppSpacing.spacing2),
-              _buildField(_bucket, '存储桶（Bucket）'),
-              _buildField(_region, '区域（Region）', hint: '如 us-east-1'),
-              _buildField(_prefix, '目录前缀', hint: '如 snplayer/'),
-              _buildField(_accessKey, 'Access Key'),
-              _buildField(
-                _secretKey,
-                'Secret Key',
-                obscure: _obscureSecret,
-                suffix: IconButton(
-                  tooltip: _obscureSecret ? '显示' : '隐藏',
-                  icon: Icon(_obscureSecret
-                      ? Icons.visibility_rounded
-                      : Icons.visibility_off_rounded),
-                  onPressed: () =>
-                      setState(() => _obscureSecret = !_obscureSecret),
+    return PopScope(
+      canPop: !_testing,
+      child: AppDialog.build(
+        context,
+        title: 'S3 连接配置',
+        icon: Icons.cloud_outlined,
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildField(
+                  _endpoint,
+                  '默认 / 外网端点',
+                  hint: 'http(s)://主机:端口',
+                  onChanged: () => setState(() {}),
                 ),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('路径风格访问'),
-                subtitle: const Text('MinIO 等通常开启；AWS S3 可关闭使用虚拟主机'),
-                value: _pathStyle,
-                onChanged: (value) => setState(() => _pathStyle = value),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('允许自签名证书'),
-                subtitle: const Text('仅用于自建 HTTPS 服务；跳过证书校验存在中间人风险'),
-                value: _allowSelfSigned,
-                onChanged: (value) => setState(() => _allowSelfSigned = value),
-              ),
-              if (usesPlainHttp) ...[
+                _buildField(
+                  _lanEndpoint,
+                  '局域网端点（可选）',
+                  hint: '如 http://192.168.1.10:9000',
+                  onChanged: () => setState(() {}),
+                ),
+                Text(
+                  '填写同一台 NAS 的内网 S3 地址；留空则不自动切换。'
+                  '仅填写可信地址，HTTP 会明文传输凭证与视频。',
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: colorScheme.onSurfaceVariant),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('自动优先局域网'),
+                  subtitle: const Text('局域网端点可用时自动直连，不可用时回退默认端点'),
+                  value: _autoLan,
+                  onChanged: (value) => setState(() => _autoLan = value),
+                ),
                 const SizedBox(height: AppSpacing.spacing2),
-                Container(
-                  padding: const EdgeInsets.all(AppSpacing.spacing3),
-                  decoration: BoxDecoration(
-                    color: colorScheme.errorContainer,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                  ),
-                  child: Text(
-                    '当前至少一个端点使用明文 HTTP，Access Key、视频数据将以明文传输，'
-                    '仅建议在可信局域网使用。',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: colorScheme.onErrorContainer),
+                _buildField(_bucket, '存储桶（Bucket）'),
+                _buildField(_region, '区域（Region）', hint: '如 us-east-1'),
+                _buildField(_prefix, '目录前缀', hint: '如 snplayer/'),
+                _buildField(_accessKey, 'Access Key'),
+                _buildField(
+                  _secretKey,
+                  'Secret Key',
+                  obscure: _obscureSecret,
+                  suffix: IconButton(
+                    tooltip: _obscureSecret ? '显示' : '隐藏',
+                    icon: Icon(_obscureSecret
+                        ? Icons.visibility_rounded
+                        : Icons.visibility_off_rounded),
+                    onPressed: () =>
+                        setState(() => _obscureSecret = !_obscureSecret),
                   ),
                 ),
-              ],
-              if (_testResult != null) ...[
-                const SizedBox(height: AppSpacing.spacing3),
-                _buildTestLine(
-                  '外网端点',
-                  _testResult!.externalOk,
-                  _testResult!.externalError,
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('路径风格访问'),
+                  subtitle: const Text('MinIO 等通常开启；AWS S3 可关闭使用虚拟主机'),
+                  value: _pathStyle,
+                  onChanged: (value) => setState(() => _pathStyle = value),
                 ),
-                if (_testResult!.lanConfigured)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('允许自签名证书'),
+                  subtitle: const Text('仅用于自建 HTTPS 服务；跳过证书校验存在中间人风险'),
+                  value: _allowSelfSigned,
+                  onChanged: (value) =>
+                      setState(() => _allowSelfSigned = value),
+                ),
+                if (usesPlainHttp) ...[
+                  const SizedBox(height: AppSpacing.spacing2),
+                  Container(
+                    padding: const EdgeInsets.all(AppSpacing.spacing3),
+                    decoration: BoxDecoration(
+                      color: colorScheme.errorContainer,
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                    ),
+                    child: Text(
+                      '当前至少一个端点使用明文 HTTP，Access Key、视频数据将以明文传输，'
+                      '仅建议在可信局域网使用。',
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: colorScheme.onErrorContainer),
+                    ),
+                  ),
+                ],
+                if (_testResult != null) ...[
+                  const SizedBox(height: AppSpacing.spacing3),
                   _buildTestLine(
-                    '局域网端点',
-                    _testResult!.lanOk,
-                    _testResult!.lanError,
+                    '外网端点',
+                    _testResult!.externalOk,
+                    _testResult!.externalError,
                   ),
+                  if (_testResult!.lanConfigured)
+                    _buildTestLine(
+                      '局域网端点',
+                      _testResult!.lanOk,
+                      _testResult!.lanError,
+                    ),
+                ],
+                if (_testError != null) ...[
+                  const SizedBox(height: AppSpacing.spacing2),
+                  Text(
+                    _testError!,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: colorScheme.error),
+                  ),
+                ],
+                if (_error != null) ...[
+                  const SizedBox(height: AppSpacing.spacing2),
+                  Text(
+                    _error!,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: colorScheme.error),
+                  ),
+                ],
               ],
-              if (_testError != null) ...[
-                const SizedBox(height: AppSpacing.spacing2),
-                Text(
-                  _testError!,
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: colorScheme.error),
-                ),
-              ],
-              if (_error != null) ...[
-                const SizedBox(height: AppSpacing.spacing2),
-                Text(
-                  _error!,
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: colorScheme.error),
-                ),
-              ],
-            ],
+            ),
           ),
         ),
+        actions: [
+          TextButton(
+            onPressed: _testing ? null : () => Navigator.of(context).pop(),
+            child: const Text('取消'),
+          ),
+          OutlinedButton(
+            onPressed: _testing ? null : _test,
+            child: Text(_testing ? '测试中…' : '测试连接'),
+          ),
+          FilledButton(
+            onPressed: _testing ? null : _save,
+            child: const Text('保存'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _testing ? null : () => Navigator.of(context).pop(),
-          child: const Text('取消'),
-        ),
-        OutlinedButton(
-          onPressed: _testing ? null : _test,
-          child: Text(_testing ? '测试中…' : '测试连接'),
-        ),
-        FilledButton(
-          onPressed: _testing ? null : _save,
-          child: const Text('保存'),
-        ),
-      ],
     );
   }
 
@@ -305,6 +318,7 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
     String? hint,
     bool obscure = false,
     Widget? suffix,
+    VoidCallback? onChanged,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.spacing3),
@@ -314,10 +328,9 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
         decoration: InputDecoration(
           labelText: label,
           hintText: hint,
-          isDense: true,
           suffixIcon: suffix,
         ),
-        onChanged: (_) => setState(() {}),
+        onChanged: onChanged == null ? null : (_) => onChanged(),
       ),
     );
   }

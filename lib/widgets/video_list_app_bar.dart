@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
+import 'app_menu_item.dart';
 
 /// 列表页 AppBar（对齐 fnEncryptedPlayer 的白色顶栏 + 底部边线）
 class VideoListAppBar extends StatelessWidget implements PreferredSizeWidget {
@@ -76,33 +77,23 @@ class VideoListAppBar extends StatelessWidget implements PreferredSizeWidget {
           itemBuilder: (_) => const [
             PopupMenuItem(
               value: _MenuAction.cloud,
-              child: Row(
-                children: [
-                  Icon(Icons.cloud_queue_rounded, size: AppSizes.iconXs),
-                  SizedBox(width: AppSpacing.spacing3),
-                  Text('云空间'),
-                ],
+              child: AppMenuItem(
+                icon: Icons.cloud_queue_rounded,
+                label: '云空间',
               ),
             ),
             PopupMenuItem(
               value: _MenuAction.cleanupCache,
-              child: Row(
-                children: [
-                  Icon(Icons.cleaning_services_rounded,
-                      size: AppSizes.iconXs),
-                  SizedBox(width: AppSpacing.spacing3),
-                  Text('清理缓存'),
-                ],
+              child: AppMenuItem(
+                icon: Icons.cleaning_services_rounded,
+                label: '清理缓存',
               ),
             ),
             PopupMenuItem(
               value: _MenuAction.storageStats,
-              child: Row(
-                children: [
-                  Icon(Icons.storage_rounded, size: AppSizes.iconXs),
-                  SizedBox(width: AppSpacing.spacing3),
-                  Text('存储统计'),
-                ],
+              child: AppMenuItem(
+                icon: Icons.storage_rounded,
+                label: '存储统计',
               ),
             ),
           ],

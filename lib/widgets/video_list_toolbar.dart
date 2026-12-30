@@ -10,6 +10,7 @@ import '../theme/app_font_size.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
+import 'app_pressable.dart';
 
 /// 列表工具条（对齐 fnEncryptedPlayer 的常驻工具条）
 class VideoListToolbar extends StatelessWidget {
@@ -165,7 +166,8 @@ class _SortButton extends StatelessWidget {
               .toList(),
           child: Container(
             height: AppSizes.toolbarControlHeight,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.spacing3),
+            padding:
+                const EdgeInsets.symmetric(horizontal: AppSpacing.spacing3),
             decoration: BoxDecoration(
               color: AppColors.surface,
               borderRadius: BorderRadius.circular(AppRadius.button),
@@ -232,9 +234,11 @@ class _ViewModeToggle extends StatelessWidget {
   }
 
   Widget _segment(BuildContext context, String label, bool selected) {
-    return GestureDetector(
+    return AppPressable(
       onTap: selected ? null : onTap,
-      behavior: HitTestBehavior.opaque,
+      selected: selected,
+      semanticLabel: label,
+      borderRadius: BorderRadius.circular(AppRadius.sm),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.spacing3),
         alignment: Alignment.center,

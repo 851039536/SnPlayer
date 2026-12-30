@@ -8,10 +8,12 @@ import 'package:video_player/video_player.dart';
 import '../../config/playback.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_font_size.dart';
+import '../../theme/app_radius.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 import '../../utils/file_utils.dart';
 import '../../services/playback_seek_coordinator.dart';
+import '../app_pressable.dart';
 import 'player_playback_helpers.dart';
 import 'player_progress_bar.dart';
 import 'speed_selector.dart';
@@ -222,8 +224,7 @@ class _PlayerControlsState extends State<PlayerControls> {
                         ),
                         _StripIconButton(
                           onTap: widget.onToggleFullscreen,
-                          semanticLabel:
-                              widget.isFullscreen ? '退出全屏' : '全屏',
+                          semanticLabel: widget.isFullscreen ? '退出全屏' : '全屏',
                           icon: widget.isFullscreen
                               ? Icons.fullscreen_exit_rounded
                               : Icons.fullscreen_rounded,
@@ -257,20 +258,17 @@ class _StripIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: semanticLabel,
-      child: GestureDetector(
-        onTap: onTap,
-        behavior: HitTestBehavior.opaque,
-        child: SizedBox(
-          width: AppSizes.playerTouchHeight,
-          height: AppSizes.playerTouchHeight,
-          child: Icon(
-            icon,
-            size: iconSize,
-            color: AppColors.playerOnSurface,
-          ),
+    return AppPressable(
+      onTap: onTap,
+      semanticLabel: semanticLabel,
+      borderRadius: BorderRadius.circular(AppRadius.card),
+      child: SizedBox(
+        width: AppSizes.playerTouchHeight,
+        height: AppSizes.playerTouchHeight,
+        child: Icon(
+          icon,
+          size: iconSize,
+          color: AppColors.playerOnSurface,
         ),
       ),
     );
@@ -290,25 +288,23 @@ class _StripTextButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: semanticLabel,
-      child: GestureDetector(
-        onTap: onTap,
-        behavior: HitTestBehavior.opaque,
-        child: Container(
-          height: AppSizes.playerTouchHeight,
-          constraints: const BoxConstraints(minWidth: AppSizes.playerTopBarButton),
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.spacing1),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            maxLines: 1,
-            style: const TextStyle(
-              color: AppColors.playerOnSurface,
-              fontSize: AppFontSize.xs,
-              fontWeight: FontWeight.w600,
-            ),
+    return AppPressable(
+      onTap: onTap,
+      semanticLabel: semanticLabel,
+      borderRadius: BorderRadius.circular(AppRadius.card),
+      child: Container(
+        height: AppSizes.playerTouchHeight,
+        constraints:
+            const BoxConstraints(minWidth: AppSizes.playerTopBarButton),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.spacing1),
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          maxLines: 1,
+          style: const TextStyle(
+            color: AppColors.playerOnSurface,
+            fontSize: AppFontSize.xs,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ),

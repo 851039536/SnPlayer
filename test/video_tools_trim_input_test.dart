@@ -21,7 +21,7 @@ VideoItem _video(String id) {
 
 void main() {
   group('裁剪时间输入：草稿 vs 已提交', () {
-    test('默认整段；按键只改草稿，裁切动作先冲刷，显示值即执行值', () {
+    test('默认整段；按键只改草稿，裁切动作先冲刷，显示值即执行值', () async {
       final workflow = VideoToolsWorkflow();
       addTearDown(workflow.dispose);
       workflow.setSource(_video('a'), 10000);
@@ -31,7 +31,7 @@ void main() {
       expect(workflow.trimEndMs, 10000);
 
       // 先裁掉整段（提交 0-10000），此时已提交范围与上次加入一致，按钮逻辑禁用
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       expect(workflow.clips.length, 1);
       expect(workflow.canCut, isFalse);
 
@@ -44,7 +44,7 @@ void main() {
       expect(workflow.cutDisabledReason, isNull);
 
       // 裁切：先把草稿 2.0 → 提交 2000，再按 2000-10000 加入列表
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       expect(workflow.clips.length, 2);
       expect(workflow.clips.last.startMs, 2000);
       expect(workflow.clips.last.endMs, 10000);
@@ -54,14 +54,14 @@ void main() {
       expect(workflow.trimError, isNull);
     });
 
-    test('动作前草稿非法：报错、回退显示为已提交值、不加入片段', () {
+    test('动作前草稿非法：报错、回退显示为已提交值、不加入片段', () async {
       final workflow = VideoToolsWorkflow();
       addTearDown(workflow.dispose);
       workflow.setSource(_video('a'), 10000);
       workflow.updateTrimDraft(false, '12.0');
       expect(workflow.trimEndMs, 10000, reason: '草稿未提交前不改变已提交区间');
       expect(workflow.canCut, isTrue);
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       expect(workflow.clips, isEmpty);
       expect(workflow.trimError, '时间不能超过原视频时长。');
       expect(workflow.trimEndMs, 10000);
@@ -70,7 +70,7 @@ void main() {
 
       final revision = workflow.trimDraftRevision;
       workflow.updateTrimDraft(true, 'abc');
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       expect(workflow.clips, isEmpty);
       expect(workflow.trimError, '请输入有效的秒数。');
       expect(workflow.trimStartText, '0.0');
@@ -111,8 +111,14 @@ void main() {
       expect(workflow.trimStartMs, 3000);
       expect(workflow.trimStartText, '3.0');
 
-      // 起点必须早于终点
+      // 起点超过原片时长：按「超过时长」报错（而非误报先后顺序）
       expect(workflow.commitTrimField(true, '12.0'), isFalse);
+      expect(workflow.trimError, '时间不能超过原视频时长。');
+      expect(workflow.trimStartMs, 3000);
+      expect(workflow.trimStartText, '3.0');
+
+      // 起点必须早于终点
+      expect(workflow.commitTrimField(true, '10.0'), isFalse);
       expect(workflow.trimError, '开始时间必须早于结束时间。');
       expect(workflow.trimStartMs, 3000);
       expect(workflow.trimStartText, '3.0');
@@ -139,6 +145,26 @@ void main() {
       expect(workflow.trimStartMs, 3000);
     });
 
+    test('同值提交不改动区间也不重置草稿版本；毫秒精度区间入列表不被四舍五入', () async {
+      final workflow = VideoToolsWorkflow();
+      addTearDown(workflow.dispose);
+      workflow.setSource(_video('a'), 10000);
+      workflow.updateRange(const VideoCropRange(startMs: 1200, endMs: 4000));
+      final revision = workflow.trimDraftRevision;
+      expect(workflow.commitTrimField(true, '1.2'), isTrue);
+      expect(workflow.trimStartMs, 1200);
+      expect(workflow.trimDraftRevision, revision, reason: '同值提交不重置草稿版本');
+      // 真正改动仍正常提交
+      expect(workflow.commitTrimField(true, '2.0'), isTrue);
+      expect(workflow.trimStartMs, 2000);
+
+      // 毫秒精度区间（关键帧吸附后的起点）显示为 1.2 秒，入列表仍是 1234ms
+      workflow.updateRange(const VideoCropRange(startMs: 1234, endMs: 4000));
+      expect(workflow.trimStartText, '1.2');
+      await workflow.cutToMergeList();
+      expect(workflow.clips.first.startMs, 1234);
+    });
+
     test('设为起止/终点前先冲刷草稿；非法草稿中止动作并回退', () {
       final workflow = VideoToolsWorkflow();
       addTearDown(workflow.dispose);
@@ -160,12 +186,12 @@ void main() {
       expect(workflow.trimEndText, '8.0');
     });
 
-    test('裁切后自动推进选区并同步草稿文本', () {
+    test('裁切后自动推进选区并同步草稿文本', () async {
       final workflow = VideoToolsWorkflow();
       addTearDown(workflow.dispose);
       workflow.setSource(_video('a'), 10000);
       workflow.updateRange(const VideoCropRange(startMs: 1000, endMs: 4000));
-      workflow.cutToMergeList();
+      await workflow.cutToMergeList();
       expect(workflow.trimStartMs, 4000);
       expect(workflow.trimEndMs, 10000);
       expect(workflow.trimStartText, '4.0');
@@ -242,6 +268,24 @@ void main() {
       await tester.tap(find.byType(TextField).at(0));
       await tester.pump();
       expect(commits.last, (false, '8.5'));
+    });
+
+    testWidgets('未编辑失焦不提交；编辑后失焦才提交', (tester) async {
+      final commits = <(bool, String)>[];
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: _EditorHost(commits: commits))),
+      );
+      await tester.tap(find.byType(TextField).at(0));
+      await tester.pump();
+      await tester.tap(find.byType(TextField).at(1));
+      await tester.pump();
+      expect(commits, isEmpty, reason: '文本未改动时失焦不得提交');
+
+      await tester.enterText(find.byType(TextField).at(0), '3.0');
+      await tester.pump();
+      await tester.tap(find.byType(TextField).at(1));
+      await tester.pump();
+      expect(commits, [(true, '3.0')]);
     });
   });
 }

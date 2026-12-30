@@ -9,6 +9,7 @@ import '../../theme/app_font_size.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 import 'compress_options_panel.dart';
+import 'video_tool_panel_card.dart';
 
 /// 压缩页签面板
 class VideoToolsCompressPanel extends StatelessWidget {
@@ -46,48 +47,17 @@ class VideoToolsCompressPanel extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final first = items.isEmpty ? null : items.first;
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.spacing4),
-      decoration: BoxDecoration(
-        border: Border.all(color: colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(AppSpacing.spacing2),
-        color: colorScheme.surface,
+    return VideoToolPanelCard(
+      title: '要压缩的视频',
+      subtitle: '已选 ${items.length}/${VideoToolsConfig.compressMaxBatch} · '
+          '可一次添加多个，每个视频独立生成新文件，原视频保留。',
+      trailing: OutlinedButton(
+        onPressed: processing || _atLimit ? null : onAdd,
+        child: const Text('添加视频'),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(
-            spacing: AppSpacing.spacing3,
-            runSpacing: AppSpacing.spacing2,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '要压缩的视频',
-                    style: textTheme.titleSmall
-                        ?.copyWith(fontSize: AppFontSize.compact),
-                  ),
-                  Text(
-                    '已选 ${items.length}/'
-                    '${VideoToolsConfig.compressMaxBatch} · '
-                    '可一次添加多个，每个视频独立生成新文件，原视频保留。',
-                    style: textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                      fontSize: AppFontSize.xs,
-                    ),
-                  ),
-                ],
-              ),
-              OutlinedButton(
-                onPressed: processing || _atLimit ? null : onAdd,
-                child: const Text('添加视频'),
-              ),
-            ],
-          ),
           if (notice != null)
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.spacing2),
@@ -109,7 +79,8 @@ class VideoToolsCompressPanel extends StatelessWidget {
           const SizedBox(height: AppSpacing.spacing3),
           if (items.isEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: AppSpacing.spacing4),
+              padding:
+                  const EdgeInsets.symmetric(vertical: AppSpacing.spacing4),
               child: Text(
                 '还没有要压缩的视频。',
                 textAlign: TextAlign.center,
@@ -125,7 +96,7 @@ class VideoToolsCompressPanel extends StatelessWidget {
           const SizedBox(height: AppSpacing.spacing3),
           Text(
             '压缩设置',
-            style: textTheme.titleSmall?.copyWith(fontSize: AppFontSize.compact),
+            style: VideoToolPanelCard.titleStyle(context),
           ),
           const SizedBox(height: AppSpacing.spacing2),
           CompressOptionsPanel(
@@ -136,14 +107,12 @@ class VideoToolsCompressPanel extends StatelessWidget {
             bitrateTouched: bitrateTouched,
             onBitrateTouched: onBitrateTouched,
             onChanged: onOptionsChanged,
+            enabled: !processing,
           ),
           const SizedBox(height: AppSpacing.spacing3),
           Text(
             '输出固定为 MP4，保存为新的加密视频并保留原视频；仅支持缩小分辨率。',
-            style: textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-              fontSize: AppFontSize.xs,
-            ),
+            style: VideoToolPanelCard.hintStyle(context),
           ),
           const SizedBox(height: AppSpacing.spacing3),
           FilledButton(
@@ -168,11 +137,7 @@ class VideoToolsCompressPanel extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final video = items[index];
-    final meta = [
-      if (video.durationLabel != null) video.durationLabel!,
-      if (video.resolutionLabel != null) video.resolutionLabel!,
-      video.formattedSize,
-    ].join(' · ');
+    final meta = video.mediaMetaLabel;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.spacing1),
       child: Row(

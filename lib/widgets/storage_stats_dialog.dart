@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 
 import '../models/storage_stats.dart';
 import '../theme/app_colors.dart';
-import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 import '../utils/file_utils.dart';
+import 'app_dialog.dart';
 import 'app_icon_tile.dart';
 
 /// 存储统计弹窗
@@ -27,15 +27,10 @@ class StorageStatsDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return AlertDialog(
-      title: Row(
-        children: [
-          Icon(Icons.storage_rounded,
-            color: colorScheme.primary, size: AppSizes.iconSm),
-          const SizedBox(width: AppSpacing.spacing2),
-          const Text('存储统计'),
-        ],
-      ),
+    return AppDialog.build(
+      context,
+      title: '存储统计',
+      icon: Icons.storage_rounded,
       content: _buildContent(context, colorScheme, stats),
       actions: [
         TextButton(
@@ -91,7 +86,9 @@ class StorageStatsDialog extends StatelessWidget {
         _buildTotalRow(context, '占用总量',
             FileUtils.formatFileSize(stats.totalSize), colorScheme.primary),
         const SizedBox(height: AppSpacing.spacing2),
-        _buildTotalRow(context, '其中可清理',
+        _buildTotalRow(
+            context,
+            '其中可清理',
             FileUtils.formatFileSize(stats.clearableSize),
             AppColors.warningOf(context)),
       ],
@@ -105,9 +102,9 @@ class StorageStatsDialog extends StatelessWidget {
       child: Text(
         label,
         style: Theme.of(context).textTheme.bodySmall?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-          fontWeight: FontWeight.w600,
-        ),
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
       ),
     );
   }
@@ -131,20 +128,22 @@ class StorageStatsDialog extends StatelessWidget {
             children: [
               // label 可伸缩并省略，避免长标签 + 大计数在窄屏溢出
               Flexible(
-                child: Text(label,
+                child: Text(
+                  label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.onSurface,
-                  ),
+                        color: colorScheme.onSurface,
+                      ),
                 ),
               ),
               const SizedBox(width: AppSpacing.spacing2),
-              Text('$count 个',
+              Text(
+                '$count 个',
                 maxLines: 1,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
+                      color: colorScheme.onSurfaceVariant,
+                    ),
               ),
             ],
           ),
@@ -152,9 +151,9 @@ class StorageStatsDialog extends StatelessWidget {
         Text(
           FileUtils.formatFileSize(size),
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            fontWeight: FontWeight.w500,
-            color: color,
-          ),
+                fontWeight: FontWeight.w500,
+                color: color,
+              ),
         ),
       ],
     );
@@ -162,20 +161,22 @@ class StorageStatsDialog extends StatelessWidget {
 
   /// 总计行（占用总量 / 可清理）
   Widget _buildTotalRow(
-    BuildContext context, String label, String value, Color valueColor) {
+      BuildContext context, String label, String value, Color valueColor) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label,
+        Text(
+          label,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            fontWeight: FontWeight.w600,
-          ),
+                fontWeight: FontWeight.w600,
+              ),
         ),
-        Text(value,
+        Text(
+          value,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            fontWeight: FontWeight.w600,
-            color: valueColor,
-          ),
+                fontWeight: FontWeight.w600,
+                color: valueColor,
+              ),
         ),
       ],
     );

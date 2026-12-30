@@ -187,8 +187,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   }
 
   /// 切换全屏：隐藏系统栏 + 横屏；退出时恢复系统栏 + 竖屏
-  Future<void> _toggleFullscreen() async {
-    final entering = !_isFullscreen;
+  Future<void> _setFullscreen(bool entering) async {
+    if (_isFullscreen == entering) {
+      return;
+    }
     setState(() => _isFullscreen = entering);
     if (entering) {
       await PlayerSystemUi.enterFullscreen();
@@ -196,6 +198,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       await PlayerSystemUi.exitFullscreen();
     }
   }
+
+  Future<void> _toggleFullscreen() => _setFullscreen(!_isFullscreen);
 
   @override
   void dispose() {
@@ -223,41 +227,48 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
         controller != null &&
         controller.value.isInitialized &&
         seekCoordinator != null;
-    final canChangePassword =
-        !_isDefaultKey && !_isLoading && _error == null;
+    final canChangePassword = !_isDefaultKey && !_isLoading && _error == null;
 
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: _overlayStyle,
-      child: Scaffold(
-        backgroundColor: AppColors.playerBackground,
-        body: SafeArea(
-          top: !_isFullscreen,
-          bottom: false,
-          child: Column(
-            children: [
-              if (!_isFullscreen)
-                PlayerTopBar(
-                  title: widget.title,
-                  onBack: () => Navigator.of(context).pop(),
-                  onChangePassword:
-                      canChangePassword ? _changePassword : null,
+    return PopScope(
+      canPop: !_isFullscreen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _isFullscreen) {
+          unawaited(_setFullscreen(false));
+        }
+      },
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: _overlayStyle,
+        child: Scaffold(
+          backgroundColor: AppColors.playerBackground,
+          body: SafeArea(
+            top: !_isFullscreen,
+            bottom: false,
+            child: Column(
+              children: [
+                if (!_isFullscreen)
+                  PlayerTopBar(
+                    title: widget.title,
+                    onBack: () => Navigator.of(context).pop(),
+                    onChangePassword:
+                        canChangePassword ? _changePassword : null,
+                  ),
+                Expanded(
+                  child: ColoredBox(
+                    color: AppColors.playerStage,
+                    child: _buildStage(),
+                  ),
                 ),
-              Expanded(
-                child: ColoredBox(
-                  color: AppColors.playerStage,
-                  child: _buildStage(),
-                ),
-              ),
-              if (showControls)
-                PlayerControls(
-                  key: ValueKey(controller),
-                  controller: controller,
-                  seekCoordinator: seekCoordinator,
-                  isFullscreen: _isFullscreen,
-                  onToggleFullscreen: _toggleFullscreen,
-                  onEnterPip: _enterPip,
-                ),
-            ],
+                if (showControls)
+                  PlayerControls(
+                    key: ValueKey(controller),
+                    controller: controller,
+                    seekCoordinator: seekCoordinator,
+                    isFullscreen: _isFullscreen,
+                    onToggleFullscreen: _toggleFullscreen,
+                    onEnterPip: _enterPip,
+                  ),
+              ],
+            ),
           ),
         ),
       ),

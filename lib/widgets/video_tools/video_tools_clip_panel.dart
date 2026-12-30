@@ -9,12 +9,16 @@ import '../../theme/app_spacing.dart';
 import '../../utils/video_tool_naming.dart';
 import '../../utils/video_tool_time.dart';
 import 'merge_clip_list.dart';
+import 'video_tool_panel_card.dart';
 
 /// 片段草稿面板
 class VideoToolsClipPanel extends StatelessWidget {
   final List<VideoToolDraftClip> clips;
   final bool processing;
   final String? mergeError;
+
+  /// 输出名预览用的固定时间戳（由工作流在片段变化时刷新，未传时按当前时间）
+  final DateTime? nameTimestamp;
   final void Function(int index) onToggle;
   final void Function(int index) onMoveUp;
   final void Function(int index) onMoveDown;
@@ -26,6 +30,7 @@ class VideoToolsClipPanel extends StatelessWidget {
     required this.clips,
     required this.processing,
     this.mergeError,
+    this.nameTimestamp,
     required this.onToggle,
     required this.onMoveUp,
     required this.onMoveDown,
@@ -51,36 +56,18 @@ class VideoToolsClipPanel extends StatelessWidget {
         : VideoToolNaming.previewOutputName(
             selectedCount: selected.length,
             firstDisplayName: selected.first.video.displayName,
-            now: DateTime.now(),
+            now: nameTimestamp ?? DateTime.now(),
           );
-    final previewNameHint = selected.isNotEmpty && selected.first.video.nameLocked
-        ? '输出名 完成后按密码验证的名称生成'
-        : (previewName == null ? null : '输出名 $previewName');
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.spacing4),
-      decoration: BoxDecoration(
-        border: Border.all(color: colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(AppSpacing.spacing2),
-        color: colorScheme.surface,
-      ),
+    final previewNameHint =
+        selected.isNotEmpty && selected.first.video.nameLocked
+            ? '输出名 完成后按密码验证的名称生成'
+            : (previewName == null ? null : '输出名 $previewName');
+    return VideoToolPanelCard(
+      title: clips.isEmpty ? '片段列表' : '片段列表  ${clips.length} 段',
+      subtitle: clips.isEmpty ? null : '勾选要合并的片段，可调整顺序或删除。',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            clips.isEmpty ? '片段列表' : '片段列表  ${clips.length} 段',
-            style: textTheme.titleSmall?.copyWith(fontSize: AppFontSize.compact),
-          ),
-          if (clips.isNotEmpty) ...[
-            const SizedBox(height: AppSpacing.spacing1),
-            Text(
-              '勾选要合并的片段，可调整顺序或删除。',
-              style: textTheme.bodySmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-                fontSize: AppFontSize.xs,
-              ),
-            ),
-          ],
-          const SizedBox(height: AppSpacing.spacing2),
           if (mergeError != null)
             Padding(
               padding: const EdgeInsets.only(bottom: AppSpacing.spacing2),
@@ -91,7 +78,8 @@ class VideoToolsClipPanel extends StatelessWidget {
             ),
           if (clips.isEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: AppSpacing.spacing4),
+              padding:
+                  const EdgeInsets.symmetric(vertical: AppSpacing.spacing4),
               child: Text(
                 '列表里还没有片段。在上面的时间轴选好范围，点“裁切到列表”。',
                 textAlign: TextAlign.center,

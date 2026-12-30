@@ -88,6 +88,26 @@ class VideoItem {
   /// 格式化文件大小为人可读字符串
   String get formattedSize => FileUtils.formatFileSize(fileSize);
 
+  /// 列表卡片/紧凑行共用的「大小 · 加密时间」文案
+  String get sizeAndTimeLabel =>
+      '$formattedSize · ${FileUtils.formatDateTimeMinute(encryptedAt)}';
+
+  /// 选择器/压缩队列共用的「时长 · 分辨率 · 大小」文案
+  String get mediaMetaLabel {
+    final parts = <String>[
+      if (durationLabel != null) durationLabel!,
+      if (resolutionLabel != null) resolutionLabel!,
+      formattedSize,
+    ];
+    return parts.join(' · ');
+  }
+
+  /// 列表标题展示名（锁定态用占位名，提示文案由视图拼接）
+  String get listTitle => displayName;
+
+  /// 锁定态补充提示（未锁定返回 null）
+  String? get lockedNameHint => nameLocked ? '（解锁后显示原名称）' : null;
+
   /// 时长（未提取返回 null）
   Duration? get duration =>
       hasValidDuration ? Duration(milliseconds: durationMs!) : null;

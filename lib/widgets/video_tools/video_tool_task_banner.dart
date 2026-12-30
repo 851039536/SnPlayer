@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../providers/video_tool_task_controller.dart';
 import '../../theme/app_font_size.dart';
+import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 
 /// 非模态后台任务进度横幅：空闲时不占位，任务进行中显示阶段、文件名、进度与取消按钮
@@ -40,7 +41,7 @@ class VideoToolTaskBanner extends StatelessWidget {
             children: [
               Icon(
                 Icons.movie_filter_rounded,
-                size: AppFontSize.compact + 2,
+                size: AppSizes.iconXs,
                 color: colorScheme.primary,
               ),
               const SizedBox(width: AppSpacing.spacing2),
@@ -66,7 +67,7 @@ class VideoToolTaskBanner extends StatelessWidget {
                         Expanded(
                           child: LinearProgressIndicator(
                             value: value,
-                            minHeight: 4,
+                            minHeight: AppSizes.playerTrackHeight,
                           ),
                         ),
                         if (percentText.isNotEmpty) ...[
