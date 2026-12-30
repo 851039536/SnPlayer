@@ -31,7 +31,7 @@ void main() {
     // 首页被锁屏门禁包住，初始只显示像素壁画，不提前构建视频列表。
     expect(find.byType(HomeLockGate), findsOneWidget);
     expect(find.byType(HomeLockOverlay), findsOneWidget);
-    expect(find.text('轻触画面三次'), findsOneWidget);
+    expect(find.text('轻触画面三次'), findsNothing);
 
     // 卸载门禁，取消整分钟定时器，避免测试结束仍有待处理 Timer。
     await tester.pumpWidget(const SizedBox.shrink());

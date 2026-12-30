@@ -3,7 +3,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../theme/app_font_size.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/pixel_lock_palette.dart';
 import 'pixel_clock.dart';
@@ -81,30 +80,7 @@ class HomeLockOverlay extends StatelessWidget {
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
                             alignment: Alignment.bottomCenter,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                PixelClock(now: now, compact: compact),
-                                const SizedBox(height: AppSpacing.spacing2),
-                                const ExcludeSemantics(
-                                  child: Text(
-                                    '轻触画面三次',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color: PixelLockPalette.clockHint,
-                                      fontSize: AppFontSize.xs,
-                                      letterSpacing: 1.5,
-                                      shadows: <Shadow>[
-                                        Shadow(
-                                          color: PixelLockPalette.clockShadow,
-                                          offset: Offset(0, 1),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
+                            child: PixelClock(now: now, compact: compact),
                           ),
                         ),
                       ),

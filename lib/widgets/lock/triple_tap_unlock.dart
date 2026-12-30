@@ -72,7 +72,7 @@ class _TripleTapUnlockState extends State<TripleTapUnlock> {
       container: true,
       explicitChildNodes: true,
       label: '首页已锁定',
-      value: _progress == 0 ? '轻触画面三次解锁' : '已轻触 $_progress 次，共三次',
+      value: _progress == 0 ? null : '已点亮 $_progress 个萤火',
       liveRegion: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,

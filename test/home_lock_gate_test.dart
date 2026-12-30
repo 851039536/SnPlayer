@@ -24,7 +24,7 @@ void main() {
     expect(find.byType(PixelMural), findsOneWidget);
     expect(find.byType(PixelClock), findsOneWidget);
     expect(tester.widget<PixelClock>(find.byType(PixelClock)).now, now);
-    expect(find.text('轻触画面三次'), findsOneWidget);
+    expect(find.text('轻触画面三次'), findsNothing);
     expect(find.text('HOME'), findsNothing);
     expect(initCount, 0);
 
