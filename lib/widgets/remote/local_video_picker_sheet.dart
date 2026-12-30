@@ -149,7 +149,7 @@ class _LocalVideoPickerSheetState extends State<LocalVideoPickerSheet> {
               OutlinedButton(
                 onPressed: () => Navigator.of(context).pop(),
                 style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(AppSizes.playerTouchHeight),
+                  minimumSize: const Size(0, AppSizes.playerTouchHeight),
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppSpacing.spacing4,
                     vertical: AppSpacing.spacing2,

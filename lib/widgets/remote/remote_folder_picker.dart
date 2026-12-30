@@ -190,8 +190,7 @@ class _RemoteFolderPickerState extends State<RemoteFolderPicker> {
                   OutlinedButton(
                     onPressed: () => Navigator.of(context).pop(),
                     style: OutlinedButton.styleFrom(
-                      minimumSize:
-                          const Size.fromHeight(AppSizes.playerTouchHeight),
+                      minimumSize: const Size(0, AppSizes.playerTouchHeight),
                     ),
                     child: const Text('取消'),
                   ),
