@@ -155,6 +155,14 @@ class VideoToolPipeline {
       );
       final probes = sources.probes;
       token?.throwIfCancelled();
+      if (trimMode.isFast) {
+        for (int i = 0; i < probes.length; i++) {
+          VideoToolValidation.ensureFastCopySupported(
+            probes[i],
+            segment: '第 ${i + 1} 段',
+          );
+        }
+      }
       VideoToolValidation.ensureMergeCompatible(
         probes,
         requireCodecMatch: trimMode.isFast,
@@ -306,6 +314,9 @@ class VideoToolPipeline {
         await _deps.probe(sourceTemp),
       );
       token?.throwIfCancelled();
+      if (trimMode.isFast) {
+        VideoToolValidation.ensureFastCopySupported(probe);
+      }
       int? clipStart;
       int? clipEnd;
       if (range != null) {

@@ -24,6 +24,7 @@ class VideoToolErrorMapper {
   static const String mergeSpecMismatch = 'MERGE_SPEC_MISMATCH';
   static const String mergeAudioMismatch = 'MERGE_AUDIO_MISMATCH';
   static const String mergeCodecMismatch = 'MERGE_CODEC_MISMATCH';
+  static const String fastUnsupported = 'FAST_UNSUPPORTED';
   static const String mergeNotEnough = 'MERGE_NOT_ENOUGH';
   static const String mergeTooMany = 'MERGE_TOO_MANY';
   static const String invalidRange = 'INVALID_RANGE';
@@ -63,6 +64,8 @@ class VideoToolErrorMapper {
         return noVideoTrack;
       case 'INVALID_ARGS':
         return probeFailed;
+      case 'FAST_UNSUPPORTED':
+        return fastUnsupported;
       case 'BUSY':
         return busy;
       case 'OUTPUT_EXISTS':
@@ -103,6 +106,10 @@ class VideoToolErrorMapper {
         return detail == null
             ? '快速合并要求片段编码格式一致，可切换到精确模式重编码合并'
             : '快速合并要求片段编码格式一致（$detail），可切换到精确模式重编码合并';
+      case fastUnsupported:
+        return detail == null
+            ? '该视频不支持快速流拷贝，请切换到「精确模式」重编码处理'
+            : '该视频不支持快速流拷贝（$detail），请切换到「精确模式」重编码处理';
       case mergeNotEnough:
         return '合并至少需要 2 个片段';
       case mergeTooMany:

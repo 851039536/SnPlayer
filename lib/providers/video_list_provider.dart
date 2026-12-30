@@ -20,6 +20,7 @@ import '../services/video_metadata_store.dart';
 import 'crypto_operations.dart';
 import 'crypto_progress_controller.dart';
 import 'thumbnail_loader.dart';
+import 'video_tool_task_controller.dart';
 import 'video_list_query.dart';
 import 'video_tool_operations.dart';
 
@@ -90,8 +91,13 @@ class VideoListProvider extends ChangeNotifier {
     reloadVideos: loadVideos,
   );
 
+  late final VideoToolTaskController _videoToolTask = VideoToolTaskController();
+
   /// 视频工具（裁剪/合并/压缩）操作门面
   VideoToolOperations get videoTools => _videoTools;
+
+  /// 视频工具后台任务状态（非模态进度横幅数据源）
+  VideoToolTaskController get videoToolTask => _videoToolTask;
 
   /// 启动缓存清理是否已触发（仅首次成功初始化目录后执行一次）
   bool _startupCleanupDone = false;
@@ -440,6 +446,7 @@ class VideoListProvider extends ChangeNotifier {
     _loadGeneration++;
     _thumbnails.removeListener(notifyListeners);
     _thumbnails.dispose();
+    _videoToolTask.dispose();
     super.dispose();
   }
 }

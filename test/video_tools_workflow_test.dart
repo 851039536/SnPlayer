@@ -218,7 +218,7 @@ void main() {
       expect(failed.trimNotice, isEmpty);
     });
 
-    testWidgets('runMerge 传入当前模式；快速模式实际重编码时提示未满足流拷贝条件',
+    testWidgets('runMerge 传入当前模式；快速模式不再自动回退重编码（提示保持已生成）',
         (tester) async {
       late BuildContext context;
       await tester.pumpWidget(
@@ -265,8 +265,7 @@ void main() {
       workflow.cutToMergeList();
       await workflow.runMerge(context, ops);
       expect(ops.cropMode, VideoTrimMode.fast);
-      expect(notices.last, contains('已生成「demo_裁剪.mp4」'));
-      expect(notices.last, contains('未满足流拷贝条件'));
+      expect(notices.last, '已生成「demo_裁剪.mp4」');
 
       ops.cropMode = null;
       workflow.setTrimMode(VideoTrimMode.precise);

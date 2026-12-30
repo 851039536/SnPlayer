@@ -1,0 +1,455 @@
+package com.snplayer.sn_player.video
+
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.os.SystemClock
+import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** 不满足流拷贝条件（需切换到精确模式重编码） */
+class StreamCopyUnsupportedException(message: String) : Exception(message)
+
+/** 流拷贝被取消 */
+class StreamCopyCancelledException : Exception()
+
+/**
+ * 原生无损流拷贝（MediaExtractor + MediaMuxer）：关键帧对齐裁剪与多段顺序合并，不做任何重编码。
+ *
+ * 预检不通过（编码不在 MP4 封装白名单、片段编码参数/CSD 不一致、关键帧定位失败等）
+ * 直接抛 [StreamCopyUnsupportedException]，绝不回退到重编码。
+ * 起点不在关键帧时通过 SEEK_TO_PREVIOUS_SYNC 吸附到不晚于起点的最近关键帧；终点按时间戳截断。
+ */
+object VideoStreamCopy {
+    private const val PROGRESS_INTERVAL_MS = 200L
+    private const val BUFFER_INITIAL_BYTES = 1 shl 20
+    private const val BUFFER_GROW_MARGIN_BYTES = 64 * 1024
+    private const val FRAME_RATE_KEY = "frame-rate"
+    private const val DEFAULT_FRAME_DURATION_US = 33333L
+
+    private val VIDEO_CODECS = setOf(
+        "video/avc",
+        "video/hevc",
+        "video/mp4v-es",
+        "video/3gpp"
+    )
+    private val AUDIO_CODECS = setOf(
+        "audio/mp4a-latm",
+        "audio/amr-wb",
+        "audio/amr-nb"
+    )
+
+    fun run(
+        request: VideoTransformRequest,
+        cancelled: AtomicBoolean,
+        onProgress: (Double) -> Unit
+    ) {
+        val plans = request.clips.mapIndexed { index, clip -> planClip(request, index, clip) }
+        checkCompatibility(plans)
+        val muxer = MediaMuxer(request.outputPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        var muxerStarted = false
+        try {
+            val rotation = plans.first().rotation
+            if (rotation != 0) {
+                muxer.setOrientationHint(rotation)
+            }
+            val videoTrackOut = muxer.addTrack(plans.first().videoFormat)
+            val firstAudioFormat = plans.first().audioFormat
+            val hasAudio = request.hasAudio && firstAudioFormat != null
+            val audioTrackOut = if (hasAudio) {
+                muxer.addTrack(firstAudioFormat!!)
+            } else {
+                -1
+            }
+            muxer.start()
+            muxerStarted = true
+
+            val totalWeight = plans.sumOf { weightOf(it) }.coerceAtLeast(1L)
+            var completedWeight = 0L
+            var outputOffsetUs = 0L
+            var lastFraction = 0.0
+            var buffer = ByteBuffer.allocateDirect(BUFFER_INITIAL_BYTES)
+            val bufferInfo = MediaCodec.BufferInfo()
+
+            fun report(fraction: Double) {
+                val clamped = fraction.coerceIn(0.0, 1.0)
+                if (clamped > lastFraction) {
+                    lastFraction = clamped
+                    onProgress(clamped)
+                }
+            }
+
+            for ((clipIndex, plan) in plans.withIndex()) {
+                checkCancelled(cancelled)
+                val weight = weightOf(plan)
+                val videoExtractor = MediaExtractor()
+                val audioExtractor = if (hasAudio) MediaExtractor() else null
+                try {
+                    videoExtractor.setDataSource(plan.path)
+                    videoExtractor.selectTrack(plan.videoTrackIndex)
+                    val requestedStartUs = plan.startUs
+                    if (requestedStartUs != null && requestedStartUs > 0) {
+                        videoExtractor.seekTo(
+                            requestedStartUs,
+                            MediaExtractor.SEEK_TO_PREVIOUS_SYNC
+                        )
+                    }
+                    val firstVideoUs = videoExtractor.sampleTime
+                    if (firstVideoUs < 0) {
+                        throw StreamCopyUnsupportedException("第 ${clipIndex + 1} 段起点超出视频时长")
+                    }
+                    val endLimitUs = plan.endUs ?: Long.MAX_VALUE
+
+                    if (audioExtractor != null) {
+                        audioExtractor.setDataSource(plan.path)
+                        audioExtractor.selectTrack(plan.audioTrackIndex)
+                        if (firstVideoUs > 0) {
+                            audioExtractor.seekTo(
+                                firstVideoUs,
+                                MediaExtractor.SEEK_TO_PREVIOUS_SYNC
+                            )
+                        }
+                        while (audioExtractor.sampleTime >= 0 &&
+                            audioExtractor.sampleTime < firstVideoUs
+                        ) {
+                            audioExtractor.advance()
+                        }
+                    }
+
+                    var maxVideoRelUs = 0L
+                    var videoSamples = 0
+                    var lastProgressAtMs = 0L
+                    while (true) {
+                        checkCancelled(cancelled)
+                        val sampleTimeUs = videoExtractor.sampleTime
+                        if (sampleTimeUs < 0 || sampleTimeUs >= endLimitUs) {
+                            break
+                        }
+                        if (sampleTimeUs < firstVideoUs) {
+                            videoExtractor.advance()
+                            continue
+                        }
+                        val size = videoExtractor.sampleSize.toInt()
+                        if (size <= 0) {
+                            videoExtractor.advance()
+                            continue
+                        }
+                        if (size > buffer.capacity()) {
+                            buffer = ByteBuffer.allocateDirect(size + BUFFER_GROW_MARGIN_BYTES)
+                        }
+                        val read = videoExtractor.readSampleData(buffer, 0)
+                        if (read > 0) {
+                            val relUs = sampleTimeUs - firstVideoUs
+                            bufferInfo.set(
+                                0,
+                                read,
+                                outputOffsetUs + relUs,
+                                keyFrameFlag(videoExtractor.sampleFlags)
+                            )
+                            muxer.writeSampleData(videoTrackOut, buffer, bufferInfo)
+                            videoSamples++
+                            if (relUs > maxVideoRelUs) {
+                                maxVideoRelUs = relUs
+                            }
+                            val nowMs = SystemClock.uptimeMillis()
+                            if (nowMs - lastProgressAtMs >= PROGRESS_INTERVAL_MS) {
+                                lastProgressAtMs = nowMs
+                                report(
+                                    (completedWeight + relUs.coerceAtMost(weight))
+                                        .toDouble() / totalWeight
+                                )
+                            }
+                        }
+                        videoExtractor.advance()
+                    }
+                    if (videoSamples == 0) {
+                        throw StreamCopyUnsupportedException("第 ${clipIndex + 1} 段选区没有可拷贝的视频帧")
+                    }
+
+                    if (audioExtractor != null) {
+                        while (true) {
+                            checkCancelled(cancelled)
+                            val sampleTimeUs = audioExtractor.sampleTime
+                            if (sampleTimeUs < 0 || sampleTimeUs >= endLimitUs) {
+                                break
+                            }
+                            if (sampleTimeUs < firstVideoUs) {
+                                audioExtractor.advance()
+                                continue
+                            }
+                            val size = audioExtractor.sampleSize.toInt()
+                            if (size <= 0) {
+                                audioExtractor.advance()
+                                continue
+                            }
+                            if (size > buffer.capacity()) {
+                                buffer = ByteBuffer.allocateDirect(size + BUFFER_GROW_MARGIN_BYTES)
+                            }
+                            val read = audioExtractor.readSampleData(buffer, 0)
+                            if (read > 0) {
+                                bufferInfo.set(
+                                    0,
+                                    read,
+                                    outputOffsetUs + (sampleTimeUs - firstVideoUs),
+                                    0
+                                )
+                                muxer.writeSampleData(audioTrackOut, buffer, bufferInfo)
+                            }
+                            audioExtractor.advance()
+                        }
+                    }
+
+                    val planEndUs = plan.endUs
+                    val spanUs = if (planEndUs != null) {
+                        (planEndUs - firstVideoUs).coerceAtLeast(1L)
+                    } else {
+                        maxVideoRelUs + estimateFrameDurationUs(plan.videoFormat)
+                    }
+                    completedWeight += weight
+                    outputOffsetUs += spanUs
+                    report(completedWeight.toDouble() / totalWeight)
+                } finally {
+                    try {
+                        videoExtractor.release()
+                    } catch (_: Exception) {
+                        // 忽略释放异常
+                    }
+                    if (audioExtractor != null) {
+                        try {
+                            audioExtractor.release()
+                        } catch (_: Exception) {
+                            // 忽略释放异常
+                        }
+                    }
+                }
+            }
+            report(1.0)
+        } finally {
+            if (muxerStarted) {
+                try {
+                    muxer.stop()
+                } catch (_: Exception) {
+                    // 样本不足等情况下 stop 可能抛错，不覆盖原始异常
+                }
+            }
+            try {
+                muxer.release()
+            } catch (_: Exception) {
+                // 忽略释放异常
+            }
+        }
+    }
+
+    private class ClipPlan(
+        val path: String,
+        val videoTrackIndex: Int,
+        val audioTrackIndex: Int,
+        val videoFormat: MediaFormat,
+        val audioFormat: MediaFormat?,
+        val startUs: Long?,
+        val endUs: Long?,
+        val rotation: Int,
+        val estimatedSpanUs: Long
+    )
+
+    private fun planClip(
+        request: VideoTransformRequest,
+        index: Int,
+        clip: TransformClip
+    ): ClipPlan {
+        val segment = "第 ${index + 1} 段"
+        if (!File(clip.path).isFile) {
+            throw IOException("${segment}源文件不存在")
+        }
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(clip.path)
+            var videoIndex = -1
+            var audioIndex = -1
+            for (i in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
+                if (videoIndex < 0 && mime.startsWith("video/")) {
+                    videoIndex = i
+                } else if (audioIndex < 0 && mime.startsWith("audio/")) {
+                    audioIndex = i
+                }
+            }
+            if (videoIndex < 0) {
+                throw StreamCopyUnsupportedException("${segment}不包含视频轨")
+            }
+            val videoFormat = extractor.getTrackFormat(videoIndex)
+            val videoMime = videoFormat.getString(MediaFormat.KEY_MIME) ?: ""
+            if (videoMime !in VIDEO_CODECS) {
+                throw StreamCopyUnsupportedException(
+                    "${segment}视频编码 ${codecLabel(videoMime)} 不支持流拷贝"
+                )
+            }
+            val audioFormat: MediaFormat?
+            if (request.hasAudio) {
+                if (audioIndex < 0) {
+                    throw StreamCopyUnsupportedException("${segment}缺少音轨")
+                }
+                audioFormat = extractor.getTrackFormat(audioIndex)
+                val audioMime = audioFormat.getString(MediaFormat.KEY_MIME) ?: ""
+                if (audioMime !in AUDIO_CODECS) {
+                    throw StreamCopyUnsupportedException(
+                        "${segment}音频编码 ${codecLabel(audioMime)} 不支持流拷贝"
+                    )
+                }
+            } else {
+                audioFormat = null
+            }
+            val durationUs = if (videoFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                try {
+                    videoFormat.getLong(MediaFormat.KEY_DURATION)
+                } catch (_: Exception) {
+                    0L
+                }
+            } else {
+                0L
+            }
+            val startUs = (clip.startMs ?: 0L) * 1000L
+            val endUs = clip.endMs?.let { it * 1000L }
+            val estimatedSpanUs = when {
+                endUs != null -> (endUs - startUs).coerceAtLeast(1L)
+                durationUs > startUs -> durationUs - startUs
+                else -> 0L
+            }
+            val rotation = if (videoFormat.containsKey(MediaFormat.KEY_ROTATION)) {
+                try {
+                    videoFormat.getInteger(MediaFormat.KEY_ROTATION)
+                } catch (_: Exception) {
+                    0
+                }
+            } else {
+                0
+            }
+            return ClipPlan(
+                path = clip.path,
+                videoTrackIndex = videoIndex,
+                audioTrackIndex = audioIndex,
+                videoFormat = videoFormat,
+                audioFormat = audioFormat,
+                startUs = startUs.takeIf { it > 0 },
+                endUs = endUs,
+                rotation = rotation,
+                estimatedSpanUs = estimatedSpanUs
+            )
+        } finally {
+            try {
+                extractor.release()
+            } catch (_: Exception) {
+                // 忽略释放异常
+            }
+        }
+    }
+
+    private fun checkCompatibility(plans: List<ClipPlan>) {
+        val first = plans.first()
+        val firstVideoMime = first.videoFormat.getString(MediaFormat.KEY_MIME)
+        for (i in 1 until plans.size) {
+            val plan = plans[i]
+            val segment = "第 ${i + 1} 段"
+            if (plan.videoFormat.getString(MediaFormat.KEY_MIME) != firstVideoMime ||
+                !csdBytes(plan.videoFormat, "csd-0")
+                    .contentEquals(csdBytes(first.videoFormat, "csd-0")) ||
+                !csdBytes(plan.videoFormat, "csd-1")
+                    .contentEquals(csdBytes(first.videoFormat, "csd-1"))
+            ) {
+                throw StreamCopyUnsupportedException("${segment}视频编码参数与第 1 段不一致")
+            }
+            val audio = plan.audioFormat
+            val firstAudio = first.audioFormat
+            if ((audio == null) != (firstAudio == null)) {
+                throw StreamCopyUnsupportedException("${segment}音轨状态与第 1 段不一致")
+            }
+            if (audio != null && firstAudio != null) {
+                if (audio.getString(MediaFormat.KEY_MIME) !=
+                    firstAudio.getString(MediaFormat.KEY_MIME) ||
+                    audio.getIntegerOrZero(MediaFormat.KEY_SAMPLE_RATE) !=
+                    firstAudio.getIntegerOrZero(MediaFormat.KEY_SAMPLE_RATE) ||
+                    audio.getIntegerOrZero(MediaFormat.KEY_CHANNEL_COUNT) !=
+                    firstAudio.getIntegerOrZero(MediaFormat.KEY_CHANNEL_COUNT) ||
+                    !csdBytes(audio, "csd-0").contentEquals(csdBytes(firstAudio, "csd-0"))
+                ) {
+                    throw StreamCopyUnsupportedException("${segment}音频编码参数与第 1 段不一致")
+                }
+            }
+        }
+    }
+
+    private fun weightOf(plan: ClipPlan): Long =
+        if (plan.estimatedSpanUs > 0) plan.estimatedSpanUs else 1L
+
+    private fun checkCancelled(cancelled: AtomicBoolean) {
+        if (cancelled.get() || Thread.currentThread().isInterrupted) {
+            throw StreamCopyCancelledException()
+        }
+    }
+
+    private fun keyFrameFlag(sampleFlags: Int): Int {
+        return if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+            MediaCodec.BUFFER_FLAG_KEY_FRAME
+        } else {
+            0
+        }
+    }
+
+    private fun csdBytes(format: MediaFormat, key: String): ByteArray? {
+        val buffer = try {
+            format.getByteBuffer(key)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val duplicate = buffer.duplicate()
+        val bytes = ByteArray(duplicate.remaining())
+        duplicate.get(bytes)
+        return bytes
+    }
+
+    private fun estimateFrameDurationUs(format: MediaFormat): Long {
+        val fps = try {
+            if (format.containsKey(FRAME_RATE_KEY)) format.getInteger(FRAME_RATE_KEY) else 0
+        } catch (_: Exception) {
+            0
+        }
+        return if (fps > 0) {
+            (1_000_000L / fps).coerceAtLeast(1000L)
+        } else {
+            DEFAULT_FRAME_DURATION_US
+        }
+    }
+
+    private fun MediaFormat.getIntegerOrZero(key: String): Int {
+        if (!containsKey(key)) {
+            return 0
+        }
+        return try {
+            getInteger(key)
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    private fun codecLabel(mime: String): String {
+        return when (mime) {
+            "video/avc" -> "H.264"
+            "video/hevc" -> "H.265"
+            "video/mp4v-es" -> "MPEG-4"
+            "video/3gpp" -> "H.263"
+            "video/x-vnd.on2.vp8" -> "VP8"
+            "video/x-vnd.on2.vp9" -> "VP9"
+            "video/av01" -> "AV1"
+            "audio/mp4a-latm" -> "AAC"
+            "audio/amr-wb" -> "AMR-WB"
+            "audio/amr-nb" -> "AMR-NB"
+            "audio/opus" -> "Opus"
+            "audio/vorbis" -> "Vorbis"
+            "audio/mpeg" -> "MP3"
+            else -> mime.ifEmpty { "未知" }
+        }
+    }
+}

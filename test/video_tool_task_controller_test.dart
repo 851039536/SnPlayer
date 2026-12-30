@@ -1,0 +1,98 @@
+// test/video_tool_task_controller_test.dart — 视频工具后台任务控制器与进度横幅单测（非模态/单任务/取消/横幅展示）
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sn_player/providers/video_tool_task_controller.dart';
+import 'package:sn_player/services/video_tool_pipeline.dart';
+import 'package:sn_player/utils/video_tool_errors.dart';
+import 'package:sn_player/widgets/video_tools/video_tool_task_banner.dart';
+
+const _outcome = VideoToolOutcome(
+  outputPath: '/lock/out.enc',
+  fileIdHex: 'id',
+  displayName: 'out.mp4',
+);
+
+void main() {
+  test('run 期间 active、进度可达、结束/异常后清空并可再次运行', () async {
+    final tasks = VideoToolTaskController();
+    var notifications = 0;
+    tasks.addListener(() => notifications++);
+    final gate = Completer<VideoToolOutcome>();
+    final future = tasks.run('正在合并视频', 'a.mp4', (controller) async {
+      expect(tasks.active, isTrue);
+      expect(controller.label, '正在合并视频');
+      expect(controller.fileName, 'a.mp4');
+      controller.updateProgress(0.5);
+      expect(notifications, greaterThanOrEqualTo(2));
+      return gate.future;
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(tasks.active, isTrue);
+    expect(tasks.current!.progress, 0.5);
+    gate.complete(_outcome);
+    expect((await future).displayName, 'out.mp4');
+    expect(tasks.active, isFalse);
+    expect(tasks.current, isNull);
+
+    await expectLater(
+      tasks.run('正在压缩视频', 'b.mp4', (controller) async {
+        throw const VideoToolException(VideoToolErrorMapper.cancelled);
+      }),
+      throwsA(isA<VideoToolException>()),
+    );
+    expect(tasks.active, isFalse);
+  });
+
+  test('单任务互斥：进行中再次 run 抛 BUSY', () async {
+    final tasks = VideoToolTaskController();
+    final gate = Completer<VideoToolOutcome>();
+    final first = tasks.run('正在合并视频', 'a.mp4', (controller) => gate.future);
+    await Future<void>.delayed(Duration.zero);
+    await expectLater(
+      tasks.run('正在压缩视频', 'b.mp4', (controller) async => _outcome),
+      throwsA(
+        isA<VideoToolException>().having(
+          (e) => e.code,
+          'code',
+          VideoToolErrorMapper.busy,
+        ),
+      ),
+    );
+    gate.complete(_outcome);
+    await first;
+    expect(tasks.active, isFalse);
+  });
+
+  testWidgets('进度横幅：任务中显示阶段/文件/百分比，点击取消触发 requestCancel，结束后消失',
+      (tester) async {
+    final tasks = VideoToolTaskController();
+    final gate = Completer<VideoToolOutcome>();
+    var cancelRequested = false;
+    final run = tasks.run('正在合并视频', 'a.mp4', (controller) async {
+      controller.bindCancel(() {
+        cancelRequested = true;
+      });
+      controller.updateProgress(0.4);
+      return gate.future;
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: VideoToolTaskBanner(controller: tasks)),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('正在合并视频 · a.mp4'), findsOneWidget);
+    expect(find.text('40%'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pump();
+    expect(cancelRequested, isTrue);
+    expect(find.text('正在取消…'), findsOneWidget);
+    gate.complete(_outcome);
+    await run;
+    await tester.pump();
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
+}

@@ -65,6 +65,30 @@ class VideoToolValidation {
     return clamped;
   }
 
+  /// 快速流拷贝编码白名单预检（编码字段缺失时跳过，由原生流拷贝预检最终判定）
+  static void ensureFastCopySupported(VideoToolProbe probe, {String? segment}) {
+    final prefix = segment ?? '';
+    final videoMime = probe.videoCodecMime;
+    if (videoMime.isNotEmpty &&
+        !VideoToolsConfig.fastCopyVideoCodecMimes.contains(videoMime)) {
+      throw VideoToolException(
+        VideoToolErrorMapper.fastUnsupported,
+        detail: '$prefix视频编码 ${VideoToolMetrics.codecLabel(videoMime)}',
+      );
+    }
+    if (!probe.hasAudio) {
+      return;
+    }
+    final audioMime = probe.audioCodecMime;
+    if (audioMime.isNotEmpty &&
+        !VideoToolsConfig.fastCopyAudioCodecMimes.contains(audioMime)) {
+      throw VideoToolException(
+        VideoToolErrorMapper.fastUnsupported,
+        detail: '$prefix音频编码 ${VideoToolMetrics.codecLabel(audioMime)}',
+      );
+    }
+  }
+
   /// 校验合并片段规格（分辨率/旋转/音轨一致；快速模式另要求编码格式一致）
   static void ensureMergeCompatible(
     List<VideoToolProbe> probes, {

@@ -402,12 +402,7 @@ class VideoToolsWorkflow extends ChangeNotifier {
         );
       }
       if (context.mounted) {
-        final generated = '已生成「${outcome.displayName}」';
-        if (_trimMode.isFast && outcome.transmuxed == false) {
-          _showNotice(context, '$generated（未满足流拷贝条件，已自动重编码）');
-        } else {
-          _showNotice(context, generated);
-        }
+        _showNotice(context, '已生成「${outcome.displayName}」');
       }
     } on VideoToolException catch (e) {
       if (!context.mounted) {

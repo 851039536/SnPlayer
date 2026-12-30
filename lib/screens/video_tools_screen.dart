@@ -13,6 +13,7 @@ import '../theme/app_spacing.dart';
 import '../utils/video_tool_errors.dart';
 import '../widgets/video_tools/video_preview_dock.dart';
 import '../widgets/video_tools/video_tool_picker.dart';
+import '../widgets/video_tools/video_tool_task_banner.dart';
 import '../widgets/video_tools/video_tools_clip_panel.dart';
 import '../widgets/video_tools/video_tools_compress_panel.dart';
 import '../widgets/video_tools/video_tools_tab_bar.dart';
@@ -212,37 +213,48 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
             listenable: _listenable,
             builder: (context, _) {
               final workflow = _workflow;
-              return SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.spacing4,
-                  AppSpacing.spacing2,
-                  AppSpacing.spacing4,
-                  AppSpacing.spacing6,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      '片段一次合并成一个视频 · 压缩保留原文件',
-                      style: textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                        fontSize: AppFontSize.xs,
+              final taskController =
+                  context.read<VideoListProvider?>()?.videoToolTask;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (taskController != null)
+                    VideoToolTaskBanner(controller: taskController),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.spacing4,
+                        AppSpacing.spacing2,
+                        AppSpacing.spacing4,
+                        AppSpacing.spacing6,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            '片段一次合并成一个视频 · 压缩保留原文件',
+                            style: textTheme.bodySmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                              fontSize: AppFontSize.xs,
+                            ),
+                          ),
+                          const SizedBox(height: AppSpacing.spacing3),
+                          VideoToolsTabBar(
+                            currentIndex: _tab,
+                            mergeCount: workflow.selectedClipCount,
+                            compressCount: workflow.compressItems.length,
+                            onChanged: _switchTab,
+                          ),
+                          const SizedBox(height: AppSpacing.spacing3),
+                          if (_tab == _mergeTab)
+                            ..._buildMergeTab(context)
+                          else
+                            _buildCompressTab(context),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: AppSpacing.spacing3),
-                    VideoToolsTabBar(
-                      currentIndex: _tab,
-                      mergeCount: workflow.selectedClipCount,
-                      compressCount: workflow.compressItems.length,
-                      onChanged: _switchTab,
-                    ),
-                    const SizedBox(height: AppSpacing.spacing3),
-                    if (_tab == _mergeTab)
-                      ..._buildMergeTab(context)
-                    else
-                      _buildCompressTab(context),
-                  ],
-                ),
+                  ),
+                ],
               );
             },
           ),

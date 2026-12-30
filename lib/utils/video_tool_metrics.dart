@@ -109,7 +109,7 @@ class VideoToolMetrics {
       return (
         code: 'MERGE_CODEC_MISMATCH',
         detail:
-            '第 1 段为 ${_codecLabel(first.videoCodecMime)}，$segment为 ${_codecLabel(probe.videoCodecMime)}',
+            '第 1 段为 ${codecLabel(first.videoCodecMime)}，$segment为 ${codecLabel(probe.videoCodecMime)}',
       );
     }
     if (!first.hasAudio || !probe.hasAudio) {
@@ -121,7 +121,7 @@ class VideoToolMetrics {
       return (
         code: 'MERGE_CODEC_MISMATCH',
         detail:
-            '第 1 段音频为 ${_codecLabel(first.audioCodecMime)}，$segment为 ${_codecLabel(probe.audioCodecMime)}',
+            '第 1 段音频为 ${codecLabel(first.audioCodecMime)}，$segment为 ${codecLabel(probe.audioCodecMime)}',
       );
     }
     if (first.audioSampleRate > 0 &&
@@ -143,7 +143,8 @@ class VideoToolMetrics {
     return null;
   }
 
-  static String _codecLabel(String mime) {
+  /// 编码 MIME 的可读名称（用于错误详情）
+  static String codecLabel(String mime) {
     switch (mime) {
       case 'video/avc':
         return 'H.264';

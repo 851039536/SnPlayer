@@ -1,6 +1,7 @@
 // lib/screens/video_tool_ui.dart — 视频工具共用 UI 辅助（错误弹窗/密码收集/解锁预览/进度与提示回调）
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../models/video_item.dart';
 import '../providers/video_list_provider.dart';
@@ -10,7 +11,6 @@ import '../services/video_tool_password_service.dart';
 import '../utils/video_tool_errors.dart';
 import '../widgets/app_dialog.dart';
 import '../widgets/app_snack_bar.dart';
-import '../widgets/video_tools/video_tool_progress_dialog.dart';
 import '../widgets/video_dialogs.dart';
 
 /// 带模态进度弹窗地执行视频工具任务（测试可注入不弹窗版本）
@@ -72,7 +72,7 @@ class VideoToolUi {
     AppSnackBar.show(context, message);
   }
 
-  /// 弹模态进度窗执行任务（默认实现，测试可替换为不弹窗回调）
+  /// 以非模态后台任务执行（进度横幅展示，不阻塞页面；测试可注入不弹窗回调）
   static Future<VideoToolOutcome> runProgress(
     BuildContext context, {
     required String label,
@@ -81,12 +81,8 @@ class VideoToolUi {
       VideoToolProgressController controller,
     ) action,
   }) {
-    return VideoToolProgressDialog.run<VideoToolOutcome>(
-      context,
-      label: label,
-      fileName: fileName,
-      action: action,
-    );
+    final tasks = context.read<VideoListProvider>().videoToolTask;
+    return tasks.run(label, fileName, action);
   }
 
   /// 裁剪预览前确保自定义密码文件已解锁（写入本次运行内存缓存）

@@ -253,7 +253,7 @@ class VideoToolsTrimPanel extends StatelessWidget {
                 if (trimMode.isFast)
                   Text(
                     '快速模式按关键帧切割、不重编码，速度快且画质无损；'
-                    '起点会吸附到最近的关键帧（可能偏差几秒）。需要帧级精确请切到「精确（重编码）」。',
+                    '起点会吸附到最近的关键帧（可能偏差几秒）。不支持流拷贝的编码会提示切换「精确（重编码）」。',
                     style: hintStyle,
                   ),
                 const SizedBox(height: AppSpacing.spacing2),

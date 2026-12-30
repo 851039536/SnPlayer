@@ -12,14 +12,15 @@ import '../services/permission_service.dart';
 import '../theme/app_spacing.dart';
 import '../widgets/app_snack_bar.dart';
 import '../widgets/folder_tabs.dart';
-import '../widgets/status_view.dart';
 import '../widgets/video_collection.dart';
 import '../widgets/video_dialogs.dart';
 import '../widgets/video_list_app_bar.dart';
 import '../widgets/video_list_bottom_bar.dart';
 import '../widgets/video_list_toolbar.dart';
+import '../widgets/video_tools/video_tool_task_banner.dart';
 import 'list_actions_handler.dart';
 import 'video_actions_handler.dart';
+import 'video_list_startup_view.dart';
 import 'visible_thumbnail_scheduler.dart';
 
 enum _StartupPhase { loading, permissionRequired, error, ready }
@@ -340,7 +341,22 @@ class _VideoListScreenState extends State<VideoListScreen>
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     if (_phase != _StartupPhase.ready) {
-      return _buildStartupScaffold(colorScheme);
+      final mode = _phase == _StartupPhase.loading
+          ? VideoListStartupMode.loading
+          : _phase == _StartupPhase.permissionRequired
+              ? VideoListStartupMode.permissionRequired
+              : VideoListStartupMode.error;
+      return Scaffold(
+        backgroundColor: colorScheme.surface,
+        body: VideoListStartupView(
+          mode: mode,
+          startupError: _startupError,
+          permissionRequirement: _permissionRequirement,
+          permissionRequestInFlight: _permissionRequestInFlight,
+          onRetry: () => unawaited(_initApp()),
+          onGrantPermission: () => unawaited(_onGrantPermission()),
+        ),
+      );
     }
     return Scaffold(
       appBar: _buildAppBar(),
@@ -349,6 +365,11 @@ class _VideoListScreenState extends State<VideoListScreen>
         child: CustomScrollView(
           controller: _scrollController,
           slivers: [
+            SliverToBoxAdapter(
+              child: VideoToolTaskBanner(
+                controller: context.read<VideoListProvider>().videoToolTask,
+              ),
+            ),
             SliverToBoxAdapter(
               child: VideoListToolbar(
                 onSearchChanged: _onSearchChanged,
@@ -369,51 +390,6 @@ class _VideoListScreenState extends State<VideoListScreen>
       ),
       bottomNavigationBar: VideoListBottomBar(
         onTap: () => ListActionsHandler.showStorageStats(context),
-      ),
-    );
-  }
-
-  Widget _buildStartupScaffold(ColorScheme colorScheme) {
-    final Widget body;
-    if (_phase == _StartupPhase.loading) {
-      body = const StatusView(loading: true, title: '正在初始化...');
-    } else if (_phase == _StartupPhase.permissionRequired) {
-      body = _buildPermissionView();
-    } else {
-      body = StatusView(
-        icon: Icons.error_outline_rounded,
-        title: '加载失败',
-        message: _startupError ?? '初始化失败，请重试',
-        action: FilledButton.icon(
-          onPressed: () => unawaited(_initApp()),
-          icon: const Icon(Icons.refresh_rounded),
-          label: const Text('重试'),
-        ),
-      );
-    }
-    return Scaffold(backgroundColor: colorScheme.surface, body: body);
-  }
-
-  Widget _buildPermissionView() {
-    final isManage =
-        _permissionRequirement != StoragePermissionRequirement.legacyStorage;
-    final title = isManage
-        ? '需要「所有文件访问」权限才能访问视频文件'
-        : '需要存储权限才能访问视频文件';
-    final message = isManage
-        ? 'Android 11 及以上必须开启「允许管理所有文件」权限，\n'
-            '否则无法完整访问视频目录。授权后返回应用会自动继续加载。'
-        : '请授予存储权限以访问视频文件。';
-    return StatusView(
-      icon: Icons.folder_off_rounded,
-      title: title,
-      message: _startupError == null ? message : '$message\n\n$_startupError',
-      action: FilledButton.icon(
-        onPressed: _permissionRequestInFlight
-            ? null
-            : () => unawaited(_onGrantPermission()),
-        icon: const Icon(Icons.security_rounded),
-        label: Text(isManage ? '前往授权' : '授予权限'),
       ),
     );
   }

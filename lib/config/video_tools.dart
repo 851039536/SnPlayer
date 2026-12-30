@@ -10,6 +10,21 @@ class VideoToolsConfig {
   /// 快速（关键帧对齐 + 尽量流拷贝）是否为分割/合并/裁剪的默认模式
   static const bool fastTrimDefaultEnabled = true;
 
+  /// 快速流拷贝支持的视频编码（MP4 封装白名单，与原生 `VideoStreamCopy.VIDEO_CODECS` 保持一致）
+  static const Set<String> fastCopyVideoCodecMimes = {
+    'video/avc',
+    'video/hevc',
+    'video/mp4v-es',
+    'video/3gpp',
+  };
+
+  /// 快速流拷贝支持的音频编码（MP4 封装白名单，与原生 `VideoStreamCopy.AUDIO_CODECS` 保持一致）
+  static const Set<String> fastCopyAudioCodecMimes = {
+    'audio/mp4a-latm',
+    'audio/amr-wb',
+    'audio/amr-nb',
+  };
+
   /// 合并最多片段数
   static const int mergeMaxClips = 64;
 

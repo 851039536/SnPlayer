@@ -30,6 +30,10 @@ void main() {
       VideoToolErrorMapper.busy,
     );
     expect(
+      VideoToolErrorMapper.fromNativeCode('FAST_UNSUPPORTED'),
+      VideoToolErrorMapper.fastUnsupported,
+    );
+    expect(
       VideoToolErrorMapper.fromNativeCode('UNKNOWN_CODE'),
       VideoToolErrorMapper.unknown,
     );
@@ -57,6 +61,17 @@ void main() {
     expect(
       VideoToolErrorMapper.messageFor(VideoToolErrorMapper.busy),
       contains('正在进行'),
+    );
+    expect(
+      VideoToolErrorMapper.messageFor(
+        VideoToolErrorMapper.fastUnsupported,
+        detail: '视频编码 VP9',
+      ),
+      contains('VP9'),
+    );
+    expect(
+      VideoToolErrorMapper.messageFor(VideoToolErrorMapper.fastUnsupported),
+      contains('精确模式'),
     );
   });
 }

@@ -12,11 +12,18 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Media3 Transformer 单任务控制器：处理裁剪/合并/压缩，向 Dart 回传进度与结果。
- * Transformer 与全部任务状态运行在专用 HandlerThread（application Looper），
- * 主线程只接收 Flutter 调用与回发事件；同一时间只允许一个任务，取消/释放时清理输出文件。
+ * 视频转换单任务控制器：
+ * - 拖拽/合并快速模式（request.fastMode）走 [VideoStreamCopy] 原生流拷贝（MediaExtractor+MediaMuxer），
+ *   不兼容直接失败（FAST_UNSUPPORTED），绝不回退重编码
+ * - 精确模式与压缩走 Media3 Transformer（[VideoTransformComposer]）
+ * 全部任务状态运行在专用 HandlerThread（application Looper），主线程只接收 Flutter 调用与回发事件；
+ * 流拷贝在独立工作线程执行（支持即时取消），完成/失败经 handler 归位。
  */
 @UnstableApi
 class VideoTransformController(
@@ -27,12 +34,15 @@ class VideoTransformController(
     private var transformThread: HandlerThread? = null
     private var transformHandler: Handler? = null
 
-    // 以下状态只在 transformHandler 线程读写（ensureHandler 也只在主线程调用）
+    // 以下状态只在 transformHandler 线程读写（activeTaskId 额外供流拷贝线程读取进度守卫）
+    @Volatile
     private var activeTaskId: String? = null
     private var activeOutputPath: String? = null
     private var activeTransformer: Transformer? = null
     private var cancelRequested = false
     private val progressHolder = ProgressHolder()
+    private val copyCancel = AtomicBoolean(false)
+    private var copyExecutor: ExecutorService? = null
 
     private val progressRunnable = object : Runnable {
         override fun run() {
@@ -73,6 +83,10 @@ class VideoTransformController(
             }
             try {
                 outputFile.parentFile?.mkdirs()
+                if (request.fastMode) {
+                    startStreamCopy(handler, request, result)
+                    return@post
+                }
                 val transformer = VideoTransformComposer.buildTransformer(
                     context,
                     handler.looper,
@@ -138,6 +152,7 @@ class VideoTransformController(
                 return@post
             }
             cancelRequested = true
+            copyCancel.set(true)
             handler.removeCallbacks(progressRunnable)
             val transformer = activeTransformer
             val outputPath = activeOutputPath
@@ -160,6 +175,9 @@ class VideoTransformController(
     fun release() {
         val thread = transformThread ?: return
         val handler = transformHandler
+        copyCancel.set(true)
+        copyExecutor?.shutdownNow()
+        copyExecutor = null
         transformThread = null
         transformHandler = null
         handler?.post {
@@ -180,6 +198,109 @@ class VideoTransformController(
             }
         }
         thread.quitSafely()
+    }
+
+    private fun startStreamCopy(
+        handler: Handler,
+        request: VideoTransformRequest,
+        result: MethodChannel.Result
+    ) {
+        val taskId = request.taskId
+        activeTaskId = taskId
+        activeOutputPath = request.outputPath
+        activeTransformer = null
+        cancelRequested = false
+        copyCancel.set(false)
+        replySuccessOnMain(result, true)
+        try {
+            copyExecutor().execute {
+                try {
+                    VideoStreamCopy.run(request, copyCancel) { fraction ->
+                        if (activeTaskId == taskId) {
+                            invokeOnMain(
+                                "videoTransformProgress",
+                                mapOf("taskId" to taskId, "progress" to fraction)
+                            )
+                        }
+                    }
+                    handler.post { completeStreamCopy(taskId, request) }
+                } catch (_: StreamCopyCancelledException) {
+                    handler.post { cleanupStreamCopy(taskId) }
+                } catch (e: StreamCopyUnsupportedException) {
+                    handler.post {
+                        failStreamCopy(taskId, "FAST_UNSUPPORTED", e.message ?: "不满足流拷贝条件")
+                    }
+                } catch (e: IOException) {
+                    handler.post {
+                        failStreamCopy(taskId, "IO_ERROR", e.message ?: "读写文件失败")
+                    }
+                } catch (e: Exception) {
+                    handler.post {
+                        failStreamCopy(taskId, "MUX_FAILED", e.message ?: "流拷贝失败")
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            handler.post {
+                failStreamCopy(taskId, "START_FAILED", e.message ?: "无法启动流拷贝")
+            }
+        }
+    }
+
+    private fun copyExecutor(): ExecutorService {
+        val existing = copyExecutor
+        if (existing != null && !existing.isShutdown) {
+            return existing
+        }
+        val created = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "SnVideoStreamCopy").apply { isDaemon = true }
+        }
+        copyExecutor = created
+        return created
+    }
+
+    private fun completeStreamCopy(taskId: String, request: VideoTransformRequest) {
+        if (activeTaskId != taskId) {
+            return
+        }
+        finishTask()
+        invokeOnMain(
+            "videoTransformCompleted",
+            mapOf(
+                "taskId" to taskId,
+                "outputPath" to request.outputPath,
+                "videoEncoderName" to null,
+                "audioEncoderName" to null,
+                "videoConversionProcess" to CONVERSION_PROCESS_TRANSMUXED,
+                "audioConversionProcess" to
+                    (if (request.hasAudio) CONVERSION_PROCESS_TRANSMUXED else CONVERSION_PROCESS_NA),
+                "optimizationResult" to OPTIMIZATION_NONE
+            )
+        )
+    }
+
+    private fun failStreamCopy(taskId: String, errorCode: String, message: String) {
+        if (activeTaskId != taskId) {
+            return
+        }
+        cleanupActive()
+        invokeOnMain(
+            "videoTransformFailed",
+            mapOf(
+                "taskId" to taskId,
+                "errorCode" to errorCode,
+                "message" to message
+            )
+        )
+    }
+
+    private fun cleanupStreamCopy(taskId: String) {
+        if (activeTaskId != taskId) {
+            return
+        }
+        cancelRequested = true
+        cleanupActive()
+        invokeOnMain("videoTransformCancelled", mapOf("taskId" to taskId))
     }
 
     private fun ensureHandler(): Handler {
@@ -301,5 +422,9 @@ class VideoTransformController(
 
     companion object {
         private const val PROGRESS_POLL_MS = 400L
+        // Media3 ExportResult 转换过程/优化结果常量（与 Dart 侧 VideoTransformEvent 保持一致）
+        private const val CONVERSION_PROCESS_NA = 0
+        private const val CONVERSION_PROCESS_TRANSMUXED = 2
+        private const val OPTIMIZATION_NONE = 0
     }
 }

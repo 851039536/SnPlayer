@@ -43,6 +43,7 @@ VideoToolProbe _probe({
   int height = 1080,
   bool hasAudio = true,
   String videoCodecMime = '',
+  String audioCodecMime = '',
   double frameRate = 0,
 }) {
   return VideoToolProbe(
@@ -52,6 +53,7 @@ VideoToolProbe _probe({
     hasVideo: true,
     hasAudio: hasAudio,
     videoCodecMime: videoCodecMime,
+    audioCodecMime: audioCodecMime,
     frameRate: frameRate,
   );
 }
@@ -940,5 +942,67 @@ void main() {
       onProgress: _recordProgress(recDefault),
     );
     expect(recDefault.specs.single.targetFrameRate, isNull);
+  });
+
+  test('快速流拷贝编码预检：不支持的编码直接报 FAST_UNSUPPORTED（不启动转码、清理并释放输出租约）', () async {
+    final rec = _Recorder();
+    rec.probeByEnc['/lock/a.enc'] =
+        _probe(videoCodecMime: 'video/x-vnd.on2.vp9');
+    await expectLater(
+      _pipeline(rec).crop(
+        source: _video('a'),
+        range: const VideoCropRange(startMs: 0, endMs: 1000),
+        onProgress: _recordProgress(rec),
+      ),
+      throwsA(
+        isA<VideoToolException>().having(
+          (e) => e.code,
+          'code',
+          VideoToolErrorMapper.fastUnsupported,
+        ),
+      ),
+    );
+    expect(rec.specs, isEmpty);
+    expect(rec.deleted, contains(rec.decryptOuts.single));
+    expect(rec.releasedOutputs, ['/lock/out.enc']);
+    expect(rec.allTempPaths.any(CacheActivityRegistry.isPinned), isFalse);
+
+    // 精确模式不受编码白名单限制
+    final rec2 = _Recorder();
+    rec2.probeByEnc['/lock/a.enc'] =
+        _probe(videoCodecMime: 'video/x-vnd.on2.vp9');
+    await _pipeline(rec2).crop(
+      source: _video('a'),
+      range: const VideoCropRange(startMs: 0, endMs: 1000),
+      mode: VideoTrimMode.precise,
+      onProgress: _recordProgress(rec2),
+    );
+    expect(rec2.specs.single.fastMode, isFalse);
+
+    // 快速合并不支持的音频编码同样拒绝
+    final rec3 = _Recorder();
+    rec3.probeByEnc['/lock/a.enc'] =
+        _probe(videoCodecMime: 'video/avc', audioCodecMime: 'audio/opus');
+    rec3.probeByEnc['/lock/b.enc'] =
+        _probe(videoCodecMime: 'video/avc', audioCodecMime: 'audio/opus');
+    await expectLater(
+      _pipeline(rec3).merge(
+        selections: [
+          MergeClipSelection(video: _video('a')),
+          MergeClipSelection(video: _video('b')),
+        ],
+        passwordsByVideoId: const {},
+        onProgress: _recordProgress(rec3),
+      ),
+      throwsA(
+        isA<VideoToolException>().having(
+          (e) => e.code,
+          'code',
+          VideoToolErrorMapper.fastUnsupported,
+        ),
+      ),
+    );
+    expect(rec3.specs, isEmpty);
+    expect(rec3.releasedOutputs, ['/lock/out.enc']);
   });
 }
