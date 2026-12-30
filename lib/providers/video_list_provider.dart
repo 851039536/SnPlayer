@@ -399,7 +399,8 @@ class VideoListProvider extends ChangeNotifier {
   /// 这里负责清空视频对象的缩略图缓存引用并通知 UI 重新加载。
   Future<int> clearAllCache() async {
     final result = await PlaybackCacheManager.clearAllUserCache();
-    final deleted = result.playDeleted + result.thumbDeleted;
+    final deleted =
+        result.playDeleted + result.thumbDeleted + result.otherDeleted;
 
     _thumbnails.invalidateAll(_videos);
 

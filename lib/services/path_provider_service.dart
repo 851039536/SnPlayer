@@ -17,6 +17,7 @@ class PathProviderService {
   static String? debugDownloadDirOverride;
 
   static String? _downloadDir;
+  static String? _appCacheDir;
   static String? _cacheDir;
   static String? _thumbCacheDir;
 
@@ -25,6 +26,7 @@ class PathProviderService {
   static void debugResetForTesting() {
     debugDownloadDirOverride = null;
     _downloadDir = null;
+    _appCacheDir = null;
     _cacheDir = null;
     _thumbCacheDir = null;
   }
@@ -64,13 +66,23 @@ class PathProviderService {
     return p.join(download, unlockVideoDirName);
   }
 
+  /// 获取应用缓存根目录（系统「清除缓存」对应的 cache 目录）
+  static Future<String> getAppCacheRoot() async {
+    if (_appCacheDir != null) {
+      return _appCacheDir!;
+    }
+    final appCache = await getTemporaryDirectory();
+    _appCacheDir = appCache.path;
+    return _appCacheDir!;
+  }
+
   /// 获取应用缓存目录（用于存储临时播放文件）
   static Future<String> getCacheDir() async {
     if (_cacheDir != null) {
       return _cacheDir!;
     }
-    final appCache = await getTemporaryDirectory();
-    _cacheDir = p.join(appCache.path, playCacheDirName);
+    final appCache = await getAppCacheRoot();
+    _cacheDir = p.join(appCache, playCacheDirName);
     return _cacheDir!;
   }
 
@@ -79,8 +91,8 @@ class PathProviderService {
     if (_thumbCacheDir != null) {
       return _thumbCacheDir!;
     }
-    final appCache = await getTemporaryDirectory();
-    _thumbCacheDir = p.join(appCache.path, thumbCacheDirName);
+    final appCache = await getAppCacheRoot();
+    _thumbCacheDir = p.join(appCache, thumbCacheDirName);
     return _thumbCacheDir!;
   }
 }

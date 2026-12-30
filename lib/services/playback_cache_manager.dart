@@ -1,5 +1,7 @@
 // lib/services/playback_cache_manager.dart — 播放磁盘缓存清理策略（活动租约保护 / 过期 / LRU 超量 / 孤儿临时文件 / 用户清空）
 
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
@@ -202,41 +204,137 @@ class PlaybackCacheManager {
     await _evictOversized(files, maxBytes: maxBytes);
   }
 
-  /// 用户主动清理全部缓存（播放缓存目录 + 缩略图磁盘缓存目录）
+  /// 用户主动清理全部缓存（播放缓存 + 缩略图缓存 + 应用缓存根目录下其它残留）
   ///
-  /// 显式租约（[CacheActivityRegistry]）/在途标记保护之外的顶层文件全部删除，
+  /// 显式租约（[CacheActivityRegistry]）/在途标记保护之外的文件全部删除，
   /// 包括最近使用过但当前无租约的缓存与最近产生的临时件；不再按 mtime 跳过。
-  /// 删除走快速删除。返回删除数量；参数保持兼容（无参调用查询平台路径）。
-  static Future<({int playDeleted, int thumbDeleted})> clearAllUserCache({
+  /// 除 play_cache / thumb_cache 外，应用 cache 根目录下的其它条目（如文件
+  /// 选择器缓存副本、插件临时目录）也递归清空，避免「清理缓存」后仍有大文件残留。
+  /// 删除走快速删除。参数保持兼容（无参调用查询平台路径）。
+  static Future<({int playDeleted, int thumbDeleted, int otherDeleted})>
+      clearAllUserCache({
     String? playCacheDir,
     String? thumbCacheDir,
+    String? appCacheRoot,
   }) async {
     final cacheDir = playCacheDir ?? await PathProviderService.getCacheDir();
     final playDeleted = await _deleteAllUnpinned(cacheDir);
 
-    final thumbDir = thumbCacheDir ?? await PathProviderService.getThumbCacheDir();
+    final thumbDir =
+        thumbCacheDir ?? await PathProviderService.getThumbCacheDir();
     final thumbDeleted = await _deleteAllUnpinned(thumbDir);
 
-    return (playDeleted: playDeleted, thumbDeleted: thumbDeleted);
+    final root = appCacheRoot ??
+        (playCacheDir == null && thumbCacheDir == null
+            ? await PathProviderService.getAppCacheRoot()
+            : null);
+    final otherDeleted = root == null
+        ? 0
+        : await _deleteOtherCacheEntries(root, {cacheDir, thumbDir});
+
+    return (
+      playDeleted: playDeleted,
+      thumbDeleted: thumbDeleted,
+      otherDeleted: otherDeleted,
+    );
   }
 
-  /// 删除目录下所有顶层文件（仅跳过有活动租约/在途标记的文件）
+  /// 删除目录下所有文件（递归，仅跳过有活动租约/在途标记的文件），并清理空子目录
   static Future<int> _deleteAllUnpinned(String dirPath) async {
+    final dir = Directory(dirPath);
+    if (!await dir.exists()) {
+      return 0;
+    }
     int count = 0;
-    await forEachTopLevelFile(
-      dirPath,
-      (file) async {
-        if (_isProtected(file.path)) {
-          return;
+    final subDirs = <Directory>[];
+    try {
+      await for (final entity in dir.list(recursive: true, followLinks: false)) {
+        if (entity is Directory) {
+          subDirs.add(entity);
+          continue;
         }
-        if (await SafeDeleteHelper.fastDelete(file.path)) {
-          CacheActivityRegistry.forget(file.path);
-          count++;
+        if (entity is! File) {
+          continue;
         }
-      },
-      logTag: 'PlaybackCacheManager._deleteAllUnpinned',
-    );
+        try {
+          if (_isProtected(entity.path)) {
+            continue;
+          }
+          if (await SafeDeleteHelper.fastDelete(entity.path)) {
+            CacheActivityRegistry.forget(entity.path);
+            count++;
+          }
+        } catch (e) {
+          debugPrint('[SnPlayer] PlaybackCacheManager._deleteAllUnpinned: $e');
+        }
+      }
+    } catch (e) {
+      debugPrint('[SnPlayer] PlaybackCacheManager._deleteAllUnpinned 遍历失败: $e');
+    }
+    subDirs.sort((a, b) => b.path.length.compareTo(a.path.length));
+    for (final sub in subDirs) {
+      try {
+        if (await sub.exists() && await sub.list().isEmpty) {
+          await sub.delete();
+        }
+      } catch (e) {
+        debugPrint('[SnPlayer] PlaybackCacheManager 空目录清理: $e');
+      }
+    }
     return count;
+  }
+
+  /// 清理应用缓存根目录下除 play_cache / thumb_cache 之外的其它条目
+  static Future<int> _deleteOtherCacheEntries(
+    String appCacheRoot,
+    Set<String> handledDirs,
+  ) async {
+    final root = Directory(appCacheRoot);
+    if (!await root.exists()) {
+      return 0;
+    }
+    final handledKeys = handledDirs.map(_pathKey).toSet();
+    int count = 0;
+    try {
+      await for (final entity in root.list(followLinks: false)) {
+        if (handledKeys.contains(_pathKey(entity.path))) {
+          continue;
+        }
+        if (entity is Directory) {
+          count += await _deleteAllUnpinned(entity.path);
+          try {
+            if (await entity.exists() && await entity.list().isEmpty) {
+              await entity.delete();
+            }
+          } catch (e) {
+            debugPrint('[SnPlayer] PlaybackCacheManager 清理缓存残留目录: $e');
+          }
+          continue;
+        }
+        if (entity is! File) {
+          continue;
+        }
+        try {
+          if (_isProtected(entity.path)) {
+            continue;
+          }
+          if (await SafeDeleteHelper.fastDelete(entity.path)) {
+            CacheActivityRegistry.forget(entity.path);
+            count++;
+          }
+        } catch (e) {
+          debugPrint('[SnPlayer] PlaybackCacheManager 清理缓存残留: $e');
+        }
+      }
+    } catch (e) {
+      debugPrint('[SnPlayer] PlaybackCacheManager 遍历缓存根目录失败: $e');
+    }
+    return count;
+  }
+
+  static String _pathKey(String path) {
+    final normalized = p.normalize(p.absolute(path));
+    return Platform.isWindows ? normalized.toLowerCase() : normalized;
   }
 }
 

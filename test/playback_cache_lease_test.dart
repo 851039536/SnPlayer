@@ -153,6 +153,68 @@ void main() {
         }
       }
     });
+
+    test('应用缓存根目录下 play_cache/thumb_cache 之外的残留（选择器副本等）一并递归清空',
+        () async {
+      final root = await Directory.systemTemp.createTemp('sn_cache_root_clear_');
+      final playDir = Directory(p.join(root.path, 'play_cache'));
+      final thumbDir = Directory(p.join(root.path, 'thumb_cache'));
+      final pickerDir = Directory(p.join(root.path, 'file_picker'));
+      await playDir.create(recursive: true);
+      await thumbDir.create(recursive: true);
+      await pickerDir.create(recursive: true);
+      try {
+        final playFile =
+            await _writeFile(playDir.path, 'play_a.mp4', <int>[1, 2]);
+        final thumbFile = await _writeFile(thumbDir.path, 'v1.jpg', <int>[3]);
+        final strayFile = await _writeFile(root.path, 'stray.tmp', <int>[4]);
+        final copiedVideo = await _writeFile(
+            pickerDir.path, 'picked_big.mp4', <int>[5, 6, 7]);
+        final nestedDir = Directory(p.join(pickerDir.path, 'nested'));
+        await nestedDir.create(recursive: true);
+        final nestedFile =
+            await _writeFile(nestedDir.path, 'copy.mp4', <int>[8]);
+        final pinnedFile =
+            await _writeFile(pickerDir.path, 'active.mp4', <int>[9]);
+        final lease = CacheActivityRegistry.pin(pinnedFile.path, owner: 'test');
+
+        final first = await PlaybackCacheManager.clearAllUserCache(
+          playCacheDir: playDir.path,
+          thumbCacheDir: thumbDir.path,
+          appCacheRoot: root.path,
+        );
+        expect(first.playDeleted, 1);
+        expect(first.thumbDeleted, 1);
+        expect(first.otherDeleted, 3,
+            reason: '根目录散落文件 + 选择器缓存副本（含嵌套）都应被清掉');
+        expect(await playFile.exists(), isFalse);
+        expect(await thumbFile.exists(), isFalse);
+        expect(await strayFile.exists(), isFalse);
+        expect(await copiedVideo.exists(), isFalse);
+        expect(await nestedFile.exists(), isFalse);
+        expect(await nestedDir.exists(), isFalse, reason: '空子目录应被移除');
+        expect(await pinnedFile.exists(), isTrue,
+            reason: '有租约的文件受保护，不得删除');
+        expect(await pickerDir.exists(), isTrue,
+            reason: '含受保护文件的目录保留');
+
+        lease.release();
+        final second = await PlaybackCacheManager.clearAllUserCache(
+          playCacheDir: playDir.path,
+          thumbCacheDir: thumbDir.path,
+          appCacheRoot: root.path,
+        );
+        expect(second.otherDeleted, 1);
+        expect(await pinnedFile.exists(), isFalse);
+        expect(await pickerDir.exists(), isFalse);
+      } finally {
+        try {
+          await root.delete(recursive: true);
+        } catch (_) {
+          // 忽略清理失败
+        }
+      }
+    });
   });
 
   group('PlaybackCacheManager TTL / LRU', () {

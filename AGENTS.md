@@ -150,7 +150,7 @@ utils/            # 纯函数工具（文件工具、加密工具、颜色工具
    - **连接断开处理**：提前终止时 `detachSocket().destroy()` 发 RST 重置 TCP，让播放器明确收到中断信号并发起新 Range 请求
 3. **全量解密回退** — 前两种方式不可用时，解密整个文件到 play_cache 缓存路径再播放，**产物保留为缓存**（二次播放阶段 1 直接命中），生命周期由过期/LRU 清理管理；解密期间播放页 loading 视图显示线性进度条 +「正在解密 xx%」。注：流式代理是纯内存解密（无块缓存），不落盘、不产生磁盘缓存
 
-缓存策略：`PlaybackCacheManager` 缓存最多保留 3 天，LRU 淘汰上限 500MB；缓存命中/写入/播放期通过 `CacheActivityRegistry` 记录最近使用并持有显式租约（不再用 mtime 猜在途）。TTL、LRU、孤儿回收和 `VideoListProvider.clearAllCache()` 删除时跳过有租约或 `ActiveTempRegistry` 在途标记的文件；最近使用过但已无租约的正式缓存可被用户清空。清理过滤必须按 basename 双条件（`play_` 前缀 + `.mp4` 后缀）判定正式缓存——缓存目录名就叫 play_cache，对全路径 `contains('play_')` 恒为真会误伤临时文件。除启动清理（延迟 5 秒避免与首屏竞争 IO）外，每次 `PlaybackCacheWriter.decryptToCache` 写入后也触发容量清理；启动清扫另在初始化时单次回收四个应用目录的已知旧新临时件。启动清理在 `VideoListProvider._runStartupCacheCleanup` 编排（延迟 5 秒）：`PlaybackCacheManager.cleanupPlayCache()` + `ThumbnailService.cleanupExpiredCache()`。
+缓存策略：`PlaybackCacheManager` 缓存最多保留 3 天，LRU 淘汰上限 500MB；缓存命中/写入/播放期通过 `CacheActivityRegistry` 记录最近使用并持有显式租约（不再用 mtime 猜在途）。TTL、LRU、孤儿回收和 `VideoListProvider.clearAllCache()` 删除时跳过有租约或 `ActiveTempRegistry` 在途标记的文件；最近使用过但已无租约的正式缓存可被用户清空。用户清空除递归清空 `play_cache`/`thumb_cache` 外，还清空应用缓存根目录（`PathProviderService.getAppCacheRoot()`）下其它条目（文件选择器缓存副本、插件临时目录等残留），同样跳过受保护文件并移除空目录。清理过滤必须按 basename 双条件（`play_` 前缀 + `.mp4` 后缀）判定正式缓存——缓存目录名就叫 play_cache，对全路径 `contains('play_')` 恒为真会误伤临时文件。除启动清理（延迟 5 秒避免与首屏竞争 IO）外，每次 `PlaybackCacheWriter.decryptToCache` 写入后也触发容量清理；启动清扫另在初始化时单次回收四个应用目录的已知旧新临时件。启动清理在 `VideoListProvider._runStartupCacheCleanup` 编排（延迟 5 秒）：`PlaybackCacheManager.cleanupPlayCache()` + `ThumbnailService.cleanupExpiredCache()`。
 
 ### 加解密进度 UI
 
