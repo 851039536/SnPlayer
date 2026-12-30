@@ -18,6 +18,7 @@ class VideoDialogs {
       title: '解密导出',
       message: '将「$displayName」解密到 UnLockVideo 目录？',
       confirmText: '解密',
+      icon: Icons.file_download_outlined,
     );
   }
 
@@ -81,6 +82,7 @@ class VideoDialogs {
       message: '确定要删除「$displayName」吗？\n此操作不可撤销。',
       confirmText: '删除',
       destructive: true,
+      icon: Icons.delete_outline_rounded,
     );
   }
 
@@ -93,6 +95,7 @@ class VideoDialogs {
           '下次播放视频时需要重新解密，缩略图也会重新生成。\n\n'
           '确定要清理吗？',
       confirmText: '清理',
+      icon: Icons.cleaning_services_outlined,
     );
   }
 
@@ -105,6 +108,7 @@ class VideoDialogs {
           '请在系统设置中开启「允许管理所有文件」，\n'
           '获得完全访问权限后可以浏览任意目录下的视频。',
       confirmText: '前往设置',
+      icon: Icons.folder_open_rounded,
     );
   }
 }

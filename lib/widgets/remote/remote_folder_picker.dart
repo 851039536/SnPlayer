@@ -2,8 +2,11 @@
 
 import 'package:flutter/material.dart';
 
+import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 import '../../utils/remote_path.dart';
+import '../app_icon_tile.dart';
+import '../sheet_handle.dart';
 
 /// 选择移动目标文件夹；返回目标目录前缀，取消返回 null。
 class RemoteFolderPicker extends StatefulWidget {
@@ -130,20 +133,27 @@ class _RemoteFolderPickerState extends State<RemoteFolderPicker> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SizedBox(height: AppSpacing.spacing2),
-            Center(
-              child: Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.outlineVariant,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
+            const SheetHandle(
+              topPadding: AppSpacing.spacing2,
+              bottomPadding: AppSpacing.spacing2,
             ),
             Padding(
-              padding: const EdgeInsets.all(AppSpacing.spacing4),
-              child: Text('移动到', style: theme.textTheme.titleMedium),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.sheetHorizontal,
+                vertical: AppSpacing.spacing3,
+              ),
+              child: Row(
+                children: [
+                  AppIconTile(
+                    icon: Icons.drive_file_move_outlined,
+                    color: theme.colorScheme.primary,
+                    size: AppSizes.iconButtonSm,
+                    iconSize: AppSizes.iconSm,
+                  ),
+                  const SizedBox(width: AppSpacing.spacing3),
+                  Text('移动到', style: theme.textTheme.titleMedium),
+                ],
+              ),
             ),
             Row(
               children: [
@@ -169,15 +179,39 @@ class _RemoteFolderPickerState extends State<RemoteFolderPicker> {
             Expanded(child: _buildBody(theme)),
             const Divider(height: 1),
             Padding(
-              padding: const EdgeInsets.all(AppSpacing.spacing4),
-              child: FilledButton.icon(
-                onPressed: _canSelect
-                    ? () => Navigator.of(context).pop(_currentPrefix)
-                    : null,
-                icon: const Icon(Icons.drive_file_move_rounded),
-                label: Text(
-                  _currentPrefix == widget.noOpPrefix ? '已在该目录' : '移动到这里',
-                ),
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.sheetHorizontal,
+                AppSpacing.spacing3,
+                AppSpacing.sheetHorizontal,
+                AppSpacing.spacing3,
+              ),
+              child: Row(
+                children: [
+                  OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize:
+                          const Size.fromHeight(AppSizes.playerTouchHeight),
+                    ),
+                    child: const Text('取消'),
+                  ),
+                  const SizedBox(width: AppSpacing.spacing3),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _canSelect
+                          ? () => Navigator.of(context).pop(_currentPrefix)
+                          : null,
+                      style: FilledButton.styleFrom(
+                        minimumSize:
+                            const Size.fromHeight(AppSizes.playerTouchHeight),
+                      ),
+                      icon: const Icon(Icons.drive_file_move_rounded),
+                      label: Text(
+                        _currentPrefix == widget.noOpPrefix ? '已在该目录' : '移动到这里',
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

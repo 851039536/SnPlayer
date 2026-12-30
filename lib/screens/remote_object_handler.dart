@@ -64,6 +64,7 @@ class RemoteObjectHandler {
           '移动到 /$target。\n\n移动会先复制并校验全部目标，再删除源对象；'
           '目标已存在时会停止，不会覆盖或合并。',
       confirmText: '开始移动',
+      icon: Icons.drive_file_move_outlined,
     );
     if (confirmed != true || !context.mounted) {
       return;
@@ -71,6 +72,7 @@ class RemoteObjectHandler {
     final outcome = await RemoteProgressDialog.run<RemoteMoveOutcome>(
       context,
       label: '正在移动',
+      icon: Icons.drive_file_move_rounded,
       action: (controller) {
         return provider.runRemoteOperation(
           () => provider.objectService.executeMove(
@@ -125,6 +127,7 @@ class RemoteObjectHandler {
           '删除后无法恢复（除非存储端启用了版本控制）。',
       confirmText: '删除',
       destructive: true,
+      icon: Icons.delete_outline_rounded,
     );
     if (confirmed != true || !context.mounted) {
       return;
@@ -132,6 +135,8 @@ class RemoteObjectHandler {
     final outcome = await RemoteProgressDialog.run<RemoteDeleteOutcome>(
       context,
       label: '正在删除',
+      icon: Icons.delete_outline_rounded,
+      destructive: true,
       action: (controller) {
         return provider.runRemoteOperation(
           () => provider.objectService.executeDelete(

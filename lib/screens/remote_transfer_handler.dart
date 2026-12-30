@@ -118,6 +118,7 @@ class RemoteTransferHandler {
     final result = await RemoteProgressDialog.run<_BatchResult>(
       context,
       label: '正在上传',
+      icon: Icons.cloud_upload_rounded,
       action: (controller) {
         return provider.runRemoteOperation(() async {
           final transfer = provider.transferService;
@@ -180,6 +181,7 @@ class RemoteTransferHandler {
     final result = await RemoteProgressDialog.run<_BatchResult>(
       context,
       label: '正在加密',
+      icon: Icons.cloud_upload_rounded,
       action: (controller) {
         return provider.runRemoteOperation(() async {
           final transfer = provider.transferService;
@@ -255,6 +257,7 @@ class RemoteTransferHandler {
         message: '本地已存在同一视频的不同版本「${entry.displayName}」，下载将覆盖本地文件。',
         confirmText: '覆盖下载',
         destructive: true,
+        icon: Icons.cloud_download_outlined,
       );
       if (confirmed != true || !context.mounted) {
         return;
@@ -269,6 +272,7 @@ class RemoteTransferHandler {
     final cancelled = await RemoteProgressDialog.run<bool>(
       context,
       label: '正在下载',
+      icon: Icons.cloud_download_rounded,
       action: (controller) {
         return provider.runRemoteOperation(() async {
           try {

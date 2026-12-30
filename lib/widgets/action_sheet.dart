@@ -41,12 +41,16 @@ class ActionSheetItem {
 /// 常规操作统一使用主题主色图标底板，仅危险操作使用错误色。
 class ActionSheet extends StatelessWidget {
   final String? title;
+
+  /// 标题前置图标（网格功能面板使用，统一主色图标底板）
+  final IconData? leadingIcon;
   final List<ActionSheetItem> items;
   final ActionSheetLayout layout;
 
   const ActionSheet({
     super.key,
     this.title,
+    this.leadingIcon,
     required this.items,
     this.layout = ActionSheetLayout.list,
   });
@@ -55,6 +59,7 @@ class ActionSheet extends StatelessWidget {
   static Future<void> show(
     BuildContext context, {
     String? title,
+    IconData? leadingIcon,
     required List<ActionSheetItem> items,
     ActionSheetLayout layout = ActionSheetLayout.list,
   }) async {
@@ -62,6 +67,7 @@ class ActionSheet extends StatelessWidget {
       context,
       builder: (_) => ActionSheet(
         title: title,
+        leadingIcon: leadingIcon,
         items: items,
         layout: layout,
       ),
@@ -70,34 +76,58 @@ class ActionSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return AppBottomSheet(
       title: title,
+      leading: leadingIcon == null
+          ? null
+          : AppIconTile(
+              icon: leadingIcon!,
+              color: colorScheme.primary,
+              size: AppSizes.iconButtonSm,
+              iconSize: AppSizes.iconSm,
+            ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (layout == ActionSheetLayout.grid)
             _buildGrid(context)
           else
-            ...items.map((item) => _buildListItem(context, item)),
+            _buildList(context),
 
-          // 取消按钮
-          const SizedBox(height: AppSpacing.spacing2),
+          const Divider(height: 1),
           Padding(
-            padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.sheetHorizontal),
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.sheetHorizontal,
+              AppSpacing.spacing3,
+              AppSpacing.sheetHorizontal,
+              AppSpacing.spacing2,
+            ),
             child: SizedBox(
               width: double.infinity,
               child: OutlinedButton(
                 onPressed: () => Navigator.pop(context),
                 style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(AppSizes.playerTouchHeight),
                   padding: const EdgeInsets.symmetric(
-                    vertical: AppSpacing.spacing2),
+                    vertical: AppSpacing.spacing2,
+                  ),
                 ),
                 child: const Text('取消'),
               ),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildList(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.spacing1),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [for (final item in items) _buildListItem(context, item)],
       ),
     );
   }
@@ -120,14 +150,14 @@ class ActionSheet extends StatelessWidget {
         AppSpacing.sheetHorizontal,
         AppSpacing.spacing3,
         AppSpacing.sheetHorizontal,
-        AppSpacing.spacing1,
+        AppSpacing.spacing3,
       ),
       itemCount: items.length,
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 4,
         mainAxisExtent: 84,
-        crossAxisSpacing: AppSpacing.spacing1,
-        mainAxisSpacing: AppSpacing.spacing1,
+        crossAxisSpacing: AppSpacing.spacing2,
+        mainAxisSpacing: AppSpacing.spacing2,
       ),
       itemBuilder: (context, index) => _buildGridItem(context, items[index]),
     );
@@ -135,31 +165,44 @@ class ActionSheet extends StatelessWidget {
 
   Widget _buildGridItem(BuildContext context, ActionSheetItem item) {
     final colorScheme = Theme.of(context).colorScheme;
-    return InkWell(
-      borderRadius: BorderRadius.circular(AppRadius.menu),
-      onTap: () => _handleTap(context, item),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          AppIconTile(
-            icon: item.icon,
-            color: _tintOf(context, item),
-            size: AppSizes.iconButtonMd,
-            iconSize: AppSizes.iconMd,
-            alpha: 0.12,
-          ),
-          const SizedBox(height: AppSpacing.spacing2),
-          Text(
-            item.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  fontSize: AppFontSize.xs,
-                  color: colorScheme.onSurface,
-                ),
-          ),
-        ],
+    final labelColor = item.destructive ? colorScheme.error : colorScheme.onSurface;
+    return Material(
+      color: colorScheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        side: BorderSide(color: colorScheme.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _handleTap(context, item),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            AppIconTile(
+              icon: item.icon,
+              color: _tintOf(context, item),
+              size: AppSizes.iconButtonMd,
+              iconSize: AppSizes.iconMd,
+              alpha: 0.12,
+            ),
+            const SizedBox(height: AppSpacing.spacing2),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.spacing1,
+              ),
+              child: Text(
+                item.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontSize: AppFontSize.xs,
+                      color: labelColor,
+                    ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

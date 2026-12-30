@@ -12,19 +12,36 @@ import '../app_progress_dialog.dart';
 class RemoteProgressDialog extends StatelessWidget {
   final RemoteTransferController controller;
 
-  const RemoteProgressDialog({super.key, required this.controller});
+  /// 标题前置语义图标（上传/下载/移动/删除各用对应图标）
+  final IconData icon;
+
+  /// 危险操作（如远端删除）图标使用错误色
+  final bool destructive;
+
+  const RemoteProgressDialog({
+    super.key,
+    required this.controller,
+    this.icon = Icons.cloud_sync_rounded,
+    this.destructive = false,
+  });
 
   /// 显示进度对话框并执行 [action]，结束后自动关闭
   static Future<T> run<T>(
     BuildContext context, {
     required String label,
+    IconData icon = Icons.cloud_sync_rounded,
+    bool destructive = false,
     required Future<T> Function(RemoteTransferController controller) action,
   }) async {
     final controller = RemoteTransferController(label: label);
     return AppProgressDialog.runWithController<RemoteTransferController, T>(
       context,
       controller: controller,
-      builder: (c) => RemoteProgressDialog(controller: c),
+      builder: (c) => RemoteProgressDialog(
+        controller: c,
+        icon: icon,
+        destructive: destructive,
+      ),
       action: action,
     );
   }
@@ -41,6 +58,8 @@ class RemoteProgressDialog extends StatelessWidget {
           title: '${controller.label}$countText',
           fileName: controller.fileName,
           progress: controller.progress,
+          icon: icon,
+          destructive: destructive,
           actions: <Widget>[
             TextButton(
               onPressed: controller.isCancelled ? null : controller.cancel,

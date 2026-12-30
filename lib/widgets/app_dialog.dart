@@ -2,7 +2,9 @@
 
 import 'package:flutter/material.dart';
 
+import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
+import 'app_icon_tile.dart';
 
 /// 统一对话框
 ///
@@ -56,6 +58,8 @@ class AppDialog {
   }
 
   /// 确认对话框：返回 true = 确认；取消或点遮罩返回 false/null
+  ///
+  /// [icon] 传入时标题左侧显示与主题一致的语义色图标底板（危险操作使用错误色）。
   static Future<bool?> confirm(
     BuildContext context, {
     required String title,
@@ -63,26 +67,49 @@ class AppDialog {
     required String confirmText,
     String cancelText = '取消',
     bool destructive = false,
+    IconData? icon,
   }) {
     return showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: Text(message),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(cancelText),
+      builder: (ctx) {
+        final colorScheme = Theme.of(ctx).colorScheme;
+        return AlertDialog(
+          title: icon == null
+              ? Text(title)
+              : Row(
+                  children: [
+                    AppIconTile(
+                      icon: icon,
+                      color: destructive
+                          ? colorScheme.error
+                          : colorScheme.primary,
+                      size: AppSizes.iconButtonSm,
+                      iconSize: AppSizes.iconSm,
+                    ),
+                    const SizedBox(width: AppSpacing.spacing3),
+                    Expanded(child: Text(title)),
+                  ],
+                ),
+          content: Text(
+            message,
+            style: TextStyle(
+              color: colorScheme.onSurfaceVariant,
+              height: 1.5,
+            ),
           ),
-          FilledButton(
-            style: destructive
-                ? _destructiveButtonStyle(Theme.of(ctx).colorScheme)
-                : null,
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(confirmText),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(cancelText),
+            ),
+            FilledButton(
+              style: destructive ? _destructiveButtonStyle(colorScheme) : null,
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(confirmText),
+            ),
+          ],
+        );
+      },
     );
   }
 }

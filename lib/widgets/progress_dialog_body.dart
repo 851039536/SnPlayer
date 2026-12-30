@@ -6,6 +6,7 @@ import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 import '../utils/percent.dart';
+import 'app_icon_tile.dart';
 
 /// 进度弹窗的统一展示体：标题 + 文件名 + 线性进度条 + 百分比 + 可选操作按钮。
 ///
@@ -18,10 +19,18 @@ class ProgressDialogBody extends StatelessWidget {
     this.fileName = '',
     this.progress,
     this.actions = const <Widget>[],
+    this.icon,
+    this.destructive = false,
   });
 
   /// 标题（已包含批量计数等拼接文案）。
   final String title;
+
+  /// 标题前置语义图标（可选，与操作弹窗/确认弹窗统一图标底板风格）
+  final IconData? icon;
+
+  /// 危险操作（图标使用错误色）
+  final bool destructive;
 
   /// 文件名；为空时不显示。
   final String fileName;
@@ -40,26 +49,49 @@ class ProgressDialogBody extends StatelessWidget {
     final percentText =
         currentProgress == null ? '' : PercentFormat.label(currentProgress);
 
+    final titleSection = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+        ),
+        if (fileName.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.spacing2),
+          Text(
+            fileName,
+            style: textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ],
+    );
+    final currentIcon = icon;
+    final header = currentIcon == null
+        ? titleSection
+        : Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AppIconTile(
+                icon: currentIcon,
+                color: destructive ? colorScheme.error : colorScheme.primary,
+                size: AppSizes.iconButtonSm,
+                iconSize: AppSizes.iconSm,
+              ),
+              const SizedBox(width: AppSpacing.spacing3),
+              Expanded(child: titleSection),
+            ],
+          );
     return AlertDialog(
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-          ),
-          if (fileName.isNotEmpty) ...[
-            const SizedBox(height: AppSpacing.spacing2),
-            Text(
-              fileName,
-              style: textTheme.bodySmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
+          header,
           const SizedBox(height: AppSpacing.spacing4),
           ClipRRect(
             borderRadius: BorderRadius.circular(AppRadius.sm),

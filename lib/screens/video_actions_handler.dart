@@ -33,6 +33,7 @@ class VideoActionsHandler {
     ActionSheet.show(
       context,
       title: video.displayName,
+      leadingIcon: Icons.video_file_outlined,
       layout: ActionSheetLayout.grid,
       items: _buildActionItems(context, video, videoProvider),
     );
