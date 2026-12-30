@@ -212,17 +212,22 @@ class VideoToolTrimController extends ChangeNotifier {
   }
 
   void setError(String? message) {
+    if (_error == message) {
+      return;
+    }
     _error = message;
     notifyListeners();
   }
 
   /// 清空当前提示（如切换裁剪模式后旧的吸附提示不再适用）
-  void clearNotice() {
+  void clearNotice({bool notify = true}) {
     if (_notice.isEmpty) {
       return;
     }
     _notice = '';
-    notifyListeners();
+    if (notify) {
+      notifyListeners();
+    }
   }
 
   /// 外部提交/改变选区（拖动时间轴等）：覆盖陈旧输入草稿

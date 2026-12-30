@@ -21,17 +21,14 @@ data class VideoTrackFormat(
         "audioBitrateBps" to audioBitrateBps,
         "frameRate" to frameRate
     )
-
-    companion object {
-        val EMPTY = VideoTrackFormat("", "", 0, 0, 0, 0.0)
-    }
 }
 
 /**
  * MediaExtractor 轨道格式与关键帧探测（仅读元数据，不逐帧解码）：
- * - [extract]：读取视频/音频编码 MIME、音频采样率与声道数、视频帧率（尽力而为，缺失字段为空/0）
- * - [snapToPreviousSync]：对每个时间点返回不晚于它的最近关键帧时间（毫秒），失败返回 -1；
- *   MP4 基于 sync sample 表定位，单次吸附毫秒级
+ * - [extract]：读取视频/音频编码 MIME、音频采样率与声道数、视频帧率；
+ *   读取失败直接抛出，由调用方按探测失败处理（不返回空格式掩盖）
+ * - [snapToPreviousSync]：对每个时间点返回不晚于它的最近关键帧时间（毫秒），
+ *   未探测到为 -1；读取失败直接抛出
  */
 object VideoTrackFormatExtractor {
     fun extract(path: String): VideoTrackFormat {
@@ -65,8 +62,6 @@ object VideoTrackFormatExtractor {
                 audioBitrateBps = audioBitrate,
                 frameRate = frameRate
             )
-        } catch (_: Exception) {
-            return VideoTrackFormat.EMPTY
         } finally {
             try {
                 extractor.release()
@@ -101,8 +96,6 @@ object VideoTrackFormatExtractor {
                     result[i] = sampleTimeUs / 1000L
                 }
             }
-        } catch (_: Exception) {
-            // 保留已探测到的结果，未探测点仍为 -1
         } finally {
             try {
                 extractor.release()
@@ -128,26 +121,19 @@ object VideoTrackFormatExtractor {
             // 部分 AVC 轨道以 float 存储，API 29+ 再尝试 float 读取
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                val value = format.getFloat(key)
-                if (value > 0f) {
-                    return value.toDouble()
-                }
-            } catch (_: Exception) {
-                // 忽略缺失
+            val value = format.getFloat(key)
+            if (value > 0f) {
+                return value.toDouble()
             }
         }
         return 0.0
     }
+}
 
-    private fun MediaFormat.getIntegerOrZero(key: String): Int {
-        if (!containsKey(key)) {
-            return 0
-        }
-        return try {
-            getInteger(key)
-        } catch (_: Exception) {
-            0
-        }
+/** 读取整型轨道字段；字段缺失或类型不可读时报错，不静默按 0 处理。 */
+internal fun MediaFormat.getIntegerOrZero(key: String): Int {
+    if (!containsKey(key)) {
+        return 0
     }
+    return getInteger(key)
 }

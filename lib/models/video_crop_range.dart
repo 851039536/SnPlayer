@@ -36,23 +36,19 @@ class VideoCropRange {
       if (startMs >= totalDurationMs) {
         return '裁剪起点超出视频时长';
       }
-      if (endMs > totalDurationMs + 100) {
+      if (endMs > totalDurationMs) {
         return '裁剪区间超出视频时长';
       }
     }
     return null;
   }
 
-  /// 夹紧到总时长范围内（保留至少最小长度，无法满足返回原值由校验报错）
+  /// 夹紧到总时长范围内（不交换起止；夹紧后可能不满足最短长度，由校验报错）
   VideoCropRange clampTo(int totalDurationMs) {
-    var s = startMs.clamp(0, totalDurationMs);
-    var e = endMs.clamp(0, totalDurationMs);
-    if (e < s) {
-      final swap = s;
-      s = e;
-      e = swap;
-    }
-    return VideoCropRange(startMs: s, endMs: e);
+    return VideoCropRange(
+      startMs: startMs.clamp(0, totalDurationMs),
+      endMs: endMs.clamp(0, totalDurationMs),
+    );
   }
 
   @override

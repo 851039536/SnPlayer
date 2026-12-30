@@ -1,0 +1,83 @@
+// lib/screens/video_tools_keyframe_snap.dart — 快速模式起点关键帧吸附协调（世代守卫/探测失败状态）
+
+import 'package:flutter/foundation.dart';
+
+import '../models/video_item.dart';
+
+/// 起点关键帧探测回调（返回不晚于 startMs 的最近关键帧，未知返回 null）
+typedef KeyframeSnapProbe = Future<int?> Function(VideoItem video, int startMs);
+
+/// 关键帧吸附协调：只应用最新一次请求的结果；探测失败/不可用记入 [unknown]
+/// 供界面明示（原生执行时仍会吸附到最近关键帧）。
+class VideoToolsKeyframeSnap {
+  VideoToolsKeyframeSnap(this._probe);
+
+  final KeyframeSnapProbe _probe;
+  int _epoch = 0;
+  bool _disposed = false;
+  bool _unknown = false;
+
+  /// 最近一次吸附探测是否无法确认关键帧位置
+  bool get unknown => _unknown;
+
+  /// 换源时重置（丢弃在途结果并清除未知状态）
+  void reset() {
+    _epoch++;
+    _unknown = false;
+  }
+
+  /// 仅作废在途结果（如切换裁剪模式），不改未知状态
+  void invalidate() {
+    _epoch++;
+  }
+
+  void dispose() {
+    _disposed = true;
+    _epoch++;
+  }
+
+  Future<void> snap({
+    required VideoItem source,
+    required int requestedStart,
+    required int requestedEnd,
+    required bool Function(VideoItem source, int startMs, int endMs)
+        stillApplicable,
+    required void Function(int snappedMs) apply,
+    required void Function(bool unknown) onUnknownChanged,
+  }) async {
+    if (requestedStart <= 0 || requestedStart >= requestedEnd) {
+      return;
+    }
+    final epoch = ++_epoch;
+    int? snapped;
+    try {
+      snapped = await _probe(source, requestedStart);
+    } catch (e) {
+      debugPrint('[SnPlayer] 关键帧吸附探测失败: $e');
+      snapped = null;
+    }
+    if (_disposed || epoch != _epoch) {
+      return;
+    }
+    if (!stillApplicable(source, requestedStart, requestedEnd)) {
+      return;
+    }
+    if (snapped == null || snapped < 0 || snapped >= requestedEnd) {
+      _setUnknown(true, onUnknownChanged);
+      return;
+    }
+    _setUnknown(false, onUnknownChanged);
+    if (snapped == requestedStart) {
+      return;
+    }
+    apply(snapped);
+  }
+
+  void _setUnknown(bool value, void Function(bool unknown) onUnknownChanged) {
+    if (_unknown == value) {
+      return;
+    }
+    _unknown = value;
+    onUnknownChanged(value);
+  }
+}

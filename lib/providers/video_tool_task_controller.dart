@@ -29,8 +29,13 @@ class VideoToolTaskController extends ChangeNotifier {
   VideoToolProgressController? _current;
   Timer? _keepAliveStopTimer;
   bool _keepAliveActive = false;
+  bool _disposed = false;
   String? _lastNotificationText;
   int? _lastNotificationPercent;
+  String? _pendingNotificationText;
+  int? _pendingNotificationPercent;
+  Timer? _notifyThrottleTimer;
+  DateTime _lastNotificationPushAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// 当前任务进度（null 表示空闲）
   VideoToolProgressController? get current => _current;
@@ -59,10 +64,16 @@ class VideoToolTaskController extends ChangeNotifier {
     _acquireKeepAlive();
     _lastNotificationText = null;
     _lastNotificationPercent = null;
+    _pendingNotificationText = null;
+    _pendingNotificationPercent = null;
+    _notifyThrottleTimer?.cancel();
+    _notifyThrottleTimer = null;
+    _lastNotificationPushAt = DateTime.fromMillisecondsSinceEpoch(0);
     _pushNotification();
     try {
       return await action(controller);
     } finally {
+      _flushPendingNotification();
       controller.removeListener(_forwardProgress);
       _current = null;
       notifyListeners();
@@ -101,7 +112,22 @@ class VideoToolTaskController extends ChangeNotifier {
   }
 
   @override
+  void notifyListeners() {
+    if (!_disposed) {
+      super.notifyListeners();
+    }
+  }
+
+  @override
   void dispose() {
+    _disposed = true;
+    _notifyThrottleTimer?.cancel();
+    _notifyThrottleTimer = null;
+    final current = _current;
+    if (current != null) {
+      current.removeListener(_forwardProgress);
+      _current = null;
+    }
     _releaseKeepAlive();
     super.dispose();
   }
@@ -116,7 +142,10 @@ class VideoToolTaskController extends ChangeNotifier {
     _pushNotification();
   }
 
-  /// 把当前阶段/文件名/百分比同步到原生常驻通知（阶段或整数百分比变化才下发）
+  static const Duration _notificationMinInterval = Duration(milliseconds: 300);
+
+  /// 把当前阶段/文件名/百分比同步到原生常驻通知（阶段或整数百分比变化才下发，
+  /// 且相邻两次下发至少间隔 [_notificationMinInterval]，尾值在定时器到点后补发）
   void _pushNotification() {
     final progress = _current;
     if (!_keepAliveActive || progress == null) {
@@ -132,8 +161,38 @@ class VideoToolTaskController extends ChangeNotifier {
         percent == _lastNotificationPercent) {
       return;
     }
+    final now = DateTime.now();
+    if (now.difference(_lastNotificationPushAt) >= _notificationMinInterval) {
+      _sendNotification(text, percent);
+      return;
+    }
+    _pendingNotificationText = text;
+    _pendingNotificationPercent = percent;
+    _notifyThrottleTimer ??=
+        Timer(_notificationMinInterval, _flushPendingNotification);
+  }
+
+  void _flushPendingNotification() {
+    _notifyThrottleTimer?.cancel();
+    _notifyThrottleTimer = null;
+    final text = _pendingNotificationText;
+    if (_disposed || text == null) {
+      return;
+    }
+    final percent = _pendingNotificationPercent;
+    _pendingNotificationText = null;
+    _pendingNotificationPercent = null;
+    if (text == _lastNotificationText &&
+        percent == _lastNotificationPercent) {
+      return;
+    }
+    _sendNotification(text, percent);
+  }
+
+  void _sendNotification(String text, int? percent) {
     _lastNotificationText = text;
     _lastNotificationPercent = percent;
+    _lastNotificationPushAt = DateTime.now();
     unawaited(FileIntentGateway.updateVideoToolTaskNotification(
       text: text,
       progressPercent: percent,

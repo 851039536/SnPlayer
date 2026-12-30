@@ -108,7 +108,7 @@ class FileIntentGateway {
     }
   }
 
-  /// 读取压缩编码设备能力（失败/通道缺失返回 null，由调用方按不支持处理）
+  /// 读取压缩编码设备能力（失败/通道缺失返回 null，由调用方按查询失败处理、不缓存）
   static Future<Map<String, dynamic>?> getVideoCompressionCapabilities() async {
     try {
       final raw = await _channel.invokeMethod<dynamic>(

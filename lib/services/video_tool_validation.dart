@@ -45,7 +45,7 @@ class VideoToolValidation {
     return probe;
   }
 
-  /// 按实际时长规范化裁剪区间（越界报错，轻微超出 100ms 内夹紧到末尾）
+  /// 按实际时长校验裁剪区间（越界直接报错，不做夹紧改写）
   static VideoCropRange normalizeRange(
     VideoCropRange range,
     int totalDurationMs,
@@ -54,23 +54,20 @@ class VideoToolValidation {
     if (error != null) {
       throw VideoToolException(VideoToolErrorMapper.invalidRange, detail: error);
     }
-    final clamped = range.clampTo(totalDurationMs);
-    final clampedError = clamped.validate(totalDurationMs: totalDurationMs);
-    if (clampedError != null) {
-      throw VideoToolException(
-        VideoToolErrorMapper.invalidRange,
-        detail: clampedError,
-      );
-    }
-    return clamped;
+    return range;
   }
 
-  /// 快速流拷贝编码白名单预检（编码字段缺失时跳过，由原生流拷贝预检最终判定）
+  /// 快速流拷贝编码白名单预检（编码信息缺失直接报探测失败，不跳过检查）
   static void ensureFastCopySupported(VideoToolProbe probe, {String? segment}) {
     final prefix = segment ?? '';
     final videoMime = probe.videoCodecMime;
-    if (videoMime.isNotEmpty &&
-        !VideoToolsConfig.fastCopyVideoCodecMimes.contains(videoMime)) {
+    if (videoMime.isEmpty) {
+      throw VideoToolException(
+        VideoToolErrorMapper.probeFailed,
+        detail: '$prefix无法读取视频编码信息',
+      );
+    }
+    if (!VideoToolsConfig.fastCopyVideoCodecMimes.contains(videoMime)) {
       throw VideoToolException(
         VideoToolErrorMapper.fastUnsupported,
         detail: '$prefix视频编码 ${VideoToolMetrics.codecLabel(videoMime)}',
@@ -80,8 +77,13 @@ class VideoToolValidation {
       return;
     }
     final audioMime = probe.audioCodecMime;
-    if (audioMime.isNotEmpty &&
-        !VideoToolsConfig.fastCopyAudioCodecMimes.contains(audioMime)) {
+    if (audioMime.isEmpty) {
+      throw VideoToolException(
+        VideoToolErrorMapper.probeFailed,
+        detail: '$prefix无法读取音频编码信息',
+      );
+    }
+    if (!VideoToolsConfig.fastCopyAudioCodecMimes.contains(audioMime)) {
       throw VideoToolException(
         VideoToolErrorMapper.fastUnsupported,
         detail: '$prefix音频编码 ${VideoToolMetrics.codecLabel(audioMime)}',

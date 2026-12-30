@@ -48,6 +48,12 @@ class VideoCompressPlanner {
       throw const VideoToolException(
           VideoToolErrorMapper.videoCodecUnsupported);
     }
+    if (options.frameRateCap > 0 && probe.frameRate <= 0) {
+      throw const VideoToolException(
+        VideoToolErrorMapper.invalidOptions,
+        detail: '无法读取源视频帧率，无法应用帧率上限；请改为保持源帧率后重试',
+      );
+    }
     final extension =
         mediaExtension.trim().toLowerCase().replaceFirst(RegExp(r'^\.'), '');
     final copyAudio = shouldCopyAudio(
@@ -80,9 +86,9 @@ class VideoCompressPlanner {
     );
   }
 
-  /// 仅当源视频帧率高于上限时丢帧；未知或不超过上限时保持 VFR
+  /// 仅当源视频帧率明确高于上限时丢帧；源帧率未知由 [plan] 先行报错，不超过上限则保持源帧率
   static int? effectiveFrameRateCap(double sourceFrameRate, int cap) {
-    if (cap <= 0 || sourceFrameRate <= 0 || sourceFrameRate <= cap) {
+    if (cap <= 0 || sourceFrameRate <= cap) {
       return null;
     }
     return cap;

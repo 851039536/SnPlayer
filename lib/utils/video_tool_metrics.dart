@@ -2,7 +2,6 @@
 
 import 'dart:math' as math;
 
-import '../config/video_tools.dart';
 import '../models/video_tool_options.dart';
 import '../models/video_tool_probe.dart';
 
@@ -48,51 +47,74 @@ class VideoToolMetrics {
 
   /// 合并兼容性校验：返回错误码与详情，或 null 表示兼容
   ///
-  /// [requireCodecMatch] 为 true（快速模式流拷贝）时额外要求片段编码格式一致：
-  /// 视频/音频编码 MIME、音频采样率与声道数（字段缺失的段跳过该项检查）。
+  /// 编码 MIME/音频采样率与声道数缺失视为探测失败（不跳过检查）；
+  /// [requireCodecMatch] 为 true（快速模式流拷贝）时额外要求片段编码格式一致。
   static ({String code, String? detail})? validateMergeCompatibility(
     List<VideoToolProbe> probes, {
     bool requireCodecMatch = false,
   }) {
-    if (probes.length < 2) {
-      return (code: 'MERGE_NOT_ENOUGH', detail: null);
-    }
-    if (probes.length > VideoToolsConfig.mergeMaxClips) {
-      return (code: 'MERGE_TOO_MANY', detail: null);
-    }
     for (int i = 0; i < probes.length; i++) {
       final probe = probes[i];
+      final segment = '第 ${i + 1} 段';
       if (!probe.hasVideo || probe.width <= 0 || probe.height <= 0) {
-        return (code: 'NO_VIDEO_TRACK', detail: '第 ${i + 1} 段不包含视频轨');
+        return (code: 'NO_VIDEO_TRACK', detail: '$segment不包含视频轨');
       }
       if (probe.durationMs <= 0) {
-        return (code: 'PROBE_FAILED', detail: '无法读取第 ${i + 1} 段时长');
+        return (code: 'PROBE_FAILED', detail: '无法读取$segment时长');
+      }
+      if (probe.videoCodecMime.isEmpty) {
+        return (code: 'PROBE_FAILED', detail: '$segment无法读取视频编码信息');
+      }
+      if (probe.hasAudio && probe.audioCodecMime.isEmpty) {
+        return (code: 'PROBE_FAILED', detail: '$segment无法读取音频编码信息');
       }
     }
     final first = probes.first;
     for (int i = 1; i < probes.length; i++) {
-      final probe = probes[i];
-      if (probe.width != first.width ||
-          probe.height != first.height ||
-          probe.rotation != first.rotation) {
-        return (
-          code: 'MERGE_SPEC_MISMATCH',
-          detail:
-              '第 1 段为 ${first.width}×${first.height}，第 ${i + 1} 段为 ${probe.width}×${probe.height}',
-        );
+      final mismatch = validateMergeClipPair(
+        first,
+        probes[i],
+        segmentLabel: '第 ${i + 1} 段',
+        requireCodecMatch: requireCodecMatch,
+      );
+      if (mismatch != null) {
+        return mismatch;
       }
-      if (probe.hasAudio != first.hasAudio) {
-        return (
-          code: 'MERGE_AUDIO_MISMATCH',
-          detail: '第 ${i + 1} 段${probe.hasAudio ? '有' : '无'}音轨',
-        );
-      }
-      if (requireCodecMatch) {
-        final codecMismatch = _codecMismatch(first, probe, i);
-        if (codecMismatch != null) {
-          return codecMismatch;
-        }
-      }
+    }
+    return null;
+  }
+
+  /// 单个后续片段与首段的兼容性校验（快速模式要求编码格式一致）
+  static ({String code, String? detail})? validateMergeClipPair(
+    VideoToolProbe first,
+    VideoToolProbe probe, {
+    required String segmentLabel,
+    required bool requireCodecMatch,
+  }) {
+    if (first.videoCodecMime.isEmpty || probe.videoCodecMime.isEmpty) {
+      return (code: 'PROBE_FAILED', detail: '$segmentLabel无法读取视频编码信息');
+    }
+    if (first.hasAudio &&
+        (first.audioCodecMime.isEmpty || probe.audioCodecMime.isEmpty)) {
+      return (code: 'PROBE_FAILED', detail: '$segmentLabel无法读取音频编码信息');
+    }
+    if (probe.width != first.width ||
+        probe.height != first.height ||
+        probe.rotation != first.rotation) {
+      return (
+        code: 'MERGE_SPEC_MISMATCH',
+        detail:
+            '第 1 段为 ${first.width}×${first.height}，$segmentLabel为 ${probe.width}×${probe.height}',
+      );
+    }
+    if (probe.hasAudio != first.hasAudio) {
+      return (
+        code: 'MERGE_AUDIO_MISMATCH',
+        detail: '$segmentLabel${probe.hasAudio ? '有' : '无'}音轨',
+      );
+    }
+    if (requireCodecMatch) {
+      return _codecMismatch(first, probe, segmentLabel);
     }
     return null;
   }
@@ -100,12 +122,9 @@ class VideoToolMetrics {
   static ({String code, String? detail})? _codecMismatch(
     VideoToolProbe first,
     VideoToolProbe probe,
-    int index,
+    String segment,
   ) {
-    final segment = '第 ${index + 1} 段';
-    if (first.videoCodecMime.isNotEmpty &&
-        probe.videoCodecMime.isNotEmpty &&
-        first.videoCodecMime != probe.videoCodecMime) {
+    if (first.videoCodecMime != probe.videoCodecMime) {
       return (
         code: 'MERGE_CODEC_MISMATCH',
         detail:
@@ -115,26 +134,26 @@ class VideoToolMetrics {
     if (!first.hasAudio || !probe.hasAudio) {
       return null;
     }
-    if (first.audioCodecMime.isNotEmpty &&
-        probe.audioCodecMime.isNotEmpty &&
-        first.audioCodecMime != probe.audioCodecMime) {
+    if (first.audioCodecMime != probe.audioCodecMime) {
       return (
         code: 'MERGE_CODEC_MISMATCH',
         detail:
             '第 1 段音频为 ${codecLabel(first.audioCodecMime)}，$segment为 ${codecLabel(probe.audioCodecMime)}',
       );
     }
-    if (first.audioSampleRate > 0 &&
-        probe.audioSampleRate > 0 &&
-        first.audioSampleRate != probe.audioSampleRate) {
+    if (first.audioSampleRate <= 0 || probe.audioSampleRate <= 0) {
+      return (code: 'PROBE_FAILED', detail: '$segment无法读取音频采样率');
+    }
+    if (first.audioSampleRate != probe.audioSampleRate) {
       return (
         code: 'MERGE_CODEC_MISMATCH',
         detail: '$segment音频采样率与第 1 段不一致',
       );
     }
-    if (first.audioChannelCount > 0 &&
-        probe.audioChannelCount > 0 &&
-        first.audioChannelCount != probe.audioChannelCount) {
+    if (first.audioChannelCount <= 0 || probe.audioChannelCount <= 0) {
+      return (code: 'PROBE_FAILED', detail: '$segment无法读取音频声道数');
+    }
+    if (first.audioChannelCount != probe.audioChannelCount) {
       return (
         code: 'MERGE_CODEC_MISMATCH',
         detail: '$segment声道数与第 1 段不一致',

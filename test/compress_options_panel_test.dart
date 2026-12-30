@@ -13,6 +13,7 @@ Future<void> _pumpPanel(
   WidgetTester tester, {
   required CompressOptions options,
   required ValueChanged<CompressOptions> onChanged,
+  bool bitrateTouched = false,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -23,6 +24,7 @@ Future<void> _pumpPanel(
             durationMs: 10000,
             sourceWidth: 1920,
             sourceHeight: 1080,
+            bitrateTouched: bitrateTouched,
             onChanged: onChanged,
           ),
         ),
@@ -88,19 +90,30 @@ void main() {
     expect(changed?.codec, CompressCodec.hevc);
   });
 
-  testWidgets('异步恢复的 HEVC 选项在不支持设备上回退为 H.264', (tester) async {
+  testWidgets('不支持的设备上保留已保存的 HEVC 选项并明示，不静默改写', (tester) async {
     await _mockCapability({'hevcHardwareSupported': false});
-    await _pumpPanel(
-      tester,
-      options: CompressOptions.defaults(),
-      onChanged: (_) {},
-    );
     CompressOptions? changed;
     await _pumpPanel(
       tester,
       options: CompressOptions.defaults().copyWith(codec: CompressCodec.hevc),
       onChanged: (value) => changed = value,
     );
-    expect(changed?.codec, CompressCodec.h264);
+    expect(changed, isNull);
+    expect(find.textContaining('上次保存的 H.265 选项不可用'), findsOneWidget);
+  });
+
+  testWidgets('手动改过码率后切页签再点分辨率不覆盖用户码率（状态由外层持有）', (tester) async {
+    await _mockCapability({'hevcHardwareSupported': false});
+    CompressOptions? changed;
+    await _pumpPanel(
+      tester,
+      options: CompressOptions.defaults().copyWith(videoBitrateKbps: 360),
+      onChanged: (value) => changed = value,
+      bitrateTouched: true,
+    );
+    await tester.tap(find.text('480p'));
+    await tester.pump();
+    expect(changed?.resolution, CompressResolution.p480);
+    expect(changed?.videoBitrateKbps, 360);
   });
 }

@@ -16,9 +16,10 @@ import 'file_intent_gateway.dart';
 /// - 按 taskId 过滤事件；完成返回输出路径，失败/取消抛 [VideoToolException]
 /// - 双层看门狗：整体上限（可按内容时长传入覆盖）与进度停滞上限（连续无任何
 ///   本任务事件视为挂死），触发时按失败收尾并尽力取消原生任务
-/// - 取消等待兜底：取消请求发出后等待原生 Cancelled，超时仍未到则按取消完成；
-///   取消发生在原生 start 返回前时，start 返回后会补发取消，避免丢失取消请求
-/// - 完成/失败事件附带的 ExportResult 诊断字段写入日志，便于定位软编回退/是否流拷贝
+/// - 取消必须等原生 Cancelled 事件到达才结束（不设「等待超时就当已取消」的兜底；
+///   原生取消调用失败按取消失败报错），取消发生在原生 start 返回前时，
+///   start 返回后会补发取消，避免丢失取消请求
+/// - 完成/失败事件附带的 ExportResult 诊断字段写入日志，便于定位是否流拷贝
 /// - 任何收尾都会清理监听/定时器/活动任务标记（finally），保持 `isBusy` 与监听一致
 class VideoToolRunner {
   /// 单次转换任务的整体超时上限（调用方可按内容时长覆盖）
@@ -28,22 +29,19 @@ class VideoToolRunner {
   static const Duration defaultStallTimeout =
       VideoToolsConfig.transformStallTimeout;
 
-  /// 取消请求后等待原生 Cancelled 事件的兜底超时
-  static const Duration defaultCancelFallbackDelay = Duration(seconds: 3);
-
   final Future<void> Function(Map<String, dynamic> args) _startTransform;
   final Future<void> Function(String taskId) _cancelTransform;
   final void Function(void Function(String method, dynamic arguments)?)
       _setListener;
   final Duration overallTimeout;
   final Duration stallTimeout;
-  final Duration cancelFallbackDelay;
 
   String? _activeTaskId;
   Completer<String>? _activeCompleter;
-  Timer? _cancelFallback;
   Timer? _watchdog;
   Timer? _stallWatchdog;
+  DateTime _lastEventAt = DateTime.now();
+  Duration _activeStallTimeout = Duration.zero;
   bool _started = false;
   bool _cancelRequested = false;
 
@@ -54,7 +52,6 @@ class VideoToolRunner {
         setListener,
     this.overallTimeout = defaultOverallTimeout,
     this.stallTimeout = defaultStallTimeout,
-    this.cancelFallbackDelay = defaultCancelFallbackDelay,
   })  : _startTransform = startTransform ?? FileIntentGateway.startVideoTransform,
         _cancelTransform =
             cancelTransform ?? FileIntentGateway.cancelVideoTransform,
@@ -80,8 +77,7 @@ class VideoToolRunner {
     _activeCompleter = completer;
     _started = false;
     _cancelRequested = false;
-    _cancelFallback?.cancel();
-    _cancelFallback = null;
+    _activeStallTimeout = effectiveStall;
     if (effectiveOverall > Duration.zero) {
       _watchdog = Timer(effectiveOverall, () {
         _failWithTimeout(
@@ -143,8 +139,7 @@ class VideoToolRunner {
       _watchdog = null;
       _stallWatchdog?.cancel();
       _stallWatchdog = null;
-      _cancelFallback?.cancel();
-      _cancelFallback = null;
+      _activeStallTimeout = Duration.zero;
       _setListener(null);
       _activeTaskId = null;
       _activeCompleter = null;
@@ -153,18 +148,34 @@ class VideoToolRunner {
     }
   }
 
+  /// 记录事件时间；仅在无待触发定时器时挂一个（触发后按距最后事件的时间决定
+  /// 是否顺延或判超时），避免每个进度事件都取消/重建定时器。
   void _armStallWatchdog(String taskId, Duration stall) {
-    _stallWatchdog?.cancel();
+    _lastEventAt = DateTime.now();
+    if (stall <= Duration.zero || _stallWatchdog != null) {
+      return;
+    }
+    _stallWatchdog = Timer(stall, () => _onStallTimerFired(taskId));
+  }
+
+  void _onStallTimerFired(String taskId) {
     _stallWatchdog = null;
+    if (_activeTaskId != taskId || _cancelRequested) {
+      return;
+    }
+    final stall = _activeStallTimeout;
     if (stall <= Duration.zero) {
       return;
     }
-    _stallWatchdog = Timer(stall, () {
-      _failWithTimeout(
-        taskId,
-        '原生视频处理无进度超时（${stall.inSeconds} 秒）',
-      );
-    });
+    final elapsed = DateTime.now().difference(_lastEventAt);
+    if (elapsed < stall) {
+      _stallWatchdog = Timer(stall - elapsed, () => _onStallTimerFired(taskId));
+      return;
+    }
+    _failWithTimeout(
+      taskId,
+      '原生视频处理无进度超时（${stall.inSeconds} 秒）',
+    );
   }
 
   void _failWithTimeout(String taskId, String detail) {
@@ -200,10 +211,7 @@ class VideoToolRunner {
         'optimization=${event.optimizationResult}');
   }
 
-  /// 请求取消当前任务
-  ///
-  /// 先挂兜底定时器再调用原生取消（原生取消调用本身挂起也不会卡死等待）；
-  /// 原生 Cancelled 事件提前到达则由 run 的 finally 取消定时器。
+  /// 请求取消当前任务；任务结束以原生 Cancelled 事件为准
   Future<void> cancel(String taskId) async {
     if (_activeTaskId != taskId) {
       return;
@@ -213,10 +221,6 @@ class VideoToolRunner {
       return;
     }
     _cancelRequested = true;
-    _cancelFallback?.cancel();
-    _cancelFallback = Timer(cancelFallbackDelay, () {
-      _completeCancelled(taskId);
-    });
     if (!_started) {
       // 原生 start 尚未返回：run 在 start 返回后会补发取消
       return;
@@ -227,17 +231,16 @@ class VideoToolRunner {
   Future<void> _sendCancel(String taskId) async {
     try {
       await _cancelTransform(taskId);
-    } catch (_) {
-      _completeCancelled(taskId);
-    }
-  }
-
-  void _completeCancelled(String taskId) {
-    final completer = _activeCompleter;
-    if (_activeTaskId == taskId && completer != null && !completer.isCompleted) {
-      completer.completeError(
-        const VideoToolException(VideoToolErrorMapper.cancelled),
-      );
+    } catch (e) {
+      final completer = _activeCompleter;
+      if (_activeTaskId == taskId && completer != null && !completer.isCompleted) {
+        completer.completeError(
+          VideoToolException(
+            VideoToolErrorMapper.cancelFailed,
+            detail: e.toString(),
+          ),
+        );
+      }
     }
   }
 }

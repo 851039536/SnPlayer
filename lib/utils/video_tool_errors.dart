@@ -40,6 +40,8 @@ class VideoToolErrorMapper {
   static const String ioError = 'IO_ERROR';
   static const String busy = 'BUSY';
   static const String cancelled = 'VIDEO_TOOL_CANCELLED';
+  static const String cancelFailed = 'VIDEO_TOOL_CANCEL_FAILED';
+  static const String invalidArgs = 'INVALID_ARGS';
   static const String decryptTimeout = 'DECRYPT_TIMEOUT';
   static const String encryptTimeout = 'ENCRYPT_TIMEOUT';
   static const String outputExists = 'OUTPUT_EXISTS';
@@ -68,7 +70,7 @@ class VideoToolErrorMapper {
       case 'NO_VIDEO_TRACK':
         return noVideoTrack;
       case 'INVALID_ARGS':
-        return probeFailed;
+        return invalidArgs;
       case 'FAST_UNSUPPORTED':
         return fastUnsupported;
       case 'BUSY':
@@ -145,6 +147,14 @@ class VideoToolErrorMapper {
         return '已有视频处理任务正在进行中，请稍后再试';
       case cancelled:
         return '已取消';
+      case cancelFailed:
+        return detail == null
+            ? '取消任务失败，任务可能仍在运行，请稍后重试'
+            : '取消任务失败（$detail），任务可能仍在运行，请稍后重试';
+      case invalidArgs:
+        return detail == null
+            ? '视频处理参数无效，或源文件已不存在'
+            : '视频处理参数无效或源文件已不存在（$detail）';
       case decryptTimeout:
         return '解密耗时超过 5 分钟，已中止；请尝试更小的文件';
       case encryptTimeout:
@@ -158,7 +168,7 @@ class VideoToolErrorMapper {
       case passwordInvalid:
         return '密码不正确，或名称信息已损坏';
       default:
-        return '视频处理失败，请重试';
+        return detail == null ? '视频处理失败，请重试' : '视频处理失败：$detail';
     }
   }
 }

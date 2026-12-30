@@ -77,9 +77,27 @@ void main() {
 
       workflow.removeClip(workflow.clips.length - 1);
       expect(workflow.clips.length, 1);
-      // 删除了与上次加入匹配的片段后允许再次加入同一范围
+      // 列表里仍存在同范围片段（0-10000）时，再次选中该范围仍不可重复加入
       workflow.updateRange(const VideoCropRange(startMs: 0, endMs: 10000));
+      expect(workflow.canCut, isFalse);
+      // 删除该片段后允许再次加入同一范围
+      workflow.removeClip(0);
       expect(workflow.canCut, isTrue);
+    });
+
+    test('加入 A 后再加入 B，拖回 A 仍按列表内容判重', () {
+      final workflow = VideoToolsWorkflow();
+      workflow.setSource(_video('a'), 10000);
+      workflow.updateRange(const VideoCropRange(startMs: 0, endMs: 3000));
+      workflow.cutToMergeList();
+      workflow.updateRange(const VideoCropRange(startMs: 3000, endMs: 6000));
+      workflow.cutToMergeList();
+      expect(workflow.clips.length, 2);
+      workflow.updateRange(const VideoCropRange(startMs: 0, endMs: 3000));
+      expect(workflow.canCut, isFalse);
+      expect(workflow.cutDisabledReason, contains('已经加入列表'));
+      workflow.cutToMergeList();
+      expect(workflow.clips.length, 2);
     });
 
     test('片段可勾选、上下移动与删除', () {

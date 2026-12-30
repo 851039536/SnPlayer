@@ -91,6 +91,7 @@ class VideoToolPipelineDeps {
 
   final Future<void> Function(String path) deleteFile;
   final Future<int> Function(String path) fileLength;
+  final Future<int> Function(String encPath) readPlaintextLength;
   final Future<VideoEncoderCapabilities> Function() compressionCapabilities;
   final DateTime Function() now;
 
@@ -125,6 +126,7 @@ class VideoToolPipelineDeps {
     CacheLease Function(String path)? pinTemp,
     Future<void> Function(String path)? deleteFile,
     Future<int> Function(String path)? fileLength,
+    Future<int> Function(String encPath)? readPlaintextLength,
     Future<VideoEncoderCapabilities> Function()? compressionCapabilities,
     DateTime Function()? now,
   })  : decrypt = decrypt ?? _defaultDecrypt,
@@ -143,6 +145,8 @@ class VideoToolPipelineDeps {
         pinTemp = pinTemp ?? _defaultPinTemp,
         deleteFile = deleteFile ?? AtomicFileWriter.deleteQuietly,
         fileLength = fileLength ?? _defaultFileLength,
+        readPlaintextLength =
+            readPlaintextLength ?? _defaultReadPlaintextLength,
         compressionCapabilities =
             compressionCapabilities ?? VideoEncoderCapabilityService.load,
         now = now ?? DateTime.now;
@@ -192,4 +196,9 @@ class VideoToolPipelineDeps {
       CacheActivityRegistry.pin(path, owner: 'vtool');
 
   static Future<int> _defaultFileLength(String path) => File(path).length();
+
+  static Future<int> _defaultReadPlaintextLength(String encPath) async {
+    final header = await V3CredentialVerifier.readHeader(encPath);
+    return header.plaintextSize;
+  }
 }

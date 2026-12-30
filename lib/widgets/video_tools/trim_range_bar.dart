@@ -52,6 +52,13 @@ class TrimRangeBar extends StatefulWidget {
 class _TrimRangeBarState extends State<TrimRangeBar> {
   static const double _rowHeight = TrimTimelineMetrics.rowHeight;
   static const double _handleHitRadius = 24;
+  static const int _emitIntervalMs = 80;
+
+  int? _pendingRangeStartMs;
+  int? _pendingRangeEndMs;
+  int? _pendingSeekMs;
+  DateTime _lastRangeEmitAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastSeekEmitAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   _DragMode? _dragMode;
   double _dragStartX = 0;
@@ -69,10 +76,53 @@ class _TrimRangeBarState extends State<TrimRangeBar> {
     if (mode == null) {
       return;
     }
+    if (mode != _DragMode.scrub) {
+      _flushRangeEmit();
+    }
+    _flushSeekEmit();
     setState(() => _dragMode = null);
     if (mode == _DragMode.start) {
       widget.onRangeCommitted?.call();
     }
+  }
+
+  void _scheduleRangeEmit() {
+    _pendingRangeStartMs = _calcStartMs;
+    _pendingRangeEndMs = _calcEndMs;
+    final now = DateTime.now();
+    if (now.difference(_lastRangeEmitAt).inMilliseconds >= _emitIntervalMs) {
+      _flushRangeEmit();
+    }
+  }
+
+  void _flushRangeEmit() {
+    final start = _pendingRangeStartMs;
+    final end = _pendingRangeEndMs;
+    if (start == null || end == null) {
+      return;
+    }
+    _pendingRangeStartMs = null;
+    _pendingRangeEndMs = null;
+    _lastRangeEmitAt = DateTime.now();
+    widget.onRangeChanged(VideoCropRange(startMs: start, endMs: end));
+  }
+
+  void _scheduleSeekEmit(int ms) {
+    _pendingSeekMs = ms;
+    final now = DateTime.now();
+    if (now.difference(_lastSeekEmitAt).inMilliseconds >= _emitIntervalMs) {
+      _flushSeekEmit();
+    }
+  }
+
+  void _flushSeekEmit() {
+    final target = _pendingSeekMs;
+    if (target == null) {
+      return;
+    }
+    _pendingSeekMs = null;
+    _lastSeekEmitAt = DateTime.now();
+    widget.onSeek(target);
   }
 
   int _rowIndexAt(double dy, int rowCount) {
@@ -184,7 +234,8 @@ class _TrimRangeBarState extends State<TrimRangeBar> {
       }
       _calcScrubMs = next;
       _dragLastX = x;
-      widget.onSeek(next);
+      _scheduleSeekEmit(next);
+      setState(() {});
       return;
     }
 
@@ -225,11 +276,10 @@ class _TrimRangeBarState extends State<TrimRangeBar> {
       _calcEndMs = target;
     }
     if (changed) {
-      widget.onRangeChanged(
-        VideoCropRange(startMs: _calcStartMs, endMs: _calcEndMs),
-      );
+      _scheduleRangeEmit();
+      setState(() {});
     }
-    widget.onSeek(target);
+    _scheduleSeekEmit(target);
   }
 
   void _onTapUp(
@@ -278,6 +328,13 @@ class _TrimRangeBarState extends State<TrimRangeBar> {
         LayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.maxWidth;
+            final dragging = _dragMode;
+            final holdingHandle =
+                dragging == _DragMode.start || dragging == _DragMode.end;
+            final displayStart = holdingHandle ? _calcStartMs : widget.startMs;
+            final displayEnd = holdingHandle ? _calcEndMs : widget.endMs;
+            final displayPosition =
+                dragging == _DragMode.scrub ? _calcScrubMs : widget.positionMs;
             return GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTapUp: (details) => _onTapUp(details, width, rows),
@@ -299,17 +356,15 @@ class _TrimRangeBarState extends State<TrimRangeBar> {
                         row: row,
                         rows: rows,
                         durationMs: widget.durationMs,
-                        startMs: widget.startMs,
-                        endMs: widget.endMs,
-                        positionMs: widget.positionMs,
+                        startMs: displayStart,
+                        endMs: displayEnd,
+                        positionMs: displayPosition,
                         width: width,
                         enabled: widget.enabled,
                         activeStart: _dragMode == _DragMode.start &&
-                            row.index ==
-                                trimBoundaryRow(true, widget.startMs, rows),
+                            row.index == trimBoundaryRow(true, displayStart, rows),
                         activeEnd: _dragMode == _DragMode.end &&
-                            row.index ==
-                                trimBoundaryRow(false, widget.endMs, rows),
+                            row.index == trimBoundaryRow(false, displayEnd, rows),
                       ),
                     ),
                 ],

@@ -20,6 +20,8 @@ class VideoToolsCompressPanel extends StatelessWidget {
   final VoidCallback onAdd;
   final void Function(int index) onRemove;
   final ValueChanged<CompressOptions> onOptionsChanged;
+  final bool bitrateTouched;
+  final VoidCallback onBitrateTouched;
   final VoidCallback onStart;
 
   const VideoToolsCompressPanel({
@@ -32,6 +34,8 @@ class VideoToolsCompressPanel extends StatelessWidget {
     required this.onAdd,
     required this.onRemove,
     required this.onOptionsChanged,
+    required this.bitrateTouched,
+    required this.onBitrateTouched,
     required this.onStart,
   });
 
@@ -129,6 +133,8 @@ class VideoToolsCompressPanel extends StatelessWidget {
             durationMs: first?.durationMs,
             sourceWidth: first?.videoWidth,
             sourceHeight: first?.videoHeight,
+            bitrateTouched: bitrateTouched,
+            onBitrateTouched: onBitrateTouched,
             onChanged: onOptionsChanged,
           ),
           const SizedBox(height: AppSpacing.spacing3),

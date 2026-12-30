@@ -43,8 +43,10 @@ VideoToolProbe _probe({
   int width = 1920,
   int height = 1080,
   bool hasAudio = true,
-  String videoCodecMime = '',
-  String audioCodecMime = '',
+  String videoCodecMime = 'video/avc',
+  String audioCodecMime = 'audio/mp4a-latm',
+  int audioSampleRate = 44100,
+  int audioChannelCount = 2,
   int audioBitrateBps = 0,
   double frameRate = 0,
 }) {
@@ -56,6 +58,8 @@ VideoToolProbe _probe({
     hasAudio: hasAudio,
     videoCodecMime: videoCodecMime,
     audioCodecMime: audioCodecMime,
+    audioSampleRate: audioSampleRate,
+    audioChannelCount: audioChannelCount,
     audioBitrateBps: audioBitrateBps,
     frameRate: frameRate,
   );
@@ -226,6 +230,7 @@ VideoToolPipelineDeps _deps(_Recorder rec) {
       final isOutput = rec.specs.any((spec) => spec.outputPath == path);
       return isOutput ? rec.outputPlainBytes : rec.sourcePlainBytes;
     },
+    readPlaintextLength: (encPath) async => rec.sourcePlainBytes,
     compressionCapabilities: () async {
       rec.capabilityQueries++;
       return VideoEncoderCapabilities(
@@ -929,7 +934,7 @@ void main() {
     expect(outcome2.transmuxed, isNull);
   });
 
-  test('压缩帧率上限：源帧率高于上限才下发；源帧率不高于上限或未知则不下发', () async {
+  test('压缩帧率上限：源帧率高于上限才下发；不高于上限不下发；源帧率未知直接报错', () async {
     const options = CompressOptions(
       resolution: CompressResolution.p720,
       videoBitrateKbps: 500,
@@ -955,12 +960,22 @@ void main() {
     expect(rec24.specs.single.frameRateCap, isNull);
 
     final recUnknown = _Recorder();
-    await _pipeline(recUnknown).compress(
-      source: _video('a'),
-      options: options,
-      onProgress: _recordProgress(recUnknown),
+    await expectLater(
+      _pipeline(recUnknown).compress(
+        source: _video('a'),
+        options: options,
+        onProgress: _recordProgress(recUnknown),
+      ),
+      throwsA(
+        isA<VideoToolException>().having(
+          (e) => e.code,
+          'code',
+          VideoToolErrorMapper.invalidOptions,
+        ),
+      ),
     );
-    expect(recUnknown.specs.single.frameRateCap, isNull);
+    expect(recUnknown.specs, isEmpty);
+    expect(recUnknown.events, isNot(contains('transform')));
 
     // 默认上限为 0（保持源帧率）：即使 60fps 源也不下发
     final recDefault = _Recorder();
@@ -1145,7 +1160,7 @@ void main() {
         isA<VideoToolException>().having(
           (e) => e.code,
           'code',
-          VideoToolErrorMapper.videoCodecUnsupported,
+          VideoToolErrorMapper.encodeFailed,
         ),
       ),
     );

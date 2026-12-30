@@ -12,10 +12,10 @@ VideoToolProbe _probe({
   bool hasVideo = true,
   bool hasAudio = true,
   int rotation = 0,
-  String videoCodecMime = '',
-  String audioCodecMime = '',
-  int audioSampleRate = 0,
-  int audioChannelCount = 0,
+  String videoCodecMime = 'video/avc',
+  String audioCodecMime = 'audio/mp4a-latm',
+  int audioSampleRate = 44100,
+  int audioChannelCount = 2,
 }) {
   return VideoToolProbe(
     durationMs: durationMs,
@@ -75,18 +75,6 @@ void main() {
   });
 
   group('validateMergeCompatibility', () {
-    test('片段不足/过多', () {
-      expect(
-        VideoToolMetrics.validateMergeCompatibility([_probe()])!.code,
-        'MERGE_NOT_ENOUGH',
-      );
-      final many = List.generate(65, (_) => _probe());
-      expect(
-        VideoToolMetrics.validateMergeCompatibility(many)!.code,
-        'MERGE_TOO_MANY',
-      );
-    });
-
     test('无视频轨/分辨率不一致/音轨不一致均拒绝', () {
       expect(
         VideoToolMetrics.validateMergeCompatibility([
@@ -204,13 +192,21 @@ void main() {
         )!.code,
         'MERGE_CODEC_MISMATCH',
       );
-      // 字段缺失的段跳过编码检查（兼容旧 probe 数据）
+      // 编码字段缺失视为探测失败，不放行
       expect(
         VideoToolMetrics.validateMergeCompatibility(
-          [avc, _probe()],
+          [avc, _probe(videoCodecMime: '')],
           requireCodecMatch: true,
-        ),
-        isNull,
+        )!.code,
+        'PROBE_FAILED',
+      );
+      // 音频采样率/声道缺失视为探测失败，不跳过比较
+      expect(
+        VideoToolMetrics.validateMergeCompatibility(
+          [avc, _probe(audioSampleRate: 0)],
+          requireCodecMatch: true,
+        )!.code,
+        'PROBE_FAILED',
       );
     });
   });

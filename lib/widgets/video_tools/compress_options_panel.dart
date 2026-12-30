@@ -21,6 +21,10 @@ class CompressOptionsPanel extends StatefulWidget {
   final int? sourceWidth;
   final int? sourceHeight;
 
+  /// 用户是否手动选过视频码率（由外层持有，切页签不丢失）
+  final bool bitrateTouched;
+  final VoidCallback? onBitrateTouched;
+
   const CompressOptionsPanel({
     super.key,
     required this.options,
@@ -28,6 +32,8 @@ class CompressOptionsPanel extends StatefulWidget {
     this.durationMs,
     this.sourceWidth,
     this.sourceHeight,
+    this.bitrateTouched = false,
+    this.onBitrateTouched,
   });
 
   @override
@@ -35,7 +41,6 @@ class CompressOptionsPanel extends StatefulWidget {
 }
 
 class _CompressOptionsPanelState extends State<CompressOptionsPanel> {
-  bool _bitrateTouched = false;
   VideoEncoderCapabilities? _capabilities;
   bool _loadingCapabilities = true;
 
@@ -43,22 +48,6 @@ class _CompressOptionsPanelState extends State<CompressOptionsPanel> {
   void initState() {
     super.initState();
     unawaited(_loadCapabilities());
-  }
-
-  @override
-  void didUpdateWidget(covariant CompressOptionsPanel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (_loadingCapabilities ||
-        _capabilities?.hevcHardwareSupported == true ||
-        widget.options.codec != CompressCodec.hevc) {
-      return;
-    }
-    // 参数可能在能力查询完成后才异步恢复（例如上次在支持 HEVC 的设备上保存）
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.options.codec == CompressCodec.hevc) {
-        widget.onChanged(widget.options.copyWith(codec: CompressCodec.h264));
-      }
-    });
   }
 
   Future<void> _loadCapabilities() async {
@@ -70,10 +59,6 @@ class _CompressOptionsPanelState extends State<CompressOptionsPanel> {
       _capabilities = capabilities;
       _loadingCapabilities = false;
     });
-    if (!capabilities.hevcHardwareSupported &&
-        widget.options.codec == CompressCodec.hevc) {
-      widget.onChanged(widget.options.copyWith(codec: CompressCodec.h264));
-    }
   }
 
   @override
@@ -98,7 +83,7 @@ class _CompressOptionsPanelState extends State<CompressOptionsPanel> {
               label: Text(resolution.label),
               selected: options.resolution == resolution,
               onSelected: (_) {
-                final nextBitrate = _bitrateTouched
+                final nextBitrate = widget.bitrateTouched
                     ? options.videoBitrateKbps
                     : resolution.recommendedVideoBitrateKbps;
                 widget.onChanged(options.copyWith(
@@ -154,7 +139,7 @@ class _CompressOptionsPanelState extends State<CompressOptionsPanel> {
               label: Text('$kbps kbps'),
               selected: options.videoBitrateKbps == kbps,
               onSelected: (_) {
-                _bitrateTouched = true;
+                widget.onBitrateTouched?.call();
                 widget.onChanged(options.copyWith(videoBitrateKbps: kbps));
               },
             );
@@ -234,6 +219,9 @@ class _CompressOptionsPanelState extends State<CompressOptionsPanel> {
       return '正在检测设备 H.265 硬件编解码能力…';
     }
     if (!hevcReady) {
+      if (widget.options.codec == CompressCodec.hevc) {
+        return '当前设备不支持 H.265 硬件编解码，上次保存的 H.265 选项不可用，请改选 H.264。';
+      }
       return '当前设备不支持 H.265 硬件编解码，仅可使用 H.264。';
     }
     return 'H.265 在同码率下通常画质更好；如需更小体积，请同时降低码率。';

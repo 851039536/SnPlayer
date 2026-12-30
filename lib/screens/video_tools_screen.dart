@@ -45,8 +45,8 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
   static const int _mergeTab = 0;
 
   late final VideoToolsPreviewController _preview;
+  late final bool _ownsPreview;
   late final VideoToolsWorkflow _workflow;
-  late final Listenable _listenable;
   int _tab = _mergeTab;
 
   @override
@@ -55,24 +55,26 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
     _workflow = VideoToolsWorkflow(
       compressOptionsStore: CompressOptionsStore(),
     );
+    _ownsPreview = widget.previewController == null;
     _preview = widget.previewController ?? VideoToolsPreviewController();
     _preview.onSourceReady = (video, durationMs) {
       _workflow.setSource(video, durationMs);
     };
-    _listenable = Listenable.merge([_preview, _workflow]);
     final initial = widget.initialVideo;
     if (initial != null) {
-      // 从视频卡片进入时自动把当前视频关联进压缩队列，切到压缩页签即可直接开始
-      _workflow.addCompressVideos([initial]);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          _openSource(context, initial);
+          _openSource(context, initial, addToCompress: true);
         }
       });
     }
   }
 
-  Future<void> _openSource(BuildContext context, VideoItem video) async {
+  Future<void> _openSource(
+    BuildContext context,
+    VideoItem video, {
+    bool addToCompress = false,
+  }) async {
     if (!context.mounted) {
       return;
     }
@@ -82,6 +84,10 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
       _preview.setExternalError(e.message);
       await VideoToolUi.showError(context, e);
       return;
+    }
+    if (addToCompress) {
+      // 从视频卡片进入且格式校验通过后，把当前视频关联进压缩队列
+      _workflow.addCompressVideos([video]);
     }
     if (video.nameLocked) {
       if (!context.mounted) {
@@ -199,7 +205,9 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
   @override
   void dispose() {
     _preview.onSourceReady = null;
-    _preview.dispose();
+    if (_ownsPreview) {
+      _preview.dispose();
+    }
     _workflow.dispose();
     super.dispose();
   }
@@ -215,7 +223,7 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
           autofocus: true,
           onKeyEvent: _onKeyEvent,
           child: ListenableBuilder(
-            listenable: _listenable,
+            listenable: _workflow,
             builder: (context, _) {
               final workflow = _workflow;
               final taskController =
@@ -252,7 +260,7 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
                           ),
                           const SizedBox(height: AppSpacing.spacing3),
                           if (_tab == _mergeTab)
-                            ..._buildMergeTab(context)
+                            _buildMergeTab(context)
                           else
                             _buildCompressTab(context),
                         ],
@@ -268,7 +276,17 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
     );
   }
 
-  List<Widget> _buildMergeTab(BuildContext context) {
+  Widget _buildMergeTab(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _preview,
+      builder: (context, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: _buildMergeTabChildren(context),
+      ),
+    );
+  }
+
+  List<Widget> _buildMergeTabChildren(BuildContext context) {
     final preview = _preview;
     final workflow = _workflow;
     final source = preview.video;
@@ -295,6 +313,7 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
           stepSeconds: workflow.trimStepSeconds,
           trimError: workflow.trimError,
           trimNotice: workflow.trimNotice,
+          keyframeNotice: workflow.keyframeUnknownNotice,
           cutDisabledReason: workflow.cutDisabledReason,
           canCut: workflow.canCut,
           processing: workflow.processing,
@@ -352,21 +371,32 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
   Widget _buildCompressTab(BuildContext context) {
     final preview = _preview;
     final workflow = _workflow;
-    final source = preview.video;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (source != null) ...[
-          CollapsedPreviewBar(
-            source: source,
-            playing: preview.isPlaying,
-            positionMs: preview.positionMs,
-            durationMs: preview.durationMs,
-            onTogglePlay: preview.togglePlay,
-            onBackToTrim: () => _switchTab(_mergeTab),
-          ),
-          const SizedBox(height: AppSpacing.spacing3),
-        ],
+        ListenableBuilder(
+          listenable: preview,
+          builder: (context, _) {
+            final source = preview.video;
+            if (source == null) {
+              return const SizedBox.shrink();
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                CollapsedPreviewBar(
+                  source: source,
+                  playing: preview.isPlaying,
+                  positionMs: preview.positionMs,
+                  durationMs: preview.durationMs,
+                  onTogglePlay: preview.togglePlay,
+                  onBackToTrim: () => _switchTab(_mergeTab),
+                ),
+                const SizedBox(height: AppSpacing.spacing3),
+              ],
+            );
+          },
+        ),
         VideoToolsCompressPanel(
           items: workflow.compressItems,
           options: workflow.compressOptions,
@@ -376,6 +406,8 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
           onAdd: () => _addCompressItems(context),
           onRemove: workflow.removeCompressAt,
           onOptionsChanged: workflow.setCompressOptions,
+          bitrateTouched: workflow.compressBitrateTouched,
+          onBitrateTouched: workflow.markCompressBitrateTouched,
           onStart: () =>
               workflow.runCompress(
                 context,

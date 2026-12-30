@@ -156,10 +156,10 @@ class VideoToolBatchCompressController extends ChangeNotifier {
             break;
           }
           failures.add('${video.displayName}：${e.message}');
-        } catch (_) {
+        } catch (e) {
           failures.add(
             '${video.displayName}：'
-            '${VideoToolErrorMapper.messageFor(VideoToolErrorMapper.unknown)}',
+            '${VideoToolErrorMapper.messageFor(VideoToolErrorMapper.unknown, detail: e.toString())}',
           );
         }
       }

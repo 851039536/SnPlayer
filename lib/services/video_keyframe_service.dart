@@ -18,30 +18,51 @@ import 'playback_cache_writer.dart';
 class VideoKeyframeService {
   VideoKeyframeService._();
 
+  /// 本次进程内的吸附结果缓存（同一文件同一起点不重复部分解密；仅缓存成功结果）
+  static final Map<String, int> _cache = <String, int>{};
+  static const int _cacheLimit = 64;
+
   static Future<int?> snapStart({
     required String encPath,
     required String videoId,
     required int startMs,
     String? password,
   }) async {
+    final cacheKey = '$encPath|$startMs';
+    final memo = _cache[cacheKey];
+    if (memo != null) {
+      return memo;
+    }
     try {
       final cacheDir = await PathProviderService.getCacheDir();
       final cachedPath =
           PlaybackCacheWriter.getCacheFilePath(encPath, cacheDir);
       final cached = await _snapOnPlainPath(cachedPath, startMs);
       if (cached != null) {
+        _remember(cacheKey, cached);
         return cached;
       }
-      return await CryptoService.withPartialDecryptTemp<int?>(
+      final result = await CryptoService.withPartialDecryptTemp<int?>(
         encPath,
         videoId,
         (tempPath) => _snapOnPlainPath(tempPath, startMs),
         password: password,
       );
+      if (result != null) {
+        _remember(cacheKey, result);
+      }
+      return result;
     } catch (e) {
       debugPrint('[SnPlayer] VideoKeyframeService: 吸附探测降级跳过: $e');
       return null;
     }
+  }
+
+  static void _remember(String key, int value) {
+    if (_cache.length >= _cacheLimit) {
+      _cache.remove(_cache.keys.first);
+    }
+    _cache[key] = value;
   }
 
   static Future<int?> _snapOnPlainPath(String plainPath, int startMs) async {

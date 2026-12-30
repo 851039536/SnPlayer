@@ -1,9 +1,11 @@
-// lib/services/video_tool_merge_sources.dart — 合并管线源解密去重（同一加密源多段共享一次全量解密与探测）
+// lib/services/video_tool_merge_sources.dart — 合并管线源装载（同源去重，每源解密后立即探测并校验，失败即停）
 
 import '../config/video_tools.dart';
 import '../models/video_item.dart';
 import '../models/video_tool_probe.dart';
 import '../utils/temp_file_names.dart';
+import '../utils/video_tool_errors.dart';
+import '../utils/video_tool_metrics.dart';
 import 'video_tool_job_token.dart';
 import 'video_tool_pipeline_deps.dart';
 import 'video_tool_pipeline_stages.dart';
@@ -20,9 +22,8 @@ class MergeDecryptedSources {
   });
 }
 
-/// 合并源装载：按 encPath 去重，每个唯一源只 pin/解密/探测一次
-///
-/// 同一视频被拆成多段参与合并时，避免对同一加密文件重复做全量解密与落盘。
+/// 合并源装载：按 encPath 去重，每个唯一源只 pin/解密/探测一次；
+/// 每个唯一源解密后立即探测并做快速白名单/与首段兼容性校验（失败即停，不继续解密后续源）。
 class VideoToolMergeSources {
   final VideoToolPipelineDeps _deps;
   final VideoToolPipelineStages _stages;
@@ -36,6 +37,7 @@ class VideoToolMergeSources {
     required String cacheDir,
     required VideoToolJobToken? token,
     required VideoToolProgressCallback onProgress,
+    required bool fastMode,
   }) async {
     final firstIndexByKey = <String, int>{};
     for (var i = 0; i < clips.length; i++) {
@@ -45,12 +47,14 @@ class VideoToolMergeSources {
     final uniqueCount = keys.length;
     final tempByKey = <String, String>{};
     final probeByKey = <String, VideoToolProbe>{};
+    VideoToolProbe? firstProbe;
     const decryptWeight = VideoToolsConfig.mergeDecryptWeight;
     for (var u = 0; u < uniqueCount; u++) {
       token?.throwIfCancelled();
       final key = keys[u];
       final clipIndex = firstIndexByKey[key]!;
       final clip = clips[clipIndex];
+      final segment = '第 ${clipIndex + 1} 段';
       final ext = clip.mediaExtension.trim().toLowerCase();
       final temp = TempFileNames.videoToolSource(
         cacheDir,
@@ -69,14 +73,27 @@ class VideoToolMergeSources {
       );
       tempByKey[key] = temp;
       token?.throwIfCancelled();
-    }
-    for (final key in keys) {
-      token?.throwIfCancelled();
-      final clipIndex = firstIndexByKey[key]!;
       final probe = VideoToolValidation.requireProbe(
-        await _deps.probe(tempByKey[key]!),
-        segment: '第 ${clipIndex + 1} 段',
+        await _deps.probe(temp),
+        segment: segment,
       );
+      if (fastMode) {
+        VideoToolValidation.ensureFastCopySupported(probe, segment: segment);
+      }
+      final first = firstProbe;
+      if (first == null) {
+        firstProbe = probe;
+      } else {
+        final mismatch = VideoToolMetrics.validateMergeClipPair(
+          first,
+          probe,
+          segmentLabel: segment,
+          requireCodecMatch: fastMode,
+        );
+        if (mismatch != null) {
+          throw VideoToolException(mismatch.code, detail: mismatch.detail);
+        }
+      }
       probeByKey[key] = probe;
     }
     return MergeDecryptedSources(

@@ -30,6 +30,7 @@ class VideoTransformRequestTest {
             "clips" to listOf(mapOf("path" to clip.absolutePath)),
             "outputPath" to "out.mp4",
             "hasAudio" to true,
+            "videoCodec" to "h264",
             "videoBitrateKbps" to 500,
             "audioBitrateKbps" to 64
         )
@@ -86,12 +87,37 @@ class VideoTransformRequestTest {
     }
 
     @Test
-    fun oldFrameRateFieldIsIgnoredAndDefaultsToH264() {
+    fun unknownFieldIsIgnoredAndCopyAudioDefaultsFalse() {
         val args = baseArgs(tempClip()).apply { put("targetFrameRate", 30) }
         val request = VideoTransformRequest.parse(args)
         assertNotNull(request)
         assertNull(request!!.frameRateCap)
         assertEquals(VideoCodec.H264, request.videoCodec)
         assertFalse(request.copyAudio)
+    }
+
+    @Test
+    fun missingOrInvalidFieldsAreRejected() {
+        val clip = tempClip()
+        // 缺少必填字段
+        assertNull(VideoTransformRequest.parse(baseArgs(clip).apply { remove("hasAudio") }))
+        assertNull(VideoTransformRequest.parse(baseArgs(clip).apply { remove("videoCodec") }))
+        // 非法取值
+        assertNull(VideoTransformRequest.parse(baseArgs(clip).apply { put("videoBitrateKbps", 0) }))
+        assertNull(VideoTransformRequest.parse(baseArgs(clip).apply { put("audioBitrateKbps", -1) }))
+        assertNull(VideoTransformRequest.parse(baseArgs(clip).apply { put("frameRateCap", 0) }))
+        assertNull(VideoTransformRequest.parse(baseArgs(clip).apply { put("videoCodec", "vp9") }))
+        assertNull(VideoTransformRequest.parse(baseArgs(clip).apply { put("copyAudio", "yes") }))
+        assertNull(VideoTransformRequest.parse(baseArgs(clip).apply { put("fastMode", "true") }))
+        // 宽高必须成对出现
+        assertNull(VideoTransformRequest.parse(baseArgs(clip).apply { put("targetWidth", 1280) }))
+        assertNull(VideoTransformRequest.parse(baseArgs(clip).apply { put("targetWidth", 0); put("targetHeight", 720) }))
+        // 裁剪区间非法
+        val badClip = mapOf("path" to clip.absolutePath, "startMs" to -1)
+        assertNull(VideoTransformRequest.parse(baseArgs(clip).apply { put("clips", listOf(badClip)) }))
+        val reversed = mapOf("path" to clip.absolutePath, "startMs" to 500, "endMs" to 500)
+        assertNull(VideoTransformRequest.parse(baseArgs(clip).apply { put("clips", listOf(reversed)) }))
+        val badType = mapOf("path" to clip.absolutePath, "startMs" to "0")
+        assertNull(VideoTransformRequest.parse(baseArgs(clip).apply { put("clips", listOf(badType)) }))
     }
 }

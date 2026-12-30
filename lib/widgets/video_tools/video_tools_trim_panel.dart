@@ -100,6 +100,7 @@ class VideoToolsTrimPanel extends StatelessWidget {
   final int stepSeconds;
   final String? trimError;
   final String trimNotice;
+  final String? keyframeNotice;
   final String? cutDisabledReason;
   final bool canCut;
   final bool processing;
@@ -146,6 +147,7 @@ class VideoToolsTrimPanel extends StatelessWidget {
     required this.stepSeconds,
     this.trimError,
     required this.trimNotice,
+    this.keyframeNotice,
     this.cutDisabledReason,
     required this.canCut,
     required this.processing,
@@ -348,6 +350,11 @@ class VideoToolsTrimPanel extends StatelessWidget {
                         fontSize: AppFontSize.xs,
                       ),
                     ),
+                  ),
+                if (keyframeNotice != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.spacing2),
+                    child: Text(keyframeNotice!, style: hintStyle),
                   ),
                 if (cutDisabledReason != null && trimEndMs > trimStartMs)
                   Padding(

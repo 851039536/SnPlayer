@@ -115,7 +115,6 @@ void main() {
         cancelledTasks.add(taskId);
       },
       overallTimeout: const Duration(milliseconds: 40),
-      cancelFallbackDelay: const Duration(milliseconds: 40),
     );
     final watch = Stopwatch()..start();
     await expectLater(
@@ -153,7 +152,7 @@ void main() {
     expect(runner2.isBusy, isFalse);
   });
 
-  test('取消兜底：原生不返回 Cancelled 事件时按取消完成并清理状态；随后可重新运行', () async {
+  test('取消必须等待原生 Cancelled 事件，不按超时自动当已取消', () async {
     void Function(String, dynamic)? listener;
     final cancelledTasks = <String>[];
     final runner = VideoToolRunner(
@@ -162,9 +161,13 @@ void main() {
       cancelTransform: (taskId) async {
         cancelledTasks.add(taskId);
       },
-      cancelFallbackDelay: const Duration(milliseconds: 30),
     );
-    final future = runner.run(_spec('fallback'));
+    var settled = false;
+    final future = runner.run(_spec('wait-cancel'));
+    final track = future.then<void>(
+      (_) => settled = true,
+      onError: (_) => settled = true,
+    );
     final expectation = expectLater(
       future,
       throwsA(
@@ -175,28 +178,17 @@ void main() {
         ),
       ),
     );
-    await runner.cancel('fallback');
-    expect(runner.isBusy, isTrue, reason: '等待 Cancelled 事件/兜底期间仍为 busy');
+    await runner.cancel('wait-cancel');
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(settled, isFalse, reason: '未收到原生 Cancelled 事件前保持进行中');
+    expect(runner.isBusy, isTrue);
+    expect(cancelledTasks, ['wait-cancel']);
+    listener?.call('videoTransformCancelled', {'taskId': 'wait-cancel'});
     await expectation;
-    expect(cancelledTasks, ['fallback']);
+    await track;
+    expect(settled, isTrue);
     expect(runner.isBusy, isFalse);
     expect(listener, isNull);
-
-    // 旧任务已收尾后，新任务可正常启动并成功
-    final runner2 = VideoToolRunner(
-      setListener: (cb) => listener = cb,
-      startTransform: (args) async {
-        final taskId = args['taskId'] as String;
-        scheduleMicrotask(() {
-          listener?.call('videoTransformCompleted', {
-            'taskId': taskId,
-            'outputPath': '/tmp/next.mp4',
-          });
-        });
-      },
-      cancelTransform: (_) async {},
-    );
-    expect(await runner2.run(_spec('next')), '/tmp/next.mp4');
   });
 
   test('取消发生在 start 返回前：start 返回后补发原生取消，不丢失取消请求', () async {
@@ -235,7 +227,7 @@ void main() {
     expect(listener, isNull);
   });
 
-  test('原生取消调用抛错：按取消完成且不泄漏 busy/监听', () async {
+  test('原生取消调用抛错：报告取消失败并清理 busy/监听', () async {
     void Function(String, dynamic)? listener;
     final runner = VideoToolRunner(
       setListener: (cb) => listener = cb,
@@ -251,7 +243,7 @@ void main() {
         isA<VideoToolException>().having(
           (e) => e.code,
           'code',
-          VideoToolErrorMapper.cancelled,
+          VideoToolErrorMapper.cancelFailed,
         ),
       ),
     );
@@ -313,7 +305,6 @@ void main() {
       },
       overallTimeout: const Duration(seconds: 10),
       stallTimeout: const Duration(milliseconds: 120),
-      cancelFallbackDelay: const Duration(milliseconds: 30),
     );
     final progress = <double>[];
     final future = runner.run(_spec('stall'), onProgress: progress.add);

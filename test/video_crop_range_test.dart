@@ -32,7 +32,7 @@ void main() {
       expect(VideoToolsConfig.cropMinDurationMs, 100);
     });
 
-    test('负起点/越界区间报错，末尾轻微超出允许', () {
+    test('负起点/越界区间报错', () {
       expect(
         const VideoCropRange(startMs: -1, endMs: 500)
             .validate(totalDurationMs: 1000),
@@ -46,7 +46,7 @@ void main() {
       expect(
         const VideoCropRange(startMs: 500, endMs: 1050)
             .validate(totalDurationMs: 1000),
-        isNull,
+        isNotNull,
       );
       expect(
         const VideoCropRange(startMs: 1001, endMs: 1050)

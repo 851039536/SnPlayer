@@ -1,6 +1,7 @@
 // lib/screens/video_tools_workflow.dart — 视频工具工作流（片段草稿/时间输入委托/合并与批量压缩执行）
 
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter/material.dart';
 
@@ -17,6 +18,7 @@ import '../utils/video_tool_errors.dart';
 import '../utils/video_tool_time.dart';
 import '../utils/video_tool_trim_range.dart';
 import 'video_tool_ui.dart';
+import 'video_tools_keyframe_snap.dart';
 import 'video_tools_batch_compress.dart';
 import 'video_tools_trim_draft.dart';
 
@@ -37,7 +39,9 @@ class VideoToolsWorkflow extends ChangeNotifier {
         _collectPasswords = collectPasswords ?? VideoToolUi.collectPasswords,
         _showNotice = showNotice ?? VideoToolUi.showNotice,
         _showCancelled = showCancelled ?? VideoToolUi.showCancelled,
-        _snapKeyframe = snapKeyframe ?? _defaultSnapKeyframe,
+        _keyframeSnap = VideoToolsKeyframeSnap(
+          snapKeyframe ?? _defaultSnapKeyframe,
+        ),
         _compressOptionsStore = compressOptionsStore {
     _compress = VideoToolBatchCompressController(
       runWithProgress: _runWithProgress,
@@ -53,20 +57,19 @@ class VideoToolsWorkflow extends ChangeNotifier {
   final VideoToolPasswordCollector _collectPasswords;
   final VideoToolNoticePresenter _showNotice;
   final VideoToolCancelledPresenter _showCancelled;
-  final Future<int?> Function(VideoItem video, int startMs) _snapKeyframe;
+  final VideoToolsKeyframeSnap _keyframeSnap;
   final CompressOptionsStore? _compressOptionsStore;
   bool _compressOptionsTouched = false;
+  bool _compressBitrateTouched = false;
   final VideoToolTrimController _trim = VideoToolTrimController();
   late final VideoToolBatchCompressController _compress;
 
   bool _disposed = false;
-  ({String videoId, int startMs, int endMs})? _lastCommitted;
   final List<VideoToolDraftClip> _clips = [];
   int _clipCounter = 0;
   String? _mergeError;
   bool _mergeProcessing = false;
   VideoTrimMode _trimMode = defaultVideoTrimMode();
-  int _snapEpoch = 0;
 
   static Future<int?> _defaultSnapKeyframe(VideoItem video, int startMs) {
     return VideoKeyframeService.snapStart(
@@ -89,7 +92,9 @@ class VideoToolsWorkflow extends ChangeNotifier {
   bool get keyboardShortcuts => _trim.keyboardShortcuts;
   String? get trimError => _trim.error;
   String get trimNotice => _trim.notice;
-  List<VideoToolDraftClip> get clips => List.unmodifiable(_clips);
+  late final List<VideoToolDraftClip> _clipsView =
+      UnmodifiableListView<VideoToolDraftClip>(_clips);
+  List<VideoToolDraftClip> get clips => _clipsView;
   String? get mergeError => _mergeError;
   List<VideoItem> get compressItems => _compress.items;
   CompressOptions get compressOptions => _compress.options;
@@ -100,6 +105,13 @@ class VideoToolsWorkflow extends ChangeNotifier {
   bool get processing => _mergeProcessing || _compress.processing;
   int get selectedClipCount => _clips.where((clip) => clip.selected).length;
   bool get compressAtLimit => _compress.atLimit;
+  bool get compressBitrateTouched => _compressBitrateTouched;
+
+  /// 快速模式下无法探测关键帧位置时的明示提示（原生仍会按最近关键帧对齐）
+  String? get keyframeUnknownNotice =>
+      _trimMode.isFast && _keyframeSnap.unknown && _trim.source != null
+          ? '无法确认起点的关键帧位置，快速模式生成时会从最近关键帧开始（可能早于所选起点）。'
+          : null;
   VideoTrimMode get trimMode => _trimMode;
 
   void _onChildChanged() {
@@ -112,50 +124,35 @@ class VideoToolsWorkflow extends ChangeNotifier {
       return;
     }
     _trimMode = mode;
-    _snapEpoch++;
+    _keyframeSnap.invalidate();
     _mergeError = null;
-    _trim.clearNotice();
+    _trim.clearNotice(notify: false);
     notifyListeners();
     if (mode.isFast) {
       unawaited(snapTrimStartToKeyframe());
     }
   }
 
-  /// 快速模式下把当前起点吸附到最近关键帧（尽力而为；探测失败/过期结果保持原值）
-  Future<void> snapTrimStartToKeyframe() async {
+  /// 快速模式下把当前起点吸附到最近关键帧（协调器只应用最新结果，失败明示）
+  Future<void> snapTrimStartToKeyframe() {
     final source = _trim.source;
     if (source == null || !_trimMode.isFast) {
-      return;
+      return Future<void>.value();
     }
-    final requestedStart = _trim.startMs;
-    final requestedEnd = _trim.endMs;
-    if (requestedStart <= 0 || requestedStart >= requestedEnd) {
-      return;
-    }
-    final epoch = ++_snapEpoch;
-    int? snapped;
-    try {
-      snapped = await _snapKeyframe(source, requestedStart);
-    } catch (_) {
-      snapped = null;
-    }
-    if (_disposed || epoch != _snapEpoch) {
-      return;
-    }
-    final current = _trim.source;
-    if (current == null || current.id != source.id) {
-      return;
-    }
-    if (_trim.startMs != requestedStart || _trim.endMs != requestedEnd) {
-      return;
-    }
-    if (snapped == null || snapped < 0 || snapped >= requestedEnd) {
-      return;
-    }
-    if (snapped == requestedStart) {
-      return;
-    }
-    _trim.applyKeyframeSnap(snapped);
+    return _keyframeSnap.snap(
+      source: source,
+      requestedStart: _trim.startMs,
+      requestedEnd: _trim.endMs,
+      stillApplicable: (video, start, end) {
+        final current = _trim.source;
+        return current != null &&
+            current.id == video.id &&
+            _trim.startMs == start &&
+            _trim.endMs == end;
+      },
+      apply: _trim.applyKeyframeSnap,
+      onUnknownChanged: (_) => notifyListeners(),
+    );
   }
 
   /// 时间轴拖动结束（松开把手）：快速模式下吸附起点
@@ -164,15 +161,13 @@ class VideoToolsWorkflow extends ChangeNotifier {
   }
 
   void setSource(VideoItem video, int durationMs) {
-    _lastCommitted = null;
+    _keyframeSnap.reset();
     _mergeError = null;
-    _snapEpoch++;
     _trim.setSource(video, durationMs);
   }
 
   void clearTrimSource() {
-    _lastCommitted = null;
-    _snapEpoch++;
+    _keyframeSnap.reset();
     _trim.clearSource();
   }
 
@@ -229,14 +224,16 @@ class VideoToolsWorkflow extends ChangeNotifier {
   }
 
   bool get _committedCurrentRange {
-    final committed = _lastCommitted;
     final source = _trim.source;
-    if (committed == null || source == null) {
+    if (source == null) {
       return false;
     }
-    return committed.videoId == source.id &&
-        committed.startMs == _trim.startMs &&
-        committed.endMs == _trim.endMs;
+    return _clips.any(
+      (clip) =>
+          clip.video.id == source.id &&
+          clip.startMs == _trim.startMs &&
+          clip.endMs == _trim.endMs,
+    );
   }
 
   String? get cutDisabledReason {
@@ -304,11 +301,6 @@ class VideoToolsWorkflow extends ChangeNotifier {
       startMs: cutStart,
       endMs: cutEnd,
     ));
-    _lastCommitted = (
-      videoId: source.id,
-      startMs: cutStart,
-      endMs: cutEnd,
-    );
     _mergeError = null;
     final addedIndex = _clips.length;
     final next = remainingTrimRangeAfterCut(_trim.durationMs, cutEnd);
@@ -342,14 +334,7 @@ class VideoToolsWorkflow extends ChangeNotifier {
   }
 
   void removeClip(int index) {
-    final clip = _clips.removeAt(index);
-    final committed = _lastCommitted;
-    if (committed != null &&
-        committed.videoId == clip.video.id &&
-        committed.startMs == clip.startMs &&
-        committed.endMs == clip.endMs) {
-      _lastCommitted = null;
-    }
+    _clips.removeAt(index);
     _mergeError = null;
     notifyListeners();
   }
@@ -441,6 +426,10 @@ class VideoToolsWorkflow extends ChangeNotifier {
     _compress.removeAt(index);
   }
 
+  void markCompressBitrateTouched() {
+    _compressBitrateTouched = true;
+  }
+
   void setCompressOptions(CompressOptions options) {
     _compressOptionsTouched = true;
     _compress.setOptions(options);
@@ -484,6 +473,7 @@ class VideoToolsWorkflow extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _keyframeSnap.dispose();
     _compress.removeListener(_onChildChanged);
     _trim.removeListener(_onChildChanged);
     _compress.dispose();

@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 
 /**
  * 视频工具任务保活前台服务：
@@ -40,8 +41,12 @@ class VideoToolForegroundService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
-        } catch (_: Exception) {
-            // 前台服务启动失败不阻断任务，仍由唤醒锁尽力保活
+        } catch (e: Exception) {
+            // 前台服务启动失败：明确停掉服务并记录，不假装已保活
+            Log.e(TAG, "startForeground 失败，停止保活服务", e)
+            releaseWakeLock()
+            stopSelf()
+            return START_NOT_STICKY
         }
         acquireWakeLock()
         return START_NOT_STICKY
@@ -60,12 +65,12 @@ class VideoToolForegroundService : Service() {
     }
 
     /** 通知权限刚授予/进度更新后刷新通知 */
-    fun refreshNotification() {
+    private fun refreshNotification() {
         try {
             val manager = getSystemService(NotificationManager::class.java)
             manager?.notify(NOTIFICATION_ID, buildNotification())
-        } catch (_: Exception) {
-            // 忽略通知刷新失败
+        } catch (e: Exception) {
+            Log.w(TAG, "刷新通知失败", e)
         }
     }
 
@@ -148,6 +153,7 @@ class VideoToolForegroundService : Service() {
     }
 
     companion object {
+        private const val TAG = "VideoToolForeground"
         private const val CHANNEL_ID = "video_tool_task_v2"
         private const val NOTIFICATION_ID = 4101
         private const val WAKE_LOCK_TAG = "SnPlayer:VideoToolTask"
@@ -169,8 +175,8 @@ class VideoToolForegroundService : Service() {
             val service = instance ?: return
             try {
                 service.refreshNotification()
-            } catch (_: Exception) {
-                // 忽略刷新失败
+            } catch (e: Exception) {
+                Log.w(TAG, "刷新通知失败", e)
             }
         }
 
@@ -183,8 +189,8 @@ class VideoToolForegroundService : Service() {
             val service = instance ?: return
             try {
                 service.refreshNotification()
-            } catch (_: Exception) {
-                // 忽略刷新失败
+            } catch (e: Exception) {
+                Log.w(TAG, "更新通知失败", e)
             }
         }
     }

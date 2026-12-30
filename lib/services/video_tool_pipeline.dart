@@ -106,25 +106,34 @@ class VideoToolPipeline {
       VideoToolValidation.ensureSupported(selection.video);
     }
 
-    final customFlags = <bool>[];
-    final decryptPasswords = <String?>[];
+    final customByPath = <String, bool>{};
+    final passwordByPath = <String, String?>{};
     for (final selection in selections) {
+      final encPath = selection.video.encPath;
+      if (customByPath.containsKey(encPath)) {
+        continue;
+      }
       token?.throwIfCancelled();
-      final custom = await _deps.requiresPassword(selection.video.encPath);
+      final custom = await _deps.requiresPassword(encPath);
       token?.throwIfCancelled();
-      customFlags.add(custom);
+      customByPath[encPath] = custom;
       if (custom) {
         final pwd = passwordsByVideoId[selection.video.id];
         if (pwd == null || pwd.isEmpty) {
           throw const VideoToolException(VideoToolErrorMapper.passwordRequired);
         }
-        decryptPasswords.add(pwd);
+        passwordByPath[encPath] = pwd;
       } else {
-        decryptPasswords.add(null);
+        passwordByPath[encPath] = null;
       }
     }
-    final outputPassword =
-        customFlags.first ? decryptPasswords.first! : defaultPassword;
+    final decryptPasswords = [
+      for (final selection in selections)
+        passwordByPath[selection.video.encPath],
+    ];
+    final outputPassword = customByPath[selections.first.video.encPath]!
+        ? decryptPasswords.first!
+        : defaultPassword;
 
     final first = selections.first.video;
     // 显示名不信任内存缓存/被锁占位名：用密码认证名称槽（默认密钥文件省略密码）
@@ -153,21 +162,10 @@ class VideoToolPipeline {
         cacheDir: cacheDir,
         token: token,
         onProgress: onProgress,
+        fastMode: trimMode.isFast,
       );
       final probes = sources.probes;
       token?.throwIfCancelled();
-      if (trimMode.isFast) {
-        for (int i = 0; i < probes.length; i++) {
-          VideoToolValidation.ensureFastCopySupported(
-            probes[i],
-            segment: '第 ${i + 1} 段',
-          );
-        }
-      }
-      VideoToolValidation.ensureMergeCompatible(
-        probes,
-        requireCodecMatch: trimMode.isFast,
-      );
 
       final transformClips = <VideoTransformClip>[];
       var contentDurationMs = 0;
@@ -194,7 +192,7 @@ class VideoToolPipeline {
           .add(PinnedVideoToolTemp(outputTemp, _deps.pinTemp(outputTemp)));
       const transformStart = VideoToolsConfig.mergeDecryptWeight;
       const transformEnd =
-          transformStart + VideoToolsConfig.mergeTransformWeight;
+          1.0 - VideoToolsConfig.mergeEncryptWeight;
       final spec = VideoTransformSpec(
         taskId: _newTaskId(),
         clips: transformClips,
@@ -333,8 +331,11 @@ class VideoToolPipeline {
       if (compressOptions != null) {
         final int sourceBytes;
         try {
-          sourceBytes = await _deps.fileLength(sourceTemp);
+          sourceBytes = await _deps.readPlaintextLength(source.encPath);
         } catch (e) {
+          if (e is VideoToolException) {
+            rethrow;
+          }
           throw VideoToolException(
             VideoToolErrorMapper.ioError,
             detail: e.toString(),
@@ -366,7 +367,7 @@ class VideoToolPipeline {
           .add(PinnedVideoToolTemp(outputTemp, _deps.pinTemp(outputTemp)));
       const transformStart = VideoToolsConfig.singleDecryptWeight;
       const transformEnd =
-          transformStart + VideoToolsConfig.singleTransformWeight;
+          1.0 - VideoToolsConfig.singleEncryptWeight;
       final int contentDurationMs;
       if (compressOptions != null) {
         contentDurationMs = probe.durationMs;
@@ -397,28 +398,17 @@ class VideoToolPipeline {
         copyAudio: compressPlan?.copyAudio ?? false,
       );
       VideoTransformDiagnostics? diagnostics;
-      try {
-        diagnostics = await _stages.transform(
-          spec: spec,
-          token: token,
-          label: operationLabel,
-          phaseStart: transformStart,
-          phaseEnd: transformEnd,
-          onProgress: onProgress,
-          overallTimeout:
-              VideoToolsConfig.transformOverallTimeout(contentDurationMs),
-          stallTimeout: VideoToolsConfig.transformStallTimeout,
-        );
-      } on VideoToolException catch (e) {
-        if (compressPlan?.codec == CompressCodec.hevc &&
-            (e.code == VideoToolErrorMapper.encodeFailed ||
-                e.code == VideoToolErrorMapper.startFailed)) {
-          throw const VideoToolException(
-            VideoToolErrorMapper.videoCodecUnsupported,
-          );
-        }
-        rethrow;
-      }
+      diagnostics = await _stages.transform(
+        spec: spec,
+        token: token,
+        label: operationLabel,
+        phaseStart: transformStart,
+        phaseEnd: transformEnd,
+        onProgress: onProgress,
+        overallTimeout:
+            VideoToolsConfig.transformOverallTimeout(contentDurationMs),
+        stallTimeout: VideoToolsConfig.transformStallTimeout,
+      );
       token?.throwIfCancelled();
       if (compressPlan != null) {
         final int outputBytes;

@@ -5,6 +5,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.os.SystemClock
+import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -19,16 +20,15 @@ class StreamCopyCancelledException : Exception()
 /**
  * 原生无损流拷贝（MediaExtractor + MediaMuxer）：关键帧对齐裁剪与多段顺序合并，不做任何重编码。
  *
- * 预检不通过（编码不在 MP4 封装白名单、片段编码参数/CSD 不一致、关键帧定位失败等）
- * 直接抛 [StreamCopyUnsupportedException]，绝不回退到重编码。
+ * 预检或拷贝中任何不满足条件/读取异常都直接失败（[StreamCopyUnsupportedException] /
+ * [IOException]），绝不回退到重编码，也不静默跳过样本。
  * 起点不在关键帧时通过 SEEK_TO_PREVIOUS_SYNC 吸附到不晚于起点的最近关键帧；终点按时间戳截断。
  */
 object VideoStreamCopy {
+    private const val TAG = "SnVideoStreamCopy"
     private const val PROGRESS_INTERVAL_MS = 200L
     private const val BUFFER_INITIAL_BYTES = 1 shl 20
     private const val BUFFER_GROW_MARGIN_BYTES = 64 * 1024
-    private const val FRAME_RATE_KEY = "frame-rate"
-    private const val DEFAULT_FRAME_DURATION_US = 33333L
 
     private val VIDEO_CODECS = setOf(
         "video/avc",
@@ -51,6 +51,7 @@ object VideoStreamCopy {
         checkCompatibility(plans)
         val muxer = MediaMuxer(request.outputPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         var muxerStarted = false
+        var failure: Throwable? = null
         try {
             val rotation = plans.first().rotation
             if (rotation != 0) {
@@ -82,9 +83,22 @@ object VideoStreamCopy {
                 }
             }
 
+            fun ensureBufferCapacity(size: Int): ByteBuffer {
+                if (size <= buffer.capacity()) {
+                    return buffer
+                }
+                var capacity = buffer.capacity()
+                while (capacity < size) {
+                    capacity *= 2
+                }
+                buffer = ByteBuffer.allocateDirect(capacity + BUFFER_GROW_MARGIN_BYTES)
+                return buffer
+            }
+
             for ((clipIndex, plan) in plans.withIndex()) {
                 checkCancelled(cancelled)
                 val weight = weightOf(plan)
+                val segment = "第 ${clipIndex + 1} 段"
                 val videoExtractor = MediaExtractor()
                 val audioExtractor = if (hasAudio) MediaExtractor() else null
                 try {
@@ -99,7 +113,7 @@ object VideoStreamCopy {
                     }
                     val firstVideoUs = videoExtractor.sampleTime
                     if (firstVideoUs < 0) {
-                        throw StreamCopyUnsupportedException("第 ${clipIndex + 1} 段起点超出视频时长")
+                        throw StreamCopyUnsupportedException("${segment}起点超出视频时长")
                     }
                     val endLimitUs = plan.endUs ?: Long.MAX_VALUE
 
@@ -120,6 +134,8 @@ object VideoStreamCopy {
                     }
 
                     var maxVideoRelUs = 0L
+                    var previousSampleUs = -1L
+                    var lastFrameDeltaUs = 0L
                     var videoSamples = 0
                     var lastProgressAtMs = 0L
                     while (true) {
@@ -128,45 +144,43 @@ object VideoStreamCopy {
                         if (sampleTimeUs < 0 || sampleTimeUs >= endLimitUs) {
                             break
                         }
-                        if (sampleTimeUs < firstVideoUs) {
-                            videoExtractor.advance()
-                            continue
-                        }
                         val size = videoExtractor.sampleSize.toInt()
                         if (size <= 0) {
-                            videoExtractor.advance()
-                            continue
+                            throw IOException("${segment}视频样本大小无效：$size")
                         }
-                        if (size > buffer.capacity()) {
-                            buffer = ByteBuffer.allocateDirect(size + BUFFER_GROW_MARGIN_BYTES)
-                        }
+                        ensureBufferCapacity(size)
                         val read = videoExtractor.readSampleData(buffer, 0)
-                        if (read > 0) {
-                            val relUs = sampleTimeUs - firstVideoUs
-                            bufferInfo.set(
-                                0,
-                                read,
-                                outputOffsetUs + relUs,
-                                keyFrameFlag(videoExtractor.sampleFlags)
+                        if (read <= 0) {
+                            throw IOException("${segment}视频样本读取失败：$read")
+                        }
+                        val relUs = sampleTimeUs - firstVideoUs
+                        if (previousSampleUs >= 0) {
+                            lastFrameDeltaUs = sampleTimeUs - previousSampleUs
+                        }
+                        previousSampleUs = sampleTimeUs
+                        bufferInfo.set(
+                            0,
+                            read,
+                            outputOffsetUs + relUs,
+                            keyFrameFlag(videoExtractor.sampleFlags)
+                        )
+                        muxer.writeSampleData(videoTrackOut, buffer, bufferInfo)
+                        videoSamples++
+                        if (relUs > maxVideoRelUs) {
+                            maxVideoRelUs = relUs
+                        }
+                        val nowMs = SystemClock.uptimeMillis()
+                        if (nowMs - lastProgressAtMs >= PROGRESS_INTERVAL_MS) {
+                            lastProgressAtMs = nowMs
+                            report(
+                                (completedWeight + relUs.coerceAtMost(weight))
+                                    .toDouble() / totalWeight
                             )
-                            muxer.writeSampleData(videoTrackOut, buffer, bufferInfo)
-                            videoSamples++
-                            if (relUs > maxVideoRelUs) {
-                                maxVideoRelUs = relUs
-                            }
-                            val nowMs = SystemClock.uptimeMillis()
-                            if (nowMs - lastProgressAtMs >= PROGRESS_INTERVAL_MS) {
-                                lastProgressAtMs = nowMs
-                                report(
-                                    (completedWeight + relUs.coerceAtMost(weight))
-                                        .toDouble() / totalWeight
-                                )
-                            }
                         }
                         videoExtractor.advance()
                     }
                     if (videoSamples == 0) {
-                        throw StreamCopyUnsupportedException("第 ${clipIndex + 1} 段选区没有可拷贝的视频帧")
+                        throw StreamCopyUnsupportedException("${segment}选区没有可拷贝的视频帧")
                     }
 
                     if (audioExtractor != null) {
@@ -176,28 +190,22 @@ object VideoStreamCopy {
                             if (sampleTimeUs < 0 || sampleTimeUs >= endLimitUs) {
                                 break
                             }
-                            if (sampleTimeUs < firstVideoUs) {
-                                audioExtractor.advance()
-                                continue
-                            }
                             val size = audioExtractor.sampleSize.toInt()
                             if (size <= 0) {
-                                audioExtractor.advance()
-                                continue
+                                throw IOException("${segment}音频样本大小无效：$size")
                             }
-                            if (size > buffer.capacity()) {
-                                buffer = ByteBuffer.allocateDirect(size + BUFFER_GROW_MARGIN_BYTES)
-                            }
+                            ensureBufferCapacity(size)
                             val read = audioExtractor.readSampleData(buffer, 0)
-                            if (read > 0) {
-                                bufferInfo.set(
-                                    0,
-                                    read,
-                                    outputOffsetUs + (sampleTimeUs - firstVideoUs),
-                                    0
-                                )
-                                muxer.writeSampleData(audioTrackOut, buffer, bufferInfo)
+                            if (read <= 0) {
+                                throw IOException("${segment}音频样本读取失败：$read")
                             }
+                            bufferInfo.set(
+                                0,
+                                read,
+                                outputOffsetUs + (sampleTimeUs - firstVideoUs),
+                                0
+                            )
+                            muxer.writeSampleData(audioTrackOut, buffer, bufferInfo)
                             audioExtractor.advance()
                         }
                     }
@@ -206,7 +214,12 @@ object VideoStreamCopy {
                     val spanUs = if (planEndUs != null) {
                         (planEndUs - firstVideoUs).coerceAtLeast(1L)
                     } else {
-                        maxVideoRelUs + estimateFrameDurationUs(plan.videoFormat)
+                        if (lastFrameDeltaUs <= 0L) {
+                            throw StreamCopyUnsupportedException(
+                                "${segment}无法确定最后一帧时长（仅有一个可拷贝帧）"
+                            )
+                        }
+                        maxVideoRelUs + lastFrameDeltaUs
                     }
                     completedWeight += weight
                     outputOffsetUs += spanUs
@@ -227,18 +240,27 @@ object VideoStreamCopy {
                 }
             }
             report(1.0)
+        } catch (t: Throwable) {
+            failure = t
+            throw t
         } finally {
-            if (muxerStarted) {
-                try {
-                    muxer.stop()
-                } catch (_: Exception) {
-                    // 样本不足等情况下 stop 可能抛错，不覆盖原始异常
-                }
-            }
             try {
-                muxer.release()
-            } catch (_: Exception) {
-                // 忽略释放异常
+                if (muxerStarted) {
+                    try {
+                        muxer.stop()
+                    } catch (e: Exception) {
+                        if (failure == null) {
+                            throw IOException("封装收尾失败：${e.message}", e)
+                        }
+                        Log.w(TAG, "muxer.stop 失败（已有原始异常）", e)
+                    }
+                }
+            } finally {
+                try {
+                    muxer.release()
+                } catch (_: Exception) {
+                    // 忽略释放异常
+                }
             }
         }
     }
@@ -267,10 +289,14 @@ object VideoStreamCopy {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(clip.path)
+            val formats = ArrayList<MediaFormat>(extractor.trackCount)
+            for (i in 0 until extractor.trackCount) {
+                formats.add(extractor.getTrackFormat(i))
+            }
             var videoIndex = -1
             var audioIndex = -1
-            for (i in 0 until extractor.trackCount) {
-                val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
+            for (i in formats.indices) {
+                val mime = formats[i].getString(MediaFormat.KEY_MIME) ?: continue
                 if (videoIndex < 0 && mime.startsWith("video/")) {
                     videoIndex = i
                 } else if (audioIndex < 0 && mime.startsWith("audio/")) {
@@ -280,7 +306,7 @@ object VideoStreamCopy {
             if (videoIndex < 0) {
                 throw StreamCopyUnsupportedException("${segment}不包含视频轨")
             }
-            val videoFormat = extractor.getTrackFormat(videoIndex)
+            val videoFormat = formats[videoIndex]
             val videoMime = videoFormat.getString(MediaFormat.KEY_MIME) ?: ""
             if (videoMime !in VIDEO_CODECS) {
                 throw StreamCopyUnsupportedException(
@@ -292,7 +318,7 @@ object VideoStreamCopy {
                 if (audioIndex < 0) {
                     throw StreamCopyUnsupportedException("${segment}缺少音轨")
                 }
-                audioFormat = extractor.getTrackFormat(audioIndex)
+                audioFormat = formats[audioIndex]
                 val audioMime = audioFormat.getString(MediaFormat.KEY_MIME) ?: ""
                 if (audioMime !in AUDIO_CODECS) {
                     throw StreamCopyUnsupportedException(
@@ -305,8 +331,8 @@ object VideoStreamCopy {
             val durationUs = if (videoFormat.containsKey(MediaFormat.KEY_DURATION)) {
                 try {
                     videoFormat.getLong(MediaFormat.KEY_DURATION)
-                } catch (_: Exception) {
-                    0L
+                } catch (e: Exception) {
+                    throw IOException("${segment}时长读取失败：${e.message}", e)
                 }
             } else {
                 0L
@@ -321,8 +347,8 @@ object VideoStreamCopy {
             val rotation = if (videoFormat.containsKey(MediaFormat.KEY_ROTATION)) {
                 try {
                     videoFormat.getInteger(MediaFormat.KEY_ROTATION)
-                } catch (_: Exception) {
-                    0
+                } catch (e: Exception) {
+                    throw IOException("${segment}旋转角读取失败：${e.message}", e)
                 }
             } else {
                 0
@@ -350,30 +376,48 @@ object VideoStreamCopy {
     private fun checkCompatibility(plans: List<ClipPlan>) {
         val first = plans.first()
         val firstVideoMime = first.videoFormat.getString(MediaFormat.KEY_MIME)
+        val firstVideoCsd0 = csdBytes(first.videoFormat, "csd-0")
+            ?: throw StreamCopyUnsupportedException("第 1 段缺少视频编码参数（csd-0）")
+        val firstVideoCsd1 = csdBytes(first.videoFormat, "csd-1")
+        val firstAudioFormat = first.audioFormat
+        val firstAudioCsd0 = firstAudioFormat?.let {
+            csdBytes(it, "csd-0")
+                ?: throw StreamCopyUnsupportedException("第 1 段缺少音频编码参数（csd-0）")
+        }
         for (i in 1 until plans.size) {
             val plan = plans[i]
             val segment = "第 ${i + 1} 段"
-            if (plan.videoFormat.getString(MediaFormat.KEY_MIME) != firstVideoMime ||
-                !csdBytes(plan.videoFormat, "csd-0")
-                    .contentEquals(csdBytes(first.videoFormat, "csd-0")) ||
-                !csdBytes(plan.videoFormat, "csd-1")
-                    .contentEquals(csdBytes(first.videoFormat, "csd-1"))
+            if (plan.videoFormat.getString(MediaFormat.KEY_MIME) != firstVideoMime) {
+                throw StreamCopyUnsupportedException("${segment}视频编码与第 1 段不一致")
+            }
+            if (plan.rotation != first.rotation ||
+                plan.videoFormat.getIntegerOrZero(MediaFormat.KEY_WIDTH) !=
+                first.videoFormat.getIntegerOrZero(MediaFormat.KEY_WIDTH) ||
+                plan.videoFormat.getIntegerOrZero(MediaFormat.KEY_HEIGHT) !=
+                first.videoFormat.getIntegerOrZero(MediaFormat.KEY_HEIGHT)
             ) {
+                throw StreamCopyUnsupportedException("${segment}画面尺寸或旋转与第 1 段不一致")
+            }
+            val csd0 = csdBytes(plan.videoFormat, "csd-0")
+                ?: throw StreamCopyUnsupportedException("${segment}缺少视频编码参数（csd-0）")
+            val csd1 = csdBytes(plan.videoFormat, "csd-1")
+            if (!csd0.contentEquals(firstVideoCsd0) || !csd1.contentEquals(firstVideoCsd1)) {
                 throw StreamCopyUnsupportedException("${segment}视频编码参数与第 1 段不一致")
             }
             val audio = plan.audioFormat
-            val firstAudio = first.audioFormat
-            if ((audio == null) != (firstAudio == null)) {
+            if ((audio == null) != (firstAudioFormat == null)) {
                 throw StreamCopyUnsupportedException("${segment}音轨状态与第 1 段不一致")
             }
-            if (audio != null && firstAudio != null) {
+            if (audio != null && firstAudioFormat != null) {
+                val audioCsd0 = csdBytes(audio, "csd-0")
+                    ?: throw StreamCopyUnsupportedException("${segment}缺少音频编码参数（csd-0）")
                 if (audio.getString(MediaFormat.KEY_MIME) !=
-                    firstAudio.getString(MediaFormat.KEY_MIME) ||
+                    firstAudioFormat.getString(MediaFormat.KEY_MIME) ||
                     audio.getIntegerOrZero(MediaFormat.KEY_SAMPLE_RATE) !=
-                    firstAudio.getIntegerOrZero(MediaFormat.KEY_SAMPLE_RATE) ||
+                    firstAudioFormat.getIntegerOrZero(MediaFormat.KEY_SAMPLE_RATE) ||
                     audio.getIntegerOrZero(MediaFormat.KEY_CHANNEL_COUNT) !=
-                    firstAudio.getIntegerOrZero(MediaFormat.KEY_CHANNEL_COUNT) ||
-                    !csdBytes(audio, "csd-0").contentEquals(csdBytes(firstAudio, "csd-0"))
+                    firstAudioFormat.getIntegerOrZero(MediaFormat.KEY_CHANNEL_COUNT) ||
+                    !audioCsd0.contentEquals(firstAudioCsd0)
                 ) {
                     throw StreamCopyUnsupportedException("${segment}音频编码参数与第 1 段不一致")
                 }
@@ -399,39 +443,14 @@ object VideoStreamCopy {
     }
 
     private fun csdBytes(format: MediaFormat, key: String): ByteArray? {
-        val buffer = try {
-            format.getByteBuffer(key)
-        } catch (_: Exception) {
-            null
-        } ?: return null
+        if (!format.containsKey(key)) {
+            return null
+        }
+        val buffer = format.getByteBuffer(key) ?: return null
         val duplicate = buffer.duplicate()
         val bytes = ByteArray(duplicate.remaining())
         duplicate.get(bytes)
         return bytes
-    }
-
-    private fun estimateFrameDurationUs(format: MediaFormat): Long {
-        val fps = try {
-            if (format.containsKey(FRAME_RATE_KEY)) format.getInteger(FRAME_RATE_KEY) else 0
-        } catch (_: Exception) {
-            0
-        }
-        return if (fps > 0) {
-            (1_000_000L / fps).coerceAtLeast(1000L)
-        } else {
-            DEFAULT_FRAME_DURATION_US
-        }
-    }
-
-    private fun MediaFormat.getIntegerOrZero(key: String): Int {
-        if (!containsKey(key)) {
-            return 0
-        }
-        return try {
-            getInteger(key)
-        } catch (_: Exception) {
-            0
-        }
     }
 
     private fun codecLabel(mime: String): String {

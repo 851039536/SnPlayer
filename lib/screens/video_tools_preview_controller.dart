@@ -156,10 +156,11 @@ class VideoToolsPreviewController extends ChangeNotifier {
       _pendingSeekMs = null;
       _controllerEpoch++;
       _isPlaying = _controller?.value.isPlaying ?? false;
+      debugPrint('[SnPlayer] VideoToolsPreview 打开失败: $e');
       if (_session != null) {
-        _switchError = '已选择《${video.displayName}》，但新的预览没有建立成功：$e';
+        _switchError = '已选择《${video.displayName}》，但新的预览没有建立成功';
       } else {
-        _error = '预览加载失败: $e';
+        _error = '预览加载失败';
       }
       notifyListeners();
     }
@@ -230,8 +231,12 @@ class VideoToolsPreviewController extends ChangeNotifier {
     unawaited(() async {
       try {
         await controller.seekTo(Duration(milliseconds: target));
-      } catch (_) {
-        // 控制器已释放或源不可用时忽略
+      } catch (e) {
+        debugPrint('[SnPlayer] VideoToolsPreview seekTo 失败: $e');
+        if (!_disposed && epoch == _controllerEpoch) {
+          _switchError = '定位失败，请重试';
+          notifyListeners();
+        }
       }
       if (_disposed || epoch != _controllerEpoch) {
         return;
@@ -254,17 +259,31 @@ class VideoToolsPreviewController extends ChangeNotifier {
       return;
     }
     if (controller.value.isPlaying) {
-      unawaited(controller.pause());
+      _runControl(controller.pause);
     } else {
-      unawaited(controller.play());
+      _runControl(controller.play);
     }
   }
 
   void pause() {
     final controller = _controller;
     if (controller != null && controller.value.isPlaying) {
-      unawaited(controller.pause());
+      _runControl(controller.pause);
     }
+  }
+
+  void _runControl(Future<void> Function() action) {
+    unawaited(() async {
+      try {
+        await action();
+      } catch (e) {
+        debugPrint('[SnPlayer] VideoToolsPreview 播放控制失败: $e');
+        if (!_disposed) {
+          _switchError = '播放控制失败，请重试';
+          notifyListeners();
+        }
+      }
+    }());
   }
 
   void clear() {
