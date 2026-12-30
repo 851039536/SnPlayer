@@ -198,6 +198,10 @@ void main() {
       final expectedPath =
           await StorageService.buildEncPath('', 'sn3_${header.fileIdHex}.enc');
       expect(p.basename(expectedPath), 'sn3_${header.fileIdHex}.enc');
+      expect(
+        await transfer.inspectDownloadTarget(entry),
+        RemoteDownloadTargetState.absent,
+      );
 
       final progress = <double>[];
       final result = await transfer.downloadToLibrary(
@@ -209,6 +213,10 @@ void main() {
       expect(await File(expectedPath).readAsBytes(), encrypted);
       expect(progress.last, 1.0);
       expect(strayTempNames(paths.lockDir), isEmpty);
+      expect(
+        await transfer.inspectDownloadTarget(entry),
+        RemoteDownloadTargetState.sameFile,
+      );
 
       final again = await transfer.downloadToLibrary(entry);
       expect(again.alreadyExists, isTrue);
@@ -219,6 +227,10 @@ void main() {
       await expectLater(
         transfer.downloadToLibrary(entry),
         throwsA(isA<RemoteDownloadConflictException>()),
+      );
+      expect(
+        await transfer.inspectDownloadTarget(entry),
+        RemoteDownloadTargetState.conflict,
       );
       expect(await File(expectedPath).length(), 3);
       final overwritten =
@@ -317,7 +329,8 @@ void main() {
     });
 
     test('共享目录整份 JSON 持久化：凭证随配置写入，重建实例可恢复（重装场景）', () async {
-      final sharedDir = await Directory.systemTemp.createTemp('s3_shared_test_');
+      final sharedDir =
+          await Directory.systemTemp.createTemp('s3_shared_test_');
       addTearDown(() async {
         try {
           await sharedDir.delete(recursive: true);

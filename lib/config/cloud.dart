@@ -48,4 +48,25 @@ class CloudConfig {
 
   /// 单次删除/覆盖确认等 S3 key 批量 HEAD 并发
   static const int objectPrecheckConcurrency = 4;
+
+  /// 单次 CopyObject 安全上限（留出余量；超过走分片复制）
+  static const int copySingleLimitBytes = 5 * 1024 * 1024 * 1024;
+
+  /// 分片复制单个分片大小
+  static const int copyPartSizeBytes = 64 * 1024 * 1024;
+
+  /// 分片复制并发数
+  static const int copyPartConcurrency = 2;
+
+  /// 分片复制最多分片数（S3 协议上限）
+  static const int copyMaxParts = 10000;
+
+  /// 端点可用性探测超时（单次、无重试）
+  static const Duration endpointProbeTimeout = Duration(seconds: 2);
+
+  /// 端点决策缓存有效期
+  static const Duration endpointProbeTtl = Duration(seconds: 30);
+
+  /// 云空间页面打开期间的端点复检间隔
+  static const Duration endpointProbeInterval = Duration(seconds: 30);
 }

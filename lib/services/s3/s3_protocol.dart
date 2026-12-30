@@ -80,6 +80,13 @@ class S3RequestException implements Exception {
       code == 'NotSupported' ||
       code == 'InvalidArgument';
 
+  /// 目标对象已存在（条件写入失败）或并发写入冲突。
+  bool get isPreconditionFailed =>
+      statusCode == 412 ||
+      statusCode == 409 ||
+      code == 'PreconditionFailed' ||
+      code == 'ConditionalRequestConflict';
+
   @override
   String toString() {
     final detail = [
@@ -91,7 +98,11 @@ class S3RequestException implements Exception {
 }
 
 /// 解析 ListObjects V1 XML
-S3ListPage parseListObjectsXml(String xml, {required String prefix}) {
+S3ListPage parseListObjectsXml(
+  String xml, {
+  required String prefix,
+  bool includePrefixObject = false,
+}) {
   final root = _parseRoot(xml, 'ListObjects');
   final files = <S3ObjectInfo>[];
   final folders = <String>[];
@@ -99,7 +110,9 @@ S3ListPage parseListObjectsXml(String xml, {required String prefix}) {
     switch (child.name.local) {
       case 'Contents':
         final key = _childText(child, 'Key');
-        if (key == null || key.isEmpty || key == prefix) {
+        if (key == null ||
+            key.isEmpty ||
+            (!includePrefixObject && key == prefix)) {
           continue;
         }
         final sizeText = _childText(child, 'Size');
@@ -170,6 +183,17 @@ void ensureCompleteMultipartOk(String xml) {
   final error = parseS3ErrorXml(xml);
   throw S3ProtocolException(
     'S3 分片合并失败：${error.code.isEmpty ? '' : '${error.code} '}${error.message}',
+  );
+}
+
+/// CopyObject 可能以 HTTP 200 返回内嵌 `<Error>`，必须显式检查。
+void ensureCopyObjectOk(String xml) {
+  if (xml.isEmpty || !xml.contains('<Error')) {
+    return;
+  }
+  final error = parseS3ErrorXml(xml);
+  throw S3ProtocolException(
+    'S3 复制失败：${error.code.isEmpty ? '' : '${error.code} '}${error.message}',
   );
 }
 

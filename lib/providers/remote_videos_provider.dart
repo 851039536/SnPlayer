@@ -1,11 +1,12 @@
-// lib/providers/remote_videos_provider.dart — 云空间状态门面（连接配置/目录列表/读头补全/目录导航/密码解锁）
-
-import 'dart:async';
+// lib/providers/remote_videos_provider.dart — 云空间状态门面（连接配置/双端点选路/目录列表/对象操作/播放锁）
 
 import 'package:flutter/foundation.dart';
 
 import '../models/remote_video.dart';
 import '../models/s3_connection.dart';
+import '../services/remote_endpoint_manager.dart';
+import '../services/remote_endpoint_poller.dart';
+import '../services/remote_object_service.dart';
 import '../services/remote_transfer_service.dart';
 import '../services/remote_video_service.dart';
 import '../services/s3/s3_cancel_token.dart';
@@ -13,14 +14,15 @@ import '../services/s3/s3_client.dart';
 import '../services/s3_connection_store.dart';
 import '../services/v3_credential_verifier.dart';
 import '../utils/enc_v3_format.dart';
+import '../utils/remote_path.dart';
 
 /// S3 客户端工厂（测试可注入）
 typedef S3ClientFactory = S3Client Function(S3Connection connection);
 
 /// 云空间 Provider
 ///
-/// 只负责状态与业务编排；传输操作本身由 `RemoteTransferService` 执行、
-/// 界面进度由 `RemoteTransferController` 持有。
+/// 只负责状态与业务编排；传输操作由 `RemoteTransferService` 执行，
+/// 移动/删除由 `RemoteObjectService` 执行，端点探测由 `RemoteEndpointPoller` 调度。
 class RemoteVideosProvider extends ChangeNotifier {
   RemoteVideosProvider({
     S3ConnectionStore? store,
@@ -37,38 +39,47 @@ class RemoteVideosProvider extends ChangeNotifier {
   final S3ClientFactory _clientFactory;
   final RemoteVideoService Function(S3Connection, S3Client)
       _videoServiceFactory;
-
+  /// 用户保存的基础配置（含默认/局域网两个端点）
   S3Connection? _connection;
+  /// 当前探测后实际使用的连接（endpoint 为生效端点）
+  S3Connection? _activeConnection;
   S3Client? _client;
   RemoteVideoService? _videoService;
   RemoteTransferService? _transferService;
-
+  RemoteObjectService? _objectService;
+  RemoteEndpointPoller? _endpointPoller;
+  bool _pollingRequested = false;
   bool _initialized = false;
   bool _loadingConnection = false;
   String? _connectionError;
-
+  bool _disposed = false;
   String _currentPrefix = '';
   List<RemoteEntry> _entries = const <RemoteEntry>[];
   bool _loading = false;
-  bool _resolvingHeaders = false;
   String? _loadError;
   bool _delimiterUnsupported = false;
   int _generation = 0;
   S3CancelToken? _listCancel;
-  bool _disposed = false;
-
+  int _operationDepth = 0;
+  String? _activePlaybackKey;
   bool get initialized => _initialized;
   bool get loadingConnection => _loadingConnection;
   String? get connectionError => _connectionError;
   S3Connection? get connection => _connection;
+  S3Connection? get activeConnection => _activeConnection;
+  S3EndpointKind? get activeKind => _endpointPoller?.activeKind;
+  bool get isLanActive => activeKind == S3EndpointKind.lan;
+  bool get endpointChecking => _endpointPoller?.checking ?? false;
+  String? get endpointError => _endpointPoller?.error;
   bool get isConfigured => _connection != null && _connection!.isComplete;
   String get rootPrefix => _connection?.normalizedPrefix ?? '';
   String get currentPrefix => _currentPrefix;
   List<RemoteEntry> get entries => _entries;
   bool get loading => _loading;
-  bool get resolvingHeaders => _resolvingHeaders;
   String? get loadError => _loadError;
   bool get delimiterUnsupported => _delimiterUnsupported;
+  bool get busy => _operationDepth > 0 || _loading || _loadingConnection;
+  String? get activePlaybackKey => _activePlaybackKey;
 
   RemoteVideoService get videoService {
     final service = _videoService;
@@ -86,6 +97,14 @@ class RemoteVideosProvider extends ChangeNotifier {
     return service;
   }
 
+  RemoteObjectService get objectService {
+    final service = _objectService;
+    if (service == null) {
+      throw StateError('S3 尚未配置');
+    }
+    return service;
+  }
+
   /// 面包屑（首项指向连接根前缀）
   List<({String label, String prefix})> get breadcrumbs {
     final root = rootPrefix;
@@ -95,7 +114,7 @@ class RemoteVideosProvider extends ChangeNotifier {
       return result;
     }
     result.add((
-      label: root.isEmpty ? conn.bucket.trim() : _trimSlash(root),
+      label: root.isEmpty ? conn.bucket.trim() : remoteBaseName(root),
       prefix: root,
     ));
     if (_currentPrefix.length > root.length &&
@@ -111,7 +130,7 @@ class RemoteVideosProvider extends ChangeNotifier {
     return result;
   }
 
-  /// 加载连接配置；有配置则自动列举根目录
+  /// 加载连接配置；有配置则探测端点并列举根目录
   Future<void> init() async {
     if (_initialized || _loadingConnection) {
       return;
@@ -124,9 +143,26 @@ class RemoteVideosProvider extends ChangeNotifier {
         return;
       }
       if (connection != null && connection.isComplete) {
-        _applyConnection(connection);
+        _connection = connection;
+        _connectionError = null;
         _currentPrefix = connection.normalizedPrefix;
-        await loadDirectory(refresh: true);
+        _endpointPoller = _createEndpointPoller(connection);
+        try {
+          final resolved = await _endpointPoller!.resolveInitial();
+          if (_disposed) {
+            return;
+          }
+          _applyActiveConnection(resolved, force: true);
+          if (_pollingRequested) {
+            _endpointPoller?.startPolling();
+          }
+          await _loadDirectory();
+        } catch (e) {
+          if (_disposed) {
+            return;
+          }
+          _loadError = '无法连接云空间：${_friendlyError(e)}';
+        }
       } else if (connection != null) {
         _connection = connection;
         _connectionError = '连接配置不完整，请重新配置';
@@ -140,21 +176,27 @@ class RemoteVideosProvider extends ChangeNotifier {
     }
   }
 
-  /// 测试连接（不保存）
-  Future<void> testConnection(S3Connection candidate) async {
+  /// 测试连接：同时测试默认端点与局域网端点，不保存。
+  Future<S3ConnectionTestResult> testConnection(
+    S3Connection candidate,
+  ) async {
     final error = candidate.validate();
     if (error != null) {
       throw FormatException(error);
     }
+    return testS3ConnectionEndpoints(candidate, probe: _probeCandidate);
+  }
+
+  Future<void> _probeCandidate(S3Connection candidate) async {
     final client = _clientFactory(candidate);
     try {
-      await client.testConnection();
+      await client.probe();
     } finally {
       client.close();
     }
   }
 
-  /// 保存连接并加载根目录
+  /// 保存连接、重新探测端点并加载根目录
   Future<void> saveConnection(S3Connection connection) async {
     final error = connection.validate();
     if (error != null) {
@@ -164,15 +206,42 @@ class RemoteVideosProvider extends ChangeNotifier {
     if (_disposed) {
       return;
     }
-    _applyConnection(await _store.load() ?? connection);
+    _endpointPoller?.stopPolling();
+    _endpointPoller?.dispose();
+    _closeActiveServices();
+    _connection = await _store.load() ?? connection;
     _connectionError = null;
     _currentPrefix = _connection!.normalizedPrefix;
     _entries = const <RemoteEntry>[];
-    await loadDirectory(refresh: true);
+    _loadError = null;
+    _endpointPoller = _createEndpointPoller(_connection!);
+    try {
+      final resolved = await _endpointPoller!.resolveInitial();
+      if (_disposed) {
+        return;
+      }
+      _applyActiveConnection(resolved, force: true);
+      if (_pollingRequested) {
+        _endpointPoller?.startPolling();
+      }
+      await _loadDirectory();
+    } catch (e) {
+      if (_disposed) {
+        return;
+      }
+      _loadError = '无法连接云空间：${_friendlyError(e)}';
+      _safeNotify();
+    }
   }
 
-  /// 加载当前目录（[prefix] 为空时沿用当前目录；[refresh] 重新列举当前）
-  Future<void> loadDirectory({String? prefix, bool refresh = false}) async {
+  /// 加载当前目录（[prefix] 为空时沿用当前目录）
+  Future<void> loadDirectory({String? prefix, bool refresh = false}) {
+    return runRemoteOperation(
+      () => _loadDirectory(prefix: prefix, refresh: refresh),
+    );
+  }
+
+  Future<void> _loadDirectory({String? prefix, bool refresh = false}) async {
     final service = _videoService;
     if (service == null) {
       return;
@@ -184,7 +253,6 @@ class RemoteVideosProvider extends ChangeNotifier {
     final cancel = S3CancelToken();
     _listCancel = cancel;
     _loading = true;
-    _resolvingHeaders = false;
     _loadError = null;
     _safeNotify();
     try {
@@ -195,7 +263,6 @@ class RemoteVideosProvider extends ChangeNotifier {
       _entries = directory.entries;
       _delimiterUnsupported = directory.delimiterUnsupported;
       _loading = false;
-      _resolvingHeaders = true;
       _safeNotify();
       await service.resolveHeaders(
         directory.entries,
@@ -211,19 +278,47 @@ class RemoteVideosProvider extends ChangeNotifier {
       if (_disposed || gen != _generation) {
         return;
       }
-      _resolvingHeaders = false;
       _safeNotify();
     } on S3CancelledException {
       // 新一代列举或销毁已取消本次请求
     } catch (e) {
+      _endpointPoller?.invalidate();
       if (_disposed || gen != _generation) {
         return;
       }
       _loading = false;
-      _resolvingHeaders = false;
       _loadError = _friendlyError(e);
       _safeNotify();
     }
+  }
+
+  /// 将一次云空间操作置于租约内：租约期间不切换端点、不重建客户端。
+  Future<T> runRemoteOperation<T>(Future<T> Function() action) async {
+    _operationDepth++;
+    try {
+      return await action();
+    } finally {
+      _operationDepth--;
+      if (_operationDepth == 0 && !_disposed) {
+        _endpointPoller?.onOperationIdle();
+      }
+    }
+  }
+
+  /// 重新探测端点；操作进行中时延迟到租约结束后执行。
+  Future<void> recheckEndpoint({bool force = true}) async {
+    await _endpointPoller?.recheck(force: force);
+  }
+
+  /// 云空间页面可见时启动周期复检；页面销毁时停止。
+  void startEndpointPolling() {
+    _pollingRequested = true;
+    _endpointPoller?.startPolling();
+  }
+
+  void stopEndpointPolling() {
+    _pollingRequested = false;
+    _endpointPoller?.stopPolling();
   }
 
   Future<void> openFolder(RemoteEntry folder) {
@@ -265,6 +360,11 @@ class RemoteVideosProvider extends ChangeNotifier {
     return null;
   }
 
+  /// 列举某个目录下的直接子文件夹（移动目标选择器使用）。
+  Future<List<String>> listFolders(String prefix) {
+    return runRemoteOperation(() => objectService.listFolders(prefix));
+  }
+
   /// 用密码解锁远端自定义密码视频；成功返回 null，失败返回可展示错误文案
   Future<String?> unlock(RemoteEntry entry, String password) async {
     final service = _videoService;
@@ -301,16 +401,65 @@ class RemoteVideosProvider extends ChangeNotifier {
     }
   }
 
-  // -------------------- 内部 --------------------
+  /// 标记正在播放的远端对象；移动/删除界面据此禁用该条目。
+  void setActivePlaybackKey(String? key) {
+    if (_activePlaybackKey == key) {
+      return;
+    }
+    _activePlaybackKey = key;
+    _safeNotify();
+  }
 
-  void _applyConnection(S3Connection connection) {
-    _client?.close();
-    _videoService?.close();
-    final client = _clientFactory(connection);
-    _connection = connection;
+  RemoteEndpointPoller _createEndpointPoller(S3Connection base) {
+    final manager = RemoteEndpointManager(
+      baseConnection: base,
+      probe: _probeCandidate,
+    );
+    return RemoteEndpointPoller(
+      manager: manager,
+      canApply: () => !_disposed && _operationDepth == 0 && !_loading,
+      onResolved: (resolved, changed) async {
+        if (changed || _client == null) {
+          _applyActiveConnection(resolved);
+        }
+        _loadError = null;
+        if (changed) {
+          await _loadDirectory(refresh: true);
+        }
+      },
+      onStateChanged: _safeNotify,
+      onError: (message) {
+        if (_entries.isEmpty) {
+          _loadError = '无法连接云空间：$message';
+        }
+      },
+    );
+  }
+
+  void _applyActiveConnection(S3Connection active, {bool force = false}) {
+    if (!force &&
+        _client != null &&
+        _activeConnection?.endpoint == active.endpoint) {
+      _activeConnection = active;
+      return;
+    }
+    _closeActiveServices();
+    final client = _clientFactory(active);
     _client = client;
-    _videoService = _videoServiceFactory(connection, client);
+    _activeConnection = active;
+    _videoService = _videoServiceFactory(active, client);
     _transferService = RemoteTransferService(client);
+    _objectService = RemoteObjectService(active, client);
+  }
+
+  void _closeActiveServices() {
+    _videoService?.close();
+    _client?.close();
+    _videoService = null;
+    _client = null;
+    _transferService = null;
+    _objectService = null;
+    _activeConnection = null;
   }
 
   void _replaceEntry(RemoteEntry updated) {
@@ -331,10 +480,6 @@ class RemoteVideosProvider extends ChangeNotifier {
     return text;
   }
 
-  static String _trimSlash(String value) {
-    return value.endsWith('/') ? value.substring(0, value.length - 1) : value;
-  }
-
   void _safeNotify() {
     if (!_disposed) {
       notifyListeners();
@@ -344,11 +489,12 @@ class RemoteVideosProvider extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _endpointPoller?.dispose();
+    _endpointPoller = null;
     _generation++;
     _listCancel?.cancel();
     _listCancel = null;
-    _videoService?.close();
-    _client?.close();
+    _closeActiveServices();
     super.dispose();
   }
 }

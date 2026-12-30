@@ -1,6 +1,8 @@
 // lib/models/remote_video.dart — 云空间目录条目模型（文件夹/加密视频/不支持文件、读头状态）
 
 import '../utils/enc_v3_types.dart';
+import '../utils/encrypted_file_naming.dart';
+import '../utils/remote_path.dart';
 
 /// 云空间条目类型
 enum RemoteEntryKind {
@@ -60,17 +62,13 @@ class RemoteEntry {
 
   /// 对象/文件夹自身名称（不含路径）
   String get baseName {
-    var value = key;
-    if (value.endsWith('/')) {
-      value = value.substring(0, value.length - 1);
-    }
-    final index = value.lastIndexOf('/');
-    return index >= 0 ? value.substring(index + 1) : value;
+    return remoteBaseName(key);
   }
 
   /// 视频的规范物理文件名
-  String get canonicalFileName =>
-      header == null ? baseName : 'sn3_${header!.fileIdHex}.enc';
+  String get canonicalFileName => header == null
+      ? baseName
+      : EncryptedFileNaming.v3FileName(header!.fileIdHex);
 
   RemoteEntry copyWith({
     RemoteEntryKind? kind,

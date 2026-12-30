@@ -9,6 +9,7 @@ import '../models/remote_video.dart';
 import '../models/s3_connection.dart';
 import '../models/video_item.dart';
 import '../utils/enc_v3_format.dart';
+import '../utils/remote_path.dart';
 import 'crypto_service.dart';
 import 's3/s3_cancel_token.dart';
 import 's3/s3_client.dart';
@@ -242,7 +243,7 @@ class RemoteVideoService {
     final raw = RemoteEntry(
       key: object.key,
       kind: RemoteEntryKind.unsupported,
-      displayName: _baseNameOf(object.key),
+      displayName: remoteBaseName(object.key),
       size: object.size,
       etag: object.etag,
       lastModified: object.lastModified,
@@ -313,16 +314,7 @@ class RemoteVideoService {
     );
   }
 
-  static String _baseNameOf(String key) {
-    var value = key;
-    if (value.endsWith('/')) {
-      value = value.substring(0, value.length - 1);
-    }
-    final index = value.lastIndexOf('/');
-    return index >= 0 ? value.substring(index + 1) : value;
-  }
-
-  static String _folderName(String prefix) => _baseNameOf(prefix);
+  static String _folderName(String prefix) => remoteBaseName(prefix);
 
   static int _compareEntries(RemoteEntry a, RemoteEntry b) {
     final aFolder = a.kind == RemoteEntryKind.folder;

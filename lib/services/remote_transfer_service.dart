@@ -9,6 +9,8 @@ import 'package:path/path.dart' as p;
 import '../config/crypto.dart';
 import '../models/remote_video.dart';
 import '../utils/enc_v3_format.dart';
+import '../utils/encrypted_file_naming.dart';
+import '../utils/remote_path.dart';
 import '../utils/temp_file_names.dart';
 import 'atomic_file_writer.dart';
 import 'crypto_service.dart';
@@ -39,6 +41,9 @@ class RemoteDownloadResult {
   const RemoteDownloadResult({required this.path, this.alreadyExists = false});
 }
 
+/// 下载目标在本地加密库中的状态（由服务统一检查，界面不再重复判断文件）
+enum RemoteDownloadTargetState { absent, sameFile, conflict }
+
 /// 云空间传输服务（不持有界面状态，进度/取消由调用方传入）
 class RemoteTransferService {
   RemoteTransferService(this._client);
@@ -51,7 +56,8 @@ class RemoteTransferService {
     String targetPrefix,
   ) async {
     final header = await V3HeaderReader.readHeaderFromFile(localEncPath);
-    return '${normalizePrefix(targetPrefix)}sn3_${header.fileIdHex}.enc';
+    return '${normalizeRemotePrefix(targetPrefix)}'
+        '${EncryptedFileNaming.v3FileName(header.fileIdHex)}';
   }
 
   /// 批量预检远端已存在的 key（HEAD，并发受限）
@@ -138,7 +144,8 @@ class RemoteTransferService {
       );
       cancel?.throwIfCancelled();
       final header = await V3HeaderReader.readHeaderFromFile(tempPath);
-      final key = '${normalizePrefix(targetPrefix)}sn3_${header.fileIdHex}.enc';
+      final key = '${normalizeRemotePrefix(targetPrefix)}'
+          '${EncryptedFileNaming.v3FileName(header.fileIdHex)}';
       onStage?.call('upload');
       await uploadFileSmart(
         _client,
@@ -177,7 +184,7 @@ class RemoteTransferService {
       throw StateError('该条目不是可下载的加密视频');
     }
     cancel?.throwIfCancelled();
-    final fileName = 'sn3_${header.fileIdHex}.enc';
+    final fileName = EncryptedFileNaming.v3FileName(header.fileIdHex);
     final targetPath = await StorageService.buildEncPath('', fileName);
     final targetFile = File(targetPath);
     if (await targetFile.exists()) {
@@ -259,15 +266,25 @@ class RemoteTransferService {
     }
   }
 
-  /// 归一化目标目录前缀：去前导 `/`，非空补尾随 `/`
-  static String normalizePrefix(String prefix) {
-    var value = prefix.trim().replaceAll('\\', '/');
-    while (value.startsWith('/')) {
-      value = value.substring(1);
+  /// 检查本地下载目标：不存在 / 同大小视为同一文件 / 大小不同需确认覆盖。
+  Future<RemoteDownloadTargetState> inspectDownloadTarget(
+    RemoteEntry entry,
+  ) async {
+    final header = entry.header;
+    if (header == null) {
+      throw StateError('该条目不是可下载的加密视频');
     }
-    if (value.isEmpty) {
-      return '';
+    final targetPath = await StorageService.buildEncPath(
+      '',
+      EncryptedFileNaming.v3FileName(header.fileIdHex),
+    );
+    final targetFile = File(targetPath);
+    if (!await targetFile.exists()) {
+      return RemoteDownloadTargetState.absent;
     }
-    return value.endsWith('/') ? value : '$value/';
+    final length = await targetFile.length();
+    return length == entry.size
+        ? RemoteDownloadTargetState.sameFile
+        : RemoteDownloadTargetState.conflict;
   }
 }

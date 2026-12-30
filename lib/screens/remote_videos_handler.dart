@@ -6,6 +6,8 @@ import '../models/remote_video.dart';
 import '../providers/remote_videos_provider.dart';
 import '../services/crypto_service.dart';
 import '../services/remote_playback_resolver.dart';
+import '../services/remote_video_service.dart';
+import '../services/s3/s3_client.dart';
 import '../services/v3_credential_verifier.dart';
 import '../widgets/app_snack_bar.dart';
 import '../widgets/remote/remote_connection_dialog.dart';
@@ -101,21 +103,38 @@ class RemoteVideosHandler {
         current = refreshed;
       }
     }
+    final active = provider.activeConnection;
+    if (active == null) {
+      if (context.mounted) {
+        AppSnackBar.showError(context, '无法播放：当前没有可用的云空间连接');
+      }
+      return;
+    }
+    // 播放会话持有独立客户端快照，避免后续自动切换端点关闭正在使用的连接。
+    final playbackClient = S3Client(active);
+    final playbackService = RemoteVideoService(active, client: playbackClient);
     final sessionContext = RemotePlaybackSessionContext(
-      service: service,
+      service: playbackService,
       entry: current,
       info: info,
+      onDispose: playbackClient.close,
     );
     final bucket = provider.connection?.bucket.trim() ?? '';
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => VideoPlayerScreen(
-          videoId: 'remote:$bucket/${current.key}',
-          encPath: '',
-          title: current.displayName,
-          sessionContext: sessionContext,
+    provider.setActivePlaybackKey(current.key);
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => VideoPlayerScreen(
+            videoId: 'remote:$bucket/${current.key}',
+            encPath: '',
+            title: current.displayName,
+            sessionContext: sessionContext,
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      provider.setActivePlaybackKey(null);
+      playbackClient.close();
+    }
   }
 }

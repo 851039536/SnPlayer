@@ -160,9 +160,11 @@ class RemotePlaybackSessionContext implements PlaybackSessionContext {
     required RemoteVideoService service,
     required RemoteEntry entry,
     required EncryptedFileInfo info,
+    void Function()? onDispose,
   })  : _service = service,
         _entry = entry,
         _info = info,
+        _onDispose = onDispose,
         _sourceId = entry.key,
         _controller = RemotePlaybackResolver(
           service: service,
@@ -172,6 +174,7 @@ class RemotePlaybackSessionContext implements PlaybackSessionContext {
 
   final RemoteVideoService _service;
   final EncryptedFileInfo _info;
+  final void Function()? _onDispose;
   final String _sourceId;
   final RemotePlaybackResolver _controller;
   RemoteEntry _entry;
@@ -217,5 +220,6 @@ class RemotePlaybackSessionContext implements PlaybackSessionContext {
     _disposed = true;
     await _controller.dispose();
     _info.key.fillRange(0, _info.key.length, 0);
+    _onDispose?.call();
   }
 }

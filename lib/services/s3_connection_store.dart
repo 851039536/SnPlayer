@@ -8,7 +8,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../models/s3_connection.dart';
 import 'json_map_store.dart';
-import 'package:path_provider/path_provider.dart' show getApplicationSupportDirectory;
+import 'package:path_provider/path_provider.dart'
+    show getApplicationSupportDirectory;
 import 'path_provider_service.dart';
 
 /// 凭证存储抽象（测试可注入内存假实现，避免依赖平台插件）
@@ -214,6 +215,7 @@ class S3ConnectionStore {
   Future<void> save(S3Connection connection) async {
     final normalized = connection.copyWith(
       endpoint: connection.normalizedEndpoint,
+      lanEndpoint: connection.normalizedLanEndpoint,
       bucket: connection.bucket.trim(),
       region: connection.normalizedRegion,
       prefix: connection.normalizedPrefix,

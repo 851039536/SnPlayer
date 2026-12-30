@@ -144,4 +144,35 @@ void main() {
     expect(provider.loadError, isNull);
     expect(provider.entries, isNotEmpty);
   });
+
+  test('局域网端点可用时自动切换，断开后回退默认端点', () async {
+    final lanServer = FakeS3Server();
+    await lanServer.start();
+    lanServer.putObjectDirect(defaultKey, bytesOf('default'));
+    lanServer.putObjectDirect(customKey, bytesOf('custom'));
+    final lanProvider = RemoteVideosProvider(store: store);
+    try {
+      final base = server.connection(prefix: 'videos/');
+      await store.save(base.copyWith(lanEndpoint: lanServer.endpoint));
+      await lanProvider.init();
+      expect(lanProvider.loadError, isNull);
+      expect(lanProvider.activeKind, S3EndpointKind.lan);
+      expect(
+        lanProvider.activeConnection!.endpoint,
+        lanServer.endpoint.replaceFirst(RegExp(r'/$'), ''),
+      );
+
+      await lanServer.close();
+      await lanProvider.recheckEndpoint(force: true);
+      expect(lanProvider.activeKind, S3EndpointKind.external);
+      expect(
+        lanProvider.activeConnection!.endpoint,
+        server.endpoint.replaceFirst(RegExp(r'/$'), ''),
+      );
+      expect(lanProvider.loadError, isNull);
+    } finally {
+      lanProvider.dispose();
+      await lanServer.close();
+    }
+  });
 }

@@ -36,6 +36,9 @@ class FakeS3Server {
   bool delimiterUnsupported = false;
   bool ignoreDelimiter = false;
   bool multipartUnsupported = false;
+  bool rejectConditionalCopy = false;
+  String? failCopyDestKey;
+  String? failDeleteKey;
   int failNextRequests = 0;
   int? maxKeysPerPage;
   int _uploadSeq = 0;
@@ -101,7 +104,7 @@ class FakeS3Server {
         );
         return;
       }
-      await _route(request, body);
+      await _route(request, body, headers);
     } catch (e) {
       try {
         await _xml(
@@ -115,7 +118,11 @@ class FakeS3Server {
     }
   }
 
-  Future<void> _route(HttpRequest request, Uint8List body) async {
+  Future<void> _route(
+    HttpRequest request,
+    Uint8List body,
+    Map<String, String> headers,
+  ) async {
     final segments = request.uri.pathSegments;
     final reqBucket = segments.isNotEmpty ? segments.first : '';
     if (reqBucket != bucket) {
@@ -170,7 +177,22 @@ class FakeS3Server {
 
     if (method == 'PUT') {
       if (query.containsKey('uploadId') && query.containsKey('partNumber')) {
+        final copySource = headers['x-amz-copy-source'];
+        if (copySource != null) {
+          await _uploadPartCopy(
+            request,
+            query,
+            copySource,
+            headers['x-amz-copy-source-range'],
+          );
+          return;
+        }
         await _uploadPart(request, query, body);
+        return;
+      }
+      final copySource = headers['x-amz-copy-source'];
+      if (copySource != null) {
+        await _copyObject(request, key, copySource, headers);
         return;
       }
       objects[key] = body;
@@ -194,6 +216,23 @@ class FakeS3Server {
 
     if (method == 'DELETE' && query.containsKey('uploadId')) {
       _uploads.remove(query['uploadId']);
+      request.response.statusCode = 204;
+      request.response.contentLength = 0;
+      await request.response.close();
+      return;
+    }
+
+    if (method == 'DELETE') {
+      if (failDeleteKey == key) {
+        await _xml(
+          request,
+          HttpStatus.internalServerError,
+          '<Error><Code>InternalError</Code><Message>delete injected</Message></Error>',
+        );
+        return;
+      }
+      objects.remove(key);
+      lastModified.remove(key);
       request.response.statusCode = 204;
       request.response.contentLength = 0;
       await request.response.close();
@@ -367,12 +406,155 @@ class FakeS3Server {
     await request.response.close();
   }
 
+  Future<void> _copyObject(
+    HttpRequest request,
+    String destKey,
+    String copySource,
+    Map<String, String> headers,
+  ) async {
+    if (failCopyDestKey == destKey) {
+      await _xml(
+        request,
+        HttpStatus.internalServerError,
+        '<Error><Code>InternalError</Code><Message>copy injected</Message></Error>',
+      );
+      return;
+    }
+    if (rejectConditionalCopy && headers.containsKey('if-none-match')) {
+      await _xml(
+        request,
+        HttpStatus.notImplemented,
+        '<Error><Code>NotImplemented</Code><Message>conditional copy unsupported</Message></Error>',
+      );
+      return;
+    }
+    final source = _parseCopySource(copySource);
+    if (source == null || source.bucket != bucket) {
+      await _xml(
+        request,
+        HttpStatus.notFound,
+        '<Error><Code>NoSuchBucket</Code><Message>copy source bucket missing</Message></Error>',
+      );
+      return;
+    }
+    final bytes = objects[source.key];
+    if (bytes == null) {
+      await _xml(
+        request,
+        HttpStatus.notFound,
+        '<Error><Code>NoSuchKey</Code><Message>copy source missing</Message></Error>',
+      );
+      return;
+    }
+    if (headers['if-none-match'] == '*' && objects.containsKey(destKey)) {
+      await _xml(
+        request,
+        HttpStatus.preconditionFailed,
+        '<Error><Code>PreconditionFailed</Code><Message>destination exists</Message></Error>',
+      );
+      return;
+    }
+    objects[destKey] = Uint8List.fromList(bytes);
+    lastModified[destKey] = DateTime.now().toUtc();
+    await _xml(
+      request,
+      HttpStatus.ok,
+      '<CopyObjectResult><ETag>"${_etagOf(bytes)}"</ETag></CopyObjectResult>',
+    );
+  }
+
+  Future<void> _uploadPartCopy(
+    HttpRequest request,
+    Map<String, String> query,
+    String copySource,
+    String? rangeHeader,
+  ) async {
+    final uploadId = query['uploadId']!;
+    final partNumber = int.parse(query['partNumber']!);
+    final upload = _uploads[uploadId];
+    final source = _parseCopySource(copySource);
+    if (upload == null) {
+      await _xml(
+        request,
+        HttpStatus.notFound,
+        '<Error><Code>NoSuchUpload</Code><Message>no upload</Message></Error>',
+      );
+      return;
+    }
+    if (source == null || source.bucket != bucket) {
+      await _xml(
+        request,
+        HttpStatus.notFound,
+        '<Error><Code>NoSuchBucket</Code><Message>copy source bucket missing</Message></Error>',
+      );
+      return;
+    }
+    final bytes = objects[source.key];
+    if (bytes == null) {
+      await _xml(
+        request,
+        HttpStatus.notFound,
+        '<Error><Code>NoSuchKey</Code><Message>copy source missing</Message></Error>',
+      );
+      return;
+    }
+    var slice = bytes;
+    if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
+      final parts = rangeHeader.substring('bytes='.length).split('-');
+      final start = int.tryParse(parts.first) ?? 0;
+      var end =
+          int.tryParse(parts.length > 1 ? parts[1] : '') ?? (bytes.length - 1);
+      if (end >= bytes.length) {
+        end = bytes.length - 1;
+      }
+      if (start < 0 || start > end || start >= bytes.length) {
+        await _xml(
+          request,
+          HttpStatus.requestedRangeNotSatisfiable,
+          '<Error><Code>InvalidRange</Code><Message>bad copy range</Message></Error>',
+        );
+        return;
+      }
+      slice = Uint8List.sublistView(bytes, start, end + 1);
+    }
+    upload[partNumber] = Uint8List.fromList(slice);
+    await _xml(
+      request,
+      HttpStatus.ok,
+      '<CopyPartResult><ETag>"part-$partNumber-${slice.length}"</ETag></CopyPartResult>',
+    );
+  }
+
+  ({String bucket, String key})? _parseCopySource(String raw) {
+    final uri = Uri.tryParse('http://copy$raw');
+    if (uri == null) {
+      return null;
+    }
+    final segments = uri.pathSegments;
+    if (segments.length < 2) {
+      return null;
+    }
+    return (bucket: segments.first, key: segments.sublist(1).join('/'));
+  }
+
   Future<void> _completeMultipart(
     HttpRequest request,
     String key,
     String uploadId,
     Uint8List body,
   ) async {
+    final headers = <String, String>{};
+    request.headers.forEach((name, values) {
+      headers[name.toLowerCase()] = values.join(', ');
+    });
+    if (headers['if-none-match'] == '*' && objects.containsKey(key)) {
+      await _xml(
+        request,
+        HttpStatus.preconditionFailed,
+        '<Error><Code>PreconditionFailed</Code><Message>destination exists</Message></Error>',
+      );
+      return;
+    }
     final upload = _uploads.remove(uploadId);
     if (upload == null) {
       await _xml(

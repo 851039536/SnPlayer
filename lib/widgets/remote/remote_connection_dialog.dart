@@ -1,15 +1,16 @@
-// lib/widgets/remote/remote_connection_dialog.dart — S3 连接配置弹窗（测试连接/保存/明文与自签名风险提示）
+// lib/widgets/remote/remote_connection_dialog.dart — S3 连接配置弹窗（双端点/测试连接/保存与明文风险提示）
 
 import 'package:flutter/material.dart';
 
 import '../../models/s3_connection.dart';
+import '../../services/remote_endpoint_manager.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
 
 /// S3 连接配置对话框
 class RemoteConnectionDialog extends StatefulWidget {
   final S3Connection? initial;
-  final Future<void> Function(S3Connection connection) onTest;
+  final Future<S3ConnectionTestResult> Function(S3Connection connection) onTest;
 
   const RemoteConnectionDialog({
     super.key,
@@ -20,7 +21,8 @@ class RemoteConnectionDialog extends StatefulWidget {
   static Future<S3Connection?> show(
     BuildContext context, {
     S3Connection? initial,
-    required Future<void> Function(S3Connection connection) onTest,
+    required Future<S3ConnectionTestResult> Function(S3Connection connection)
+        onTest,
   }) {
     return showDialog<S3Connection>(
       context: context,
@@ -35,6 +37,7 @@ class RemoteConnectionDialog extends StatefulWidget {
 
 class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
   late final TextEditingController _endpoint;
+  late final TextEditingController _lanEndpoint;
   late final TextEditingController _bucket;
   late final TextEditingController _region;
   late final TextEditingController _prefix;
@@ -42,11 +45,12 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
   late final TextEditingController _secretKey;
   late bool _pathStyle;
   late bool _allowSelfSigned;
+  late bool _autoLan;
   bool _obscureSecret = true;
   bool _testing = false;
   String? _error;
-  String? _testMessage;
-  bool _testSucceeded = false;
+  String? _testError;
+  S3ConnectionTestResult? _testResult;
 
   @override
   void initState() {
@@ -58,6 +62,7 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
           pathStyle: true,
         );
     _endpoint = TextEditingController(text: i.endpoint);
+    _lanEndpoint = TextEditingController(text: i.lanEndpoint);
     _bucket = TextEditingController(text: i.bucket);
     _region = TextEditingController(text: i.region);
     _prefix = TextEditingController(text: i.prefix);
@@ -65,11 +70,13 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
     _secretKey = TextEditingController(text: i.secretKey);
     _pathStyle = i.pathStyle;
     _allowSelfSigned = i.allowSelfSigned;
+    _autoLan = i.autoLan;
   }
 
   @override
   void dispose() {
     _endpoint.dispose();
+    _lanEndpoint.dispose();
     _bucket.dispose();
     _region.dispose();
     _prefix.dispose();
@@ -81,6 +88,8 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
   S3Connection _buildConnection() {
     return S3Connection(
       endpoint: _endpoint.text.trim(),
+      lanEndpoint: _lanEndpoint.text.trim(),
+      autoLan: _autoLan,
       bucket: _bucket.text.trim(),
       region: _region.text.trim(),
       prefix: _prefix.text.trim(),
@@ -97,32 +106,31 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
     if (validation != null) {
       setState(() {
         _error = validation;
-        _testMessage = null;
+        _testResult = null;
+        _testError = null;
       });
       return;
     }
     setState(() {
       _testing = true;
       _error = null;
-      _testMessage = null;
-      _testSucceeded = false;
+      _testResult = null;
+      _testError = null;
     });
     try {
-      await widget.onTest(connection);
+      final result = await widget.onTest(connection);
       if (!mounted) {
         return;
       }
       setState(() {
-        _testSucceeded = true;
-        _testMessage = '连接成功';
+        _testResult = result;
       });
     } catch (e) {
       if (!mounted) {
         return;
       }
       setState(() {
-        _testSucceeded = false;
-        _testMessage = '测试失败：$e';
+        _testError = '测试失败：$e';
       });
     } finally {
       if (mounted) {
@@ -149,7 +157,8 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final usesPlainHttp = _buildConnection().usesPlainHttp;
+    final current = _buildConnection();
+    final usesPlainHttp = current.usesPlainHttp || current.lanUsesPlainHttp;
     return AlertDialog(
       title: const Text('S3 连接配置'),
       content: ConstrainedBox(
@@ -159,7 +168,26 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildField(_endpoint, '服务端点', hint: 'http(s)://主机:端口'),
+              _buildField(_endpoint, '默认 / 外网端点', hint: 'http(s)://主机:端口'),
+              _buildField(
+                _lanEndpoint,
+                '局域网端点（可选）',
+                hint: '如 http://192.168.1.10:9000',
+              ),
+              Text(
+                '填写同一台 NAS 的内网 S3 地址；留空则不自动切换。'
+                '仅填写可信地址，HTTP 会明文传输凭证与视频。',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: colorScheme.onSurfaceVariant),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('自动优先局域网'),
+                subtitle: const Text('局域网端点可用时自动直连，不可用时回退默认端点'),
+                value: _autoLan,
+                onChanged: (value) => setState(() => _autoLan = value),
+              ),
+              const SizedBox(height: AppSpacing.spacing2),
               _buildField(_bucket, '存储桶（Bucket）'),
               _buildField(_region, '区域（Region）', hint: '如 us-east-1'),
               _buildField(_prefix, '目录前缀', hint: '如 snplayer/'),
@@ -200,22 +228,33 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
                     borderRadius: BorderRadius.circular(AppRadius.md),
                   ),
                   child: Text(
-                    '当前端点使用明文 HTTP，Access Key 与视频数据将以明文传输，'
+                    '当前至少一个端点使用明文 HTTP，Access Key、视频数据将以明文传输，'
                     '仅建议在可信局域网使用。',
                     style: theme.textTheme.bodySmall
                         ?.copyWith(color: colorScheme.onErrorContainer),
                   ),
                 ),
               ],
-              if (_testMessage != null) ...[
+              if (_testResult != null) ...[
+                const SizedBox(height: AppSpacing.spacing3),
+                _buildTestLine(
+                  '外网端点',
+                  _testResult!.externalOk,
+                  _testResult!.externalError,
+                ),
+                if (_testResult!.lanConfigured)
+                  _buildTestLine(
+                    '局域网端点',
+                    _testResult!.lanOk,
+                    _testResult!.lanError,
+                  ),
+              ],
+              if (_testError != null) ...[
                 const SizedBox(height: AppSpacing.spacing2),
                 Text(
-                  _testMessage!,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: _testSucceeded
-                        ? colorScheme.primary
-                        : colorScheme.error,
-                  ),
+                  _testError!,
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: colorScheme.error),
                 ),
               ],
               if (_error != null) ...[
@@ -244,6 +283,19 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
           child: const Text('保存'),
         ),
       ],
+    );
+  }
+
+  Widget _buildTestLine(String label, bool ok, Object? error) {
+    final theme = Theme.of(context);
+    final color = ok ? theme.colorScheme.primary : theme.colorScheme.error;
+    final detail = ok ? '连接成功' : '连接失败：${error ?? '未知错误'}';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.spacing1),
+      child: Text(
+        '$label：$detail',
+        style: theme.textTheme.bodySmall?.copyWith(color: color),
+      ),
     );
   }
 

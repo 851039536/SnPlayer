@@ -2,7 +2,6 @@ package com.snplayer.sn_player.video
 
 import android.content.Context
 import android.media.MediaCodecInfo
-import android.media.MediaCodecList
 import android.net.Uri
 import android.os.Looper
 import androidx.media3.common.C
@@ -28,8 +27,8 @@ import java.io.File
 /**
  * 构建 Media3 Transformer 与 Composition（仅精确模式与压缩使用，始终为帧级精确重编码）：
  * - 默认输出 H264/AAC，压缩可选 H.265；帧级精确裁剪（startsAtKeyFrame=false），视频不 transmux
- * - 视频固定只用硬件编码器（[HardwareVideoEncoderSelector] 仅返回硬件编解码器），
- *   并关闭选型回退（setEnableFallback(false)）：硬件不可用/编码失败直接报 ENCODE_FAILED，
+ * - 视频固定只用硬件编码器（[HardwareVideoEncoderSelector] 从 Media3 默认选型结果中仅保留硬件实现），
+ *   保留 Media3 默认的能力筛选（分辨率/码率/码率模式）；没有可用硬件编码器或编码失败直接报 ENCODE_FAILED，
  *   不静默落到软件编码器
  * - 压缩可选 H.265、目标分辨率、Audio 直通与帧率上限（FrameDropEffect 只丢帧不补帧）
  * - 压缩请求 VBR
@@ -44,7 +43,6 @@ object VideoTransformComposer {
     ): Transformer {
         val encoderBuilder = DefaultEncoderFactory.Builder(context)
             .setVideoEncoderSelector(HardwareVideoEncoderSelector())
-            .setEnableFallback(false)
         val videoBitrate = request.videoBitrateBps
         val audioBitrate = request.audioBitrateBps
         if (videoBitrate != null) {
@@ -136,18 +134,8 @@ object VideoTransformComposer {
     /** 视频编码器只提供硬件实现；没有硬件编码器时由 Media3 直接报不支持。 */
     private class HardwareVideoEncoderSelector : EncoderSelector {
         override fun selectEncoderInfos(mimeType: String): ImmutableList<MediaCodecInfo> {
-            val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-            val hardware = ArrayList<MediaCodecInfo>()
-            for (info in codecs) {
-                if (!info.isEncoder || !isHardwareCodec(info)) {
-                    continue
-                }
-                if (info.supportedTypes.none { it.equals(mimeType, ignoreCase = true) }) {
-                    continue
-                }
-                hardware.add(info)
-            }
-            return ImmutableList.copyOf(hardware)
+            val ordered = EncoderSelector.DEFAULT.selectEncoderInfos(mimeType)
+            return ImmutableList.copyOf(ordered.filter { isHardwareCodec(it) })
         }
     }
 }
