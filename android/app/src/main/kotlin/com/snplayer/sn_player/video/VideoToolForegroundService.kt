@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -23,6 +24,7 @@ class VideoToolForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         acquireWakeLock()
     }
 
@@ -48,8 +50,21 @@ class VideoToolForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        if (instance === this) {
+            instance = null
+        }
         releaseWakeLock()
         super.onDestroy()
+    }
+
+    /** 通知权限刚授予后立即刷新通知，让常驻通知马上显示 */
+    fun refreshNotification() {
+        try {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager?.notify(NOTIFICATION_ID, buildNotification())
+        } catch (_: Exception) {
+            // 忽略通知刷新失败
+        }
     }
 
     private fun acquireWakeLock() {
@@ -100,9 +115,11 @@ class VideoToolForegroundService : Service() {
                 val channel = NotificationChannel(
                     CHANNEL_ID,
                     "视频处理任务",
-                    NotificationManager.IMPORTANCE_LOW
+                    NotificationManager.IMPORTANCE_DEFAULT
                 )
                 channel.setShowBadge(false)
+                channel.setSound(null, null)
+                channel.enableVibration(false)
                 manager.createNotificationChannel(channel)
             }
             Notification.Builder(this, CHANNEL_ID)
@@ -117,6 +134,7 @@ class VideoToolForegroundService : Service() {
             .setContentText("SnPlayer 正在处理视频，息屏不影响进度")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_PROGRESS)
         if (contentIntent != null) {
             builder.setContentIntent(contentIntent)
         }
@@ -124,8 +142,21 @@ class VideoToolForegroundService : Service() {
     }
 
     companion object {
-        private const val CHANNEL_ID = "video_tool_task"
+        private const val CHANNEL_ID = "video_tool_task_v2"
         private const val NOTIFICATION_ID = 4101
         private const val WAKE_LOCK_TAG = "SnPlayer:VideoToolTask"
+
+        @Volatile
+        private var instance: VideoToolForegroundService? = null
+
+        /** 任务运行中且通知权限刚授予时刷新常驻通知（未运行时无操作） */
+        fun refreshNotification(context: Context) {
+            val service = instance ?: return
+            try {
+                service.refreshNotification()
+            } catch (_: Exception) {
+                // 忽略刷新失败
+            }
+        }
     }
 }

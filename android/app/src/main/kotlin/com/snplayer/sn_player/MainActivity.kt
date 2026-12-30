@@ -1,5 +1,6 @@
 package com.snplayer.sn_player
 
+import android.Manifest
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Intent
@@ -32,6 +33,7 @@ import java.util.concurrent.RejectedExecutionException
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.snplayer.sn_player/file"
     private val REQUEST_OPEN_FOLDER = 1001
+    private val REQUEST_NOTIFICATION_PERMISSION = 1002
     private val mainHandler = Handler(Looper.getMainLooper())
     private val metadataExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private var pendingFolderResult: Result? = null
@@ -181,11 +183,46 @@ class MainActivity : FlutterActivity() {
                 } else {
                     startService(intent)
                 }
+                ensureNotificationPermission()
             } else {
                 stopService(intent)
             }
         } catch (_: Exception) {
             // 保活服务启动/停止失败不影响任务本身
+        }
+    }
+
+    /** Android 13+ 前台服务通知需要 POST_NOTIFICATIONS 权限，任务开始时前台请求一次 */
+    private fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                REQUEST_NOTIFICATION_PERMISSION
+            )
+        } catch (_: Exception) {
+            // 请求失败时任务仍继续，仅通知不可见
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_NOTIFICATION_PERMISSION &&
+            grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        ) {
+            VideoToolForegroundService.refreshNotification(this)
         }
     }
 
