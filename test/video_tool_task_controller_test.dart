@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sn_player/providers/video_tool_task_controller.dart';
 import 'package:sn_player/services/video_tool_pipeline.dart';
@@ -16,6 +17,29 @@ const _outcome = VideoToolOutcome(
 );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('任务开始/结束通知原生保活开关（息屏不休眠）', () async {
+    const channel = MethodChannel('com.snplayer.sn_player/file');
+    final calls = <bool>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'setVideoToolTaskActive') {
+        final args = call.arguments as Map;
+        calls.add(args['active'] as bool);
+      }
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+    final tasks = VideoToolTaskController();
+    await tasks.run('正在压缩视频', 'a.mp4', (controller) async => _outcome);
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, [true, false]);
+  });
+
   test('run 期间 active、进度可达、结束/异常后清空并可再次运行', () async {
     final tasks = VideoToolTaskController();
     var notifications = 0;

@@ -59,6 +59,8 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
     _listenable = Listenable.merge([_preview, _workflow]);
     final initial = widget.initialVideo;
     if (initial != null) {
+      // 从视频卡片进入时自动把当前视频关联进压缩队列，切到压缩页签即可直接开始
+      _workflow.addCompressVideos([initial]);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _openSource(context, initial);

@@ -410,6 +410,40 @@ void main() {
     expect(session.controller, isNull);
   });
 
+  testWidgets('视频工具页：携带初始视频进入时自动关联到压缩队列', (tester) async {
+    final c1 = FakeVideoPlayerController(duration: const Duration(seconds: 10));
+    final preview = _buildPreview(controllers: [c1], proxies: [_FakeProxy()]);
+    addTearDown(() {
+      try {
+        preview.dispose();
+      } catch (_) {}
+    });
+    final video = _video('v1');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: VideoToolsScreen(
+          initialVideo: video,
+          previewController: preview,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    await _pumpUntil(
+      tester,
+      () => preview.hasSource && !preview.loading,
+      reason: '初始预览就绪',
+    );
+    await tester.pump();
+    await tester.tap(find.text('压缩'));
+    await tester.pump();
+    expect(find.text(video.displayName), findsWidgets);
+    expect(find.text('开始压缩'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
   testWidgets('视频工具页：加载/切换中忽略方向键快捷键，就绪后恢复', (tester) async {
     final c1 = FakeVideoPlayerController(duration: const Duration(seconds: 10));
     final c2 = FakeVideoPlayerController(duration: const Duration(seconds: 10));

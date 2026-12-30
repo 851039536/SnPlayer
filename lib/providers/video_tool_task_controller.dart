@@ -1,7 +1,10 @@
 // lib/providers/video_tool_task_controller.dart — 视频工具后台任务状态（非模态进度/取消；单任务串行）
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
+import '../services/file_intent_gateway.dart';
 import '../services/video_tool_pipeline.dart';
 import '../utils/video_tool_errors.dart';
 import 'video_tool_progress_controller.dart';
@@ -36,6 +39,8 @@ class VideoToolTaskController extends ChangeNotifier {
     _current = controller;
     controller.addListener(_forwardProgress);
     notifyListeners();
+    // 息屏/切后台保活：原生前台服务持有 CPU 唤醒锁，覆盖解密、转换与重加密全过程
+    unawaited(FileIntentGateway.setVideoToolTaskActive(true));
     try {
       return await action(controller);
     } finally {
@@ -43,6 +48,7 @@ class VideoToolTaskController extends ChangeNotifier {
       _current = null;
       notifyListeners();
       controller.dispose();
+      unawaited(FileIntentGateway.setVideoToolTaskActive(false));
     }
   }
 

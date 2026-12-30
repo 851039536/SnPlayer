@@ -17,6 +17,7 @@ import com.snplayer.sn_player.video.VideoMetadataException
 import com.snplayer.sn_player.video.VideoMetadataExtractor
 import com.snplayer.sn_player.video.VideoToolProbe
 import com.snplayer.sn_player.video.VideoTrackFormatExtractor
+import com.snplayer.sn_player.video.VideoToolForegroundService
 import com.snplayer.sn_player.video.VideoTransformController
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -141,6 +142,10 @@ class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 handleVideoToolProbe(path, result)
+            } else if (call.method == "setVideoToolTaskActive") {
+                val active = call.argument<Boolean>("active") == true
+                setVideoToolTaskActive(active)
+                result.success(null)
             } else if (call.method == "snapVideoKeyFrames") {
                 val path = call.argument<String>("path")
                 val timesMs = call.argument<List<Number>>("timesMs")
@@ -162,7 +167,34 @@ class MainActivity : FlutterActivity() {
         videoTransformController = null
         cryptoController?.release()
         cryptoController = null
+        stopVideoToolKeepAlive()
         super.onDestroy()
+    }
+
+    /** 视频工具任务保活：任务执行期间启动前台服务并持有 CPU 唤醒锁，结束时停止 */
+    private fun setVideoToolTaskActive(active: Boolean) {
+        try {
+            val intent = Intent(this, VideoToolForegroundService::class.java)
+            if (active) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(intent)
+                } else {
+                    startService(intent)
+                }
+            } else {
+                stopService(intent)
+            }
+        } catch (_: Exception) {
+            // 保活服务启动/停止失败不影响任务本身
+        }
+    }
+
+    private fun stopVideoToolKeepAlive() {
+        try {
+            stopService(Intent(this, VideoToolForegroundService::class.java))
+        } catch (_: Exception) {
+            // 忽略清理异常
+        }
     }
 
     override fun onPictureInPictureModeChanged(

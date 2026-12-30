@@ -1,0 +1,129 @@
+package com.snplayer.sn_player.video
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+
+/**
+ * 视频工具任务保活前台服务：
+ * - 任务执行期间（解密源、原生转换/流拷贝、重加密提交）持有 CPU 部分唤醒锁，
+ *   息屏或切后台时 CPU 不休眠，处理不暂停；
+ * - 前台服务提升进程优先级，降低息屏后长任务被系统冻结或回收的概率；
+ * - 任务结束（成功/失败/取消）由 Dart 侧关闭，Activity 销毁时也会停掉。
+ */
+class VideoToolForegroundService : Service() {
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        acquireWakeLock()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val notification = buildNotification()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (_: Exception) {
+            // 前台服务启动失败不阻断任务，仍由唤醒锁尽力保活
+        }
+        acquireWakeLock()
+        return START_NOT_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        releaseWakeLock()
+        super.onDestroy()
+    }
+
+    private fun acquireWakeLock() {
+        val existing = wakeLock
+        if (existing != null && existing.isHeld) {
+            return
+        }
+        try {
+            val powerManager = getSystemService(PowerManager::class.java) ?: return
+            val lock = powerManager.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                WAKE_LOCK_TAG
+            )
+            lock.setReferenceCounted(false)
+            lock.acquire()
+            wakeLock = lock
+        } catch (_: Exception) {
+            // 拿不到唤醒锁时仅失去息屏保活，不影响任务执行
+        }
+    }
+
+    private fun releaseWakeLock() {
+        val lock = wakeLock ?: return
+        wakeLock = null
+        try {
+            if (lock.isHeld) {
+                lock.release()
+            }
+        } catch (_: Exception) {
+            // 忽略释放异常
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun buildNotification(): Notification {
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        val contentIntent = launchIntent?.let {
+            PendingIntent.getActivity(
+                this,
+                0,
+                it,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java)
+            if (manager != null && manager.getNotificationChannel(CHANNEL_ID) == null) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "视频处理任务",
+                    NotificationManager.IMPORTANCE_LOW
+                )
+                channel.setShowBadge(false)
+                manager.createNotificationChannel(channel)
+            }
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            Notification.Builder(this)
+        }
+        builder
+            .setSmallIcon(applicationInfo.icon)
+            .setContentTitle("视频处理中")
+            .setContentText("SnPlayer 正在处理视频，息屏不影响进度")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+        if (contentIntent != null) {
+            builder.setContentIntent(contentIntent)
+        }
+        return builder.build()
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "video_tool_task"
+        private const val NOTIFICATION_ID = 4101
+        private const val WAKE_LOCK_TAG = "SnPlayer:VideoToolTask"
+    }
+}

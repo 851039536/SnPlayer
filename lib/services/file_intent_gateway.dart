@@ -271,6 +271,22 @@ class FileIntentGateway {
   static Future<void> enterPip({required int width, required int height}) =>
       _invoke('enterPip', {'width': width, 'height': height});
 
+  /// 视频工具任务保活开关：任务执行期间由原生前台服务持有 CPU 唤醒锁，
+  /// 避免息屏/切后台后被系统冻结或回收；失败静默（不阻断任务本身）。
+  static Future<void> setVideoToolTaskActive(bool active) async {
+    try {
+      await _channel.invokeMethod<void>(
+        'setVideoToolTaskActive',
+        {'active': active},
+      );
+    } on PlatformException catch (e) {
+      debugPrint('[SnPlayer] FileIntentGateway.setVideoToolTaskActive: '
+          'code=${e.code}, msg=${e.message}');
+    } on MissingPluginException {
+      // 测试/非 Android 平台无原生实现，忽略
+    }
+  }
+
   /// 原地覆写已有的字节范围，不截断、不追加；Android 上通过原生
   /// RandomAccessFile 避免 Dart append 模式在 POSIX 的 O_APPEND 语义。
   static Future<void> writeFileRange(
