@@ -15,7 +15,7 @@ import 'pixel_mural_foreground.dart';
 class PixelMuralPainter extends CustomPainter {
   PixelMuralPainter({required this.progress});
 
-  /// 已点亮的萤火数量（0~2）；第三击会直接解锁，因此不会显示为 3。
+  /// 画圈过程中已点亮的萤火数量（0~2）；完成画圈后页面直接切换。
   final int progress;
 
   @override

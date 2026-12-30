@@ -28,7 +28,7 @@ void main() {
     expect(app.title, 'SnPlayer');
     expect(app.debugShowCheckedModeBanner, isFalse);
 
-    // 首页被锁屏门禁包住，初始只显示像素壁画，不提前构建视频列表。
+    // 首页被锁屏门禁包住，初始只显示假日记本，不提前构建视频列表。
     expect(find.byType(HomeLockGate), findsOneWidget);
     expect(find.byType(HomeLockOverlay), findsOneWidget);
     expect(find.text('轻触画面三次'), findsNothing);

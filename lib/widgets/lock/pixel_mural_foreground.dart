@@ -1,11 +1,11 @@
-// lib/widgets/lock/pixel_mural_foreground.dart — 壁画前景：木屋、松林、岸线与三击萤火进度
+// lib/widgets/lock/pixel_mural_foreground.dart — 壁画前景：木屋、松林、岸线与画圈萤火进度
 
 import 'package:flutter/material.dart';
 
 import '../../theme/pixel_lock_palette.dart';
 import 'pixel_mural_primitives.dart';
 
-/// 绘制壁画前景（木屋、松林、岸线与萤火）。
+/// 绘制壁画前景（木屋、松林、岸线与画圈进度萤火）。
 void paintMuralForeground(Canvas canvas, {required int progress}) {
   _paintCabin(canvas);
   _paintTrees(canvas);

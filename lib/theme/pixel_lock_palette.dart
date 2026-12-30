@@ -1,8 +1,8 @@
-// lib/theme/pixel_lock_palette.dart — 首页像素锁屏的专用色板、像素网格与时钟尺寸
+// lib/theme/pixel_lock_palette.dart — 首页像素壁画的专用色板与像素网格
 
 import 'package:flutter/material.dart';
 
-/// 像素锁屏专用视觉 Token。
+/// 像素壁画专用视觉 Token。
 ///
 /// 锁屏是独立于 GitHub Primer 首页与 GitHub Dark 播放器的第三套画面，
 /// 因此颜色集中在这里，避免把夜景色值散落到绘制代码中。
@@ -46,27 +46,8 @@ class PixelLockPalette {
   static const Color lakeMoon = Color(0xFFD8C37E);
   static const Color lakeStar = Color(0xFF8798BD);
 
-  // ── 三击进度萤火 ──
+  // ── 画圈进度萤火 ──
   static const Color firefly = Color(0xFFFFD166);
   static const Color fireflyGlow = Color(0xFFFFE8A3);
   static const Color fireflyDim = Color(0xFF4E4630);
-
-  // ── 时间与提示文字 ──
-  static const Color clockText = Color(0xFFFFF5D6);
-  static const Color clockMuted = Color(0xFFE0E5F2);
-  static const Color clockHint = Color(0xFFB8C2DB);
-  static const Color clockShadow = Color(0xFF040812);
-
-  // ── 底部渐暗遮罩（保证时间可读，同时不遮住上半幅壁画） ──
-  static const Color scrimClear = Color(0x00070B1C);
-  static const Color scrimDeep = Color(0xE6070B1C);
-
-  // ── 锁层布局 ──
-  static const double contentMaxWidth = 320;
-  static const double clockWidth = 280;
-  static const double clockCompactWidth = 232;
-  static const double clockHeight = 72;
-  static const double clockCompactHeight = 58;
-  static const double bottomPadding = 28;
-  static const double compactBottomPadding = 16;
 }

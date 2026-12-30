@@ -9,7 +9,7 @@ import '../widgets/lock/home_lock_overlay.dart';
 
 /// 首页入口的隐私遮罩。
 ///
-/// 冷启动时先显示像素壁画与时间，首次解锁前不构建 [child]，从而避免
+/// 冷启动时先显示假日记本页面与时间，首次解锁前不构建 [child]，从而避免
 /// 首页初始化、权限提示和扫描任务提前发生。首次解锁后保留 [child] 的
 /// State；应用退到后台再回来时重新上锁，但不销毁首页状态。
 class HomeLockGate extends StatefulWidget {
@@ -126,7 +126,6 @@ class _HomeLockGateState extends State<HomeLockGate>
           Positioned.fill(
             child: HomeLockOverlay(
               now: _now,
-              readNow: _readNow,
               onUnlocked: _unlock,
             ),
           ),

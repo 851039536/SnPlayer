@@ -1,15 +1,18 @@
-// test/home_lock_gate_test.dart — 首页锁屏门禁测试（冷启动门禁、三击解锁、退后台重锁、时钟与布局）
+// test/home_lock_gate_test.dart — 首页锁屏门禁测试（冷启动门禁、画圈解锁、退后台重锁、时钟与布局）
+
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sn_player/screens/home_lock_gate.dart';
+import 'package:sn_player/utils/diary_entry.dart';
+import 'package:sn_player/widgets/lock/diary_lock_page.dart';
 import 'package:sn_player/widgets/lock/home_lock_overlay.dart';
-import 'package:sn_player/widgets/lock/pixel_clock.dart';
 import 'package:sn_player/widgets/lock/pixel_mural.dart';
 
 void main() {
-  testWidgets('首次进入只显示壁画与时间，不构建首页', (tester) async {
-    var now = DateTime(2026, 12, 30, 15, 20);
+  testWidgets('首次进入只显示日记页，不构建首页', (tester) async {
+    final now = DateTime(2026, 12, 30, 15, 20);
     var initCount = 0;
     await _pumpGate(
       tester,
@@ -21,9 +24,18 @@ void main() {
     );
 
     expect(find.byType(HomeLockOverlay), findsOneWidget);
+    expect(find.byType(DiaryLockPage), findsOneWidget);
     expect(find.byType(PixelMural), findsOneWidget);
-    expect(find.byType(PixelClock), findsOneWidget);
-    expect(tester.widget<PixelClock>(find.byType(PixelClock)).now, now);
+    final entryText =
+        tester.widget<Text>(find.byKey(const Key('diary-entry-text'))).data;
+    expect(
+      DiaryEntryBank.entries.any((entry) => entry.text == entryText),
+      isTrue,
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const Key('diary-time'))).data,
+      '15:20',
+    );
     expect(find.text('轻触画面三次'), findsNothing);
     expect(find.text('HOME'), findsNothing);
     expect(initCount, 0);
@@ -31,68 +43,102 @@ void main() {
     await _disposeTree(tester);
   });
 
-  testWidgets('800ms 内连续三击解锁并显示首页', (tester) async {
-    var now = DateTime(2026, 12, 30, 15, 20);
-    var initCount = 0;
-    var disposeCount = 0;
+  for (final entry in <String, bool>{'顺时针': true, '逆时针': false}.entries) {
+    testWidgets('${entry.key}画一圈即可解锁并显示首页', (tester) async {
+      final now = DateTime(2026, 12, 30, 15, 20);
+      var initCount = 0;
+      var disposeCount = 0;
+      await _pumpGate(
+        tester,
+        readNow: () => now,
+        child: _Probe(
+          onInit: () => initCount++,
+          onDispose: () => disposeCount++,
+        ),
+      );
+
+      await _drawCircle(tester, clockwise: entry.value);
+      expect(find.byType(HomeLockOverlay), findsNothing);
+      expect(find.text('HOME'), findsOneWidget);
+      expect(initCount, 1);
+
+      await _disposeTree(tester);
+      expect(disposeCount, 1);
+    });
+  }
+
+  testWidgets('画圈过程中点亮萤火，未完成就松手会复位', (tester) async {
+    final now = DateTime(2026, 12, 30, 15, 20);
     await _pumpGate(
       tester,
       readNow: () => now,
-      child: _Probe(
-        onInit: () => initCount++,
-        onDispose: () => disposeCount++,
-      ),
+      child: const _Probe(onInit: _noop, onDispose: _noop),
     );
 
-    now = now.add(const Duration(milliseconds: 300));
-    await _tapLock(tester);
-    expect(find.byType(HomeLockOverlay), findsOneWidget);
-    expect(tester.widget<PixelMural>(find.byType(PixelMural)).progress, 1);
-
-    now = now.add(const Duration(milliseconds: 300));
-    await _tapLock(tester);
-    expect(find.byType(HomeLockOverlay), findsOneWidget);
-    expect(tester.widget<PixelMural>(find.byType(PixelMural)).progress, 2);
-
-    now = now.add(const Duration(milliseconds: 300));
-    await _tapLock(tester);
-    expect(find.byType(HomeLockOverlay), findsNothing);
-    expect(find.text('HOME'), findsOneWidget);
-    expect(initCount, 1);
-
-    await _disposeTree(tester);
-    expect(disposeCount, 1);
-  });
-
-  testWidgets('相邻点击超过 800ms 会重新计数，不会误解锁', (tester) async {
-    var now = DateTime(2026, 12, 30, 15, 20);
-    var initCount = 0;
-    await _pumpGate(
-      tester,
-      readNow: () => now,
-      child: _Probe(
-        onInit: () => initCount++,
-        onDispose: () {},
-      ),
-    );
-
-    for (var i = 0; i < 3; i++) {
-      now = now.add(const Duration(milliseconds: 900));
-      await _tapLock(tester);
-      expect(find.byType(HomeLockOverlay), findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 900));
-      expect(tester.widget<PixelMural>(find.byType(PixelMural)).progress, 0);
+    const center = Offset(400, 300);
+    const radius = 90.0;
+    const turns = 0.65;
+    const steps = 32;
+    final gesture = await tester.startGesture(center + const Offset(radius, 0));
+    for (var i = 1; i <= steps; i++) {
+      final angle = turns * 2 * math.pi * i / steps;
+      await gesture.moveTo(
+        center + Offset(math.cos(angle) * radius, math.sin(angle) * radius),
+      );
     }
+    await tester.pump();
+    expect(find.byType(HomeLockOverlay), findsOneWidget);
+    expect(
+      tester.widget<PixelMural>(find.byType(PixelMural)).progress,
+      greaterThan(0),
+    );
 
+    await gesture.up();
+    await tester.pump();
     expect(find.byType(HomeLockOverlay), findsOneWidget);
     expect(find.text('HOME'), findsNothing);
-    expect(initCount, 0);
+    expect(tester.widget<PixelMural>(find.byType(PixelMural)).progress, 0);
+
+    await _disposeTree(tester);
+  });
+
+  testWidgets('半圈不会解锁', (tester) async {
+    final now = DateTime(2026, 12, 30, 15, 20);
+    await _pumpGate(
+      tester,
+      readNow: () => now,
+      child: const _Probe(onInit: _noop, onDispose: _noop),
+    );
+
+    await _drawCircle(tester, turns: 0.5);
+    expect(find.byType(HomeLockOverlay), findsOneWidget);
+    expect(find.text('HOME'), findsNothing);
+
+    await _disposeTree(tester);
+  });
+
+  testWidgets('横滑和竖滑都不会解锁', (tester) async {
+    final now = DateTime(2026, 12, 30, 15, 20);
+    await _pumpGate(
+      tester,
+      readNow: () => now,
+      child: const _Probe(onInit: _noop, onDispose: _noop),
+    );
+
+    await tester.drag(find.byType(HomeLockOverlay), const Offset(240, 0));
+    await tester.pump();
+    expect(find.byType(HomeLockOverlay), findsOneWidget);
+
+    await tester.drag(find.byType(HomeLockOverlay), const Offset(0, 240));
+    await tester.pump();
+    expect(find.byType(HomeLockOverlay), findsOneWidget);
+    expect(find.text('HOME'), findsNothing);
 
     await _disposeTree(tester);
   });
 
   testWidgets('退后台再回来重新上锁，并保留首页 State', (tester) async {
-    var now = DateTime(2026, 12, 30, 15, 20);
+    final now = DateTime(2026, 12, 30, 15, 20);
     var initCount = 0;
     var disposeCount = 0;
     addTearDown(
@@ -108,8 +154,7 @@ void main() {
       ),
     );
 
-    await _unlock(
-        tester, () => now = now.add(const Duration(milliseconds: 300)));
+    await _drawCircle(tester);
     expect(find.text('HOME'), findsOneWidget);
     await tester.tap(find.text('increment'));
     await tester.pump();
@@ -127,8 +172,7 @@ void main() {
     await tester.pump();
     expect(find.byType(HomeLockOverlay), findsOneWidget);
 
-    await _unlock(
-        tester, () => now = now.add(const Duration(milliseconds: 300)));
+    await _drawCircle(tester);
     expect(find.text('HOME'), findsOneWidget);
     expect(find.text('count=1'), findsOneWidget);
     expect(initCount, 1);
@@ -149,11 +193,23 @@ void main() {
       readNow: () => now,
       child: const _Probe(onInit: _noop, onDispose: _noop),
     );
-    expect(tester.widget<PixelClock>(find.byType(PixelClock)).now, now);
+    final entryBefore =
+        tester.widget<Text>(find.byKey(const Key('diary-entry-text'))).data;
+    expect(
+      tester.widget<Text>(find.byKey(const Key('diary-time'))).data,
+      '23:59',
+    );
 
     now = DateTime(2026, 12, 31, 0, 0);
     await tester.pump(const Duration(seconds: 2));
-    expect(tester.widget<PixelClock>(find.byType(PixelClock)).now, now);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('diary-time'))).data,
+      '00:00',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const Key('diary-entry-text'))).data,
+      entryBefore,
+    );
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     await tester.pump();
@@ -161,7 +217,10 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     expect(find.byType(HomeLockOverlay), findsOneWidget);
-    expect(tester.widget<PixelClock>(find.byType(PixelClock)).now, now);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('diary-time'))).data,
+      '00:05',
+    );
 
     await _disposeTree(tester);
   });
@@ -171,7 +230,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    var now = DateTime(2026, 12, 30, 15, 20);
+    final now = DateTime(2026, 12, 30, 15, 20);
 
     await _pumpGate(
       tester,
@@ -189,7 +248,7 @@ void main() {
 
   testWidgets('锁屏提供可读的时间与锁定语义', (tester) async {
     final semantics = tester.ensureSemantics();
-    var now = DateTime(2026, 12, 30, 15, 20);
+    final now = DateTime(2026, 12, 30, 15, 20);
 
     await _pumpGate(
       tester,
@@ -219,16 +278,24 @@ Future<void> _pumpGate(
   await tester.pump();
 }
 
-Future<void> _tapLock(WidgetTester tester) async {
-  await tester.tapAt(tester.getCenter(find.byType(HomeLockOverlay)));
-  await tester.pump();
-}
-
-Future<void> _unlock(WidgetTester tester, void Function() advanceNow) async {
-  for (var i = 0; i < 3; i++) {
-    advanceNow();
-    await _tapLock(tester);
+Future<void> _drawCircle(
+  WidgetTester tester, {
+  bool clockwise = true,
+  double turns = 1.0,
+}) async {
+  const center = Offset(400, 300);
+  const radius = 90.0;
+  const steps = 48;
+  final direction = clockwise ? 1.0 : -1.0;
+  final gesture = await tester.startGesture(center + const Offset(radius, 0));
+  for (var i = 1; i <= steps; i++) {
+    final angle = direction * turns * 2 * math.pi * i / steps;
+    await gesture.moveTo(
+      center + Offset(math.cos(angle) * radius, math.sin(angle) * radius),
+    );
   }
+  await gesture.up();
+  await tester.pump();
 }
 
 Future<void> _disposeTree(WidgetTester tester) async {
