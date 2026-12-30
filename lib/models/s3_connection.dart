@@ -3,8 +3,9 @@
 /// S3 兼容服务连接配置
 ///
 /// 端点可带 http/https 与端口；[prefix] 是本应用在桶内的根目录前缀，
-/// 浏览子目录时始终以此为边界。[secretKey] 只应在保存连接时进入安全存储，
-/// [toJson] 默认不包含凭证。
+/// 浏览子目录时始终以此为边界。[toJson] 默认不包含凭证；默认连接存储会把
+/// 含凭证的整份 JSON 写入共享目录 `Download/MewTool/s3_connection.json`
+/// 以便卸载重装后恢复（请勿公开分享该文件）。
 class S3Connection {
   final String endpoint;
   final String bucket;

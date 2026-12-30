@@ -29,6 +29,8 @@ class VideoToolTaskController extends ChangeNotifier {
   VideoToolProgressController? _current;
   Timer? _keepAliveStopTimer;
   bool _keepAliveActive = false;
+  String? _lastNotificationText;
+  int? _lastNotificationPercent;
 
   /// 当前任务进度（null 表示空闲）
   VideoToolProgressController? get current => _current;
@@ -55,6 +57,9 @@ class VideoToolTaskController extends ChangeNotifier {
     notifyListeners();
     // 息屏/切后台保活：原生前台服务持有 CPU 唤醒锁，覆盖解密、转换与重加密全过程
     _acquireKeepAlive();
+    _lastNotificationText = null;
+    _lastNotificationPercent = null;
+    _pushNotification();
     try {
       return await action(controller);
     } finally {
@@ -108,5 +113,30 @@ class VideoToolTaskController extends ChangeNotifier {
 
   void _forwardProgress() {
     notifyListeners();
+    _pushNotification();
+  }
+
+  /// 把当前阶段/文件名/百分比同步到原生常驻通知（阶段或整数百分比变化才下发）
+  void _pushNotification() {
+    final progress = _current;
+    if (!_keepAliveActive || progress == null) {
+      return;
+    }
+    final text = progress.fileName.isEmpty
+        ? progress.stageLabel
+        : '${progress.stageLabel} · ${progress.fileName}';
+    final value = progress.progress;
+    final percent =
+        value == null ? null : (value * 100).round().clamp(0, 100);
+    if (text == _lastNotificationText &&
+        percent == _lastNotificationPercent) {
+      return;
+    }
+    _lastNotificationText = text;
+    _lastNotificationPercent = percent;
+    unawaited(FileIntentGateway.updateVideoToolTaskNotification(
+      text: text,
+      progressPercent: percent,
+    ));
   }
 }

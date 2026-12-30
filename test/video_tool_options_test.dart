@@ -10,6 +10,7 @@ void main() {
     expect(options.resolution, CompressResolution.p720);
     expect(options.videoBitrateKbps, 500);
     expect(options.audioBitrateKbps, 32);
+    expect(options.codec, CompressCodec.h264);
     expect(options.validate(), isNull);
     expect(CompressResolution.p720.recommendedVideoBitrateKbps, 500);
     expect(CompressResolution.p480.recommendedVideoBitrateKbps, 350);
@@ -41,6 +42,10 @@ void main() {
     expect(VideoToolsConfig.audioBitrateOptions.first, 32);
     final copied = options.copyWith(resolution: CompressResolution.p480);
     expect(copied.resolution, CompressResolution.p480);
+    final hevc = options.copyWith(codec: CompressCodec.hevc);
+    expect(hevc.codec, CompressCodec.hevc);
+    expect(hevc.codec.label, 'H.265 高压缩率');
+    expect(hevc.codec.wireName, 'hevc');
   });
 
   test('裁剪/合并模式：标签与默认模式由配置派生', () {

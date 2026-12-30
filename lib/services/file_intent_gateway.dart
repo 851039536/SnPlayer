@@ -108,6 +108,26 @@ class FileIntentGateway {
     }
   }
 
+  /// 读取压缩编码设备能力（失败/通道缺失返回 null，由调用方按不支持处理）
+  static Future<Map<String, dynamic>?> getVideoCompressionCapabilities() async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'getVideoCompressionCapabilities',
+      );
+      if (raw is! Map) {
+        return null;
+      }
+      return raw.map((k, v) => MapEntry(k.toString(), v));
+    } on PlatformException catch (e) {
+      debugPrint(
+          '[SnPlayer] FileIntentGateway.getVideoCompressionCapabilities: '
+          'code=${e.code}, msg=${e.message}');
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   /// 关键帧吸附探测：返回与 [timesMs] 等长的「不晚于该点的最近关键帧」时间（毫秒），
   /// 单个点探测失败为 -1；整体失败/通道异常返回 null（调用方跳过 UI 吸附）
   static Future<List<int>?> snapVideoKeyFrames(
@@ -281,6 +301,25 @@ class FileIntentGateway {
       );
     } on PlatformException catch (e) {
       debugPrint('[SnPlayer] FileIntentGateway.setVideoToolTaskActive: '
+          'code=${e.code}, msg=${e.message}');
+    } on MissingPluginException {
+      // 测试/非 Android 平台无原生实现，忽略
+    }
+  }
+
+  /// 更新视频工具前台任务通知的阶段文案与进度（[progressPercent] 为 null 表示不定进度）
+  static Future<void> updateVideoToolTaskNotification({
+    required String text,
+    int? progressPercent,
+  }) async {
+    try {
+      await _channel.invokeMethod<void>(
+        'updateVideoToolTaskNotification',
+        {'text': text, 'progressPercent': progressPercent},
+      );
+    } on PlatformException catch (e) {
+      debugPrint(
+          '[SnPlayer] FileIntentGateway.updateVideoToolTaskNotification: '
           'code=${e.code}, msg=${e.message}');
     } on MissingPluginException {
       // 测试/非 Android 平台无原生实现，忽略

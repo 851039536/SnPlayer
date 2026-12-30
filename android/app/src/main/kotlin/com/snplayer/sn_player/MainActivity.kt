@@ -16,6 +16,7 @@ import android.util.Rational
 import com.snplayer.sn_player.crypto.NativeCryptoController
 import com.snplayer.sn_player.video.VideoMetadataException
 import com.snplayer.sn_player.video.VideoMetadataExtractor
+import com.snplayer.sn_player.video.VideoEncoderCapabilityProbe
 import com.snplayer.sn_player.video.VideoToolProbe
 import com.snplayer.sn_player.video.VideoTrackFormatExtractor
 import com.snplayer.sn_player.video.VideoToolForegroundService
@@ -144,9 +145,16 @@ class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 handleVideoToolProbe(path, result)
+            } else if (call.method == "getVideoCompressionCapabilities") {
+                handleVideoCompressionCapabilities(result)
             } else if (call.method == "setVideoToolTaskActive") {
                 val active = call.argument<Boolean>("active") == true
                 setVideoToolTaskActive(active)
+                result.success(null)
+            } else if (call.method == "updateVideoToolTaskNotification") {
+                val text = call.argument<String>("text")
+                val progressPercent = call.argument<Number>("progressPercent")?.toInt()
+                VideoToolForegroundService.updateTaskNotification(text, progressPercent)
                 result.success(null)
             } else if (call.method == "snapVideoKeyFrames") {
                 val path = call.argument<String>("path")
@@ -395,6 +403,19 @@ class MainActivity : FlutterActivity() {
     private fun handleVideoToolProbe(path: String, result: Result) {
         dispatchMetadataTask("PROBE_FAILED", result) {
             VideoToolProbe.probe(path)
+        }
+    }
+
+    /**
+     * getVideoCompressionCapabilities：在元信息 executor 探测 HEVC 硬件编解码能力，
+     * 避免编解码器枚举阻塞主线程；查询异常时以不支持处理，H.264 路径不受影响。
+     */
+    private fun handleVideoCompressionCapabilities(result: Result) {
+        dispatchMetadataTask("CAPABILITY_FAILED", result) {
+            mapOf(
+                "hevcHardwareSupported" to
+                    VideoEncoderCapabilityProbe.supportsHardwareHevc()
+            )
         }
     }
 

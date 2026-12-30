@@ -9,7 +9,6 @@ import '../models/video_item.dart';
 import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
 import '../services/file_intent_gateway.dart';
-import '../theme/app_colors.dart';
 import '../utils/file_utils.dart';
 import '../widgets/action_sheet.dart';
 import '../widgets/app_snack_bar.dart';
@@ -33,71 +32,66 @@ class VideoActionsHandler {
     ActionSheet.show(
       context,
       title: video.displayName,
+      layout: ActionSheetLayout.grid,
       items: _buildActionItems(context, video, videoProvider),
     );
   }
 
-  /// 构建动作面板条目
+  /// 构建动作面板条目（图标统一主色，仅删除使用危险色；文案精简为 2~4 字）
   List<ActionSheetItem> _buildActionItems(
     BuildContext context,
     VideoItem video,
     VideoListProvider videoProvider,
   ) {
-    final colorScheme = Theme.of(context).colorScheme;
-
     return [
       // 播放
       ActionSheetItem(
         icon: Icons.play_arrow_rounded,
         label: '播放',
-        color: colorScheme.primary,
         onTap: () => _playVideo(context, video, videoProvider),
       ),
       // 解密导出
       ActionSheetItem(
         icon: Icons.file_download_rounded,
-        label: '解密导出',
-        color: AppColors.successOf(context),
+        label: '导出',
         onTap: () => _decryptVideo(context, video, videoProvider),
       ),
       // 视频工具（分割合并 / 压缩）
       ActionSheetItem(
         icon: Icons.video_settings_rounded,
         label: '视频工具',
-        color: AppColors.brandOf(context),
         onTap: () =>
             VideoToolLauncher.open(context, video, videoProvider),
-      ),
-      // 重命名
-      ActionSheetItem(
-        icon: Icons.edit_rounded,
-        label: '重命名',
-        onTap: () => _renameVideo(context, video, videoProvider),
-      ),
-      // 移动到文件夹
-      ActionSheetItem(
-        icon: Icons.folder_rounded,
-        label: '移动到文件夹',
-        onTap: () => _moveVideo(context, video, videoProvider),
       ),
       // 详细信息
       ActionSheetItem(
         icon: Icons.info_outline_rounded,
-        label: '详细信息',
-        color: AppColors.brand,
+        label: '详情',
         onTap: () => VideoDetailSheet.show(context, video),
+      ),
+      // 重命名
+      ActionSheetItem(
+        icon: Icons.edit_rounded,
+        label: '改名',
+        onTap: () => _renameVideo(context, video, videoProvider),
+      ),
+      // 移动到文件夹
+      ActionSheetItem(
+        icon: Icons.drive_file_move_outline,
+        label: '移动',
+        onTap: () => _moveVideo(context, video, videoProvider),
       ),
       // 打开存储路径
       ActionSheetItem(
         icon: Icons.folder_open_rounded,
-        label: '打开存储路径',
+        label: '打开目录',
         onTap: () => _openStoragePath(context, video),
       ),
       // 删除
       ActionSheetItem(
         icon: Icons.delete_outline_rounded,
         label: '删除',
-        color: colorScheme.error,
+        destructive: true,
         onTap: () => _deleteVideo(context, video, videoProvider),
       ),
     ];

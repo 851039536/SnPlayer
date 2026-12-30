@@ -315,6 +315,61 @@ void main() {
       expect(await store.load(), isNull);
       expect(secrets.values, isEmpty);
     });
+
+    test('共享目录整份 JSON 持久化：凭证随配置写入，重建实例可恢复（重装场景）', () async {
+      final sharedDir = await Directory.systemTemp.createTemp('s3_shared_test_');
+      addTearDown(() async {
+        try {
+          await sharedDir.delete(recursive: true);
+        } catch (_) {
+          // 忽略
+        }
+      });
+      JsonMapStore<S3Connection> newSharedStore() {
+        return JsonMapStore<S3Connection>(
+          fileName: 's3_connection.json',
+          tryParse: (raw) => raw is Map
+              ? S3Connection.fromJson(Map<String, dynamic>.from(raw))
+              : null,
+          serialize: (value) => value.toJson(includeSecrets: true),
+          logTag: 'TestSharedS3Store',
+          directoryProvider: () => sharedDir,
+        );
+      }
+
+      final first = S3ConnectionStore(
+        configStore: newSharedStore(),
+        persistInSharedStorage: true,
+      );
+      const connection = S3Connection(
+        endpoint: 'https://s3.example.com',
+        bucket: 'bucket',
+        prefix: '/videos',
+        accessKey: 'AK-SHARED',
+        secretKey: 'SK-SHARED',
+      );
+      await first.save(connection);
+      final raw =
+          await File('${sharedDir.path}/s3_connection.json').readAsString();
+      expect(raw, contains('AK-SHARED'));
+      expect(raw, contains('SK-SHARED'));
+
+      // 模拟卸载重装：全新实例、全新存储对象、不依赖旧版安全存储
+      final second = S3ConnectionStore(
+        configStore: newSharedStore(),
+        persistInSharedStorage: true,
+      );
+      final loaded = await second.load();
+      expect(loaded, isNotNull);
+      expect(loaded!.endpoint, 'https://s3.example.com');
+      expect(loaded.bucket, 'bucket');
+      expect(loaded.prefix, 'videos/');
+      expect(loaded.accessKey, 'AK-SHARED');
+      expect(loaded.secretKey, 'SK-SHARED');
+
+      await second.clear();
+      expect(await second.load(), isNull);
+    });
   });
 }
 

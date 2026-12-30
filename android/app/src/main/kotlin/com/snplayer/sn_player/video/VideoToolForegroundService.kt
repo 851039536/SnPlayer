@@ -53,11 +53,13 @@ class VideoToolForegroundService : Service() {
         if (instance === this) {
             instance = null
         }
+        lastText = DEFAULT_TEXT
+        lastProgressPercent = -1
         releaseWakeLock()
         super.onDestroy()
     }
 
-    /** 通知权限刚授予后立即刷新通知，让常驻通知马上显示 */
+    /** 通知权限刚授予/进度更新后刷新通知 */
     fun refreshNotification() {
         try {
             val manager = getSystemService(NotificationManager::class.java)
@@ -126,12 +128,16 @@ class VideoToolForegroundService : Service() {
         } else {
             Notification.Builder(this)
         }
+        val percent = lastProgressPercent.coerceIn(-1, 100)
+        val text = lastText
         builder
             // 必须使用带透明通道的纯图标；mipmap/ic_launcher 自适应图标作为小图标
             // 在部分 ROM 上会导致 startForeground 失败（前台服务退化/被杀）
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("视频处理中")
-            .setContentText("SnPlayer 正在处理视频，息屏不影响进度")
+            .setContentTitle(if (percent >= 0) "视频处理中 $percent%" else "视频处理中")
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setProgress(100, if (percent >= 0) percent else 0, percent < 0)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_PROGRESS)
@@ -146,11 +152,34 @@ class VideoToolForegroundService : Service() {
         private const val NOTIFICATION_ID = 4101
         private const val WAKE_LOCK_TAG = "SnPlayer:VideoToolTask"
 
+        private const val DEFAULT_TEXT = "SnPlayer 正在处理视频，息屏不影响进度"
+
         @Volatile
         private var instance: VideoToolForegroundService? = null
 
+        @Volatile
+        private var lastText: String = DEFAULT_TEXT
+
+        /** -1 表示不定进度；0..100 表示百分比 */
+        @Volatile
+        private var lastProgressPercent: Int = -1
+
         /** 任务运行中且通知权限刚授予时刷新常驻通知（未运行时无操作） */
         fun refreshNotification(context: Context) {
+            val service = instance ?: return
+            try {
+                service.refreshNotification()
+            } catch (_: Exception) {
+                // 忽略刷新失败
+            }
+        }
+
+        /** 更新阶段文案与进度；服务尚未 onCreate 时先缓存，启动后立即生效 */
+        fun updateTaskNotification(text: String?, progressPercent: Int?) {
+            if (!text.isNullOrEmpty()) {
+                lastText = text
+            }
+            lastProgressPercent = progressPercent?.coerceIn(0, 100) ?: -1
             val service = instance ?: return
             try {
                 service.refreshNotification()

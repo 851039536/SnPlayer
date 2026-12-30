@@ -1,22 +1,36 @@
-// lib/widgets/action_sheet.dart — 底部操作菜单组件（视频卡片点击弹窗，统一标题区与取消按钮）
+// lib/widgets/action_sheet.dart — 底部操作菜单组件（视频卡片点击弹窗，列表/网格布局与统一配色）
 
 import 'package:flutter/material.dart';
 
+import '../theme/app_font_size.dart';
+import '../theme/app_radius.dart';
+import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
 import 'app_bottom_sheet.dart';
 import 'app_icon_tile.dart';
+
+/// 操作菜单布局
+enum ActionSheetLayout {
+  /// 竖排列表（图标 + 文字行，适合文件夹选择等可变长列表）
+  list,
+
+  /// 四列网格（图标在上文字在下，适合功能入口面板）
+  grid,
+}
 
 /// 操作菜单项
 class ActionSheetItem {
   final IconData icon;
   final String label;
-  final Color? color;
+
+  /// 危险操作（图标与文字使用错误色，其余项统一使用主题主色）
+  final bool destructive;
   final VoidCallback onTap;
 
   const ActionSheetItem({
     required this.icon,
     required this.label,
-    this.color,
+    this.destructive = false,
     required this.onTap,
   });
 }
@@ -24,14 +38,17 @@ class ActionSheetItem {
 /// 底部操作菜单组件
 ///
 /// Material Design 3 风格的底部 ActionSheet，外壳统一由 [AppBottomSheet] 提供。
+/// 常规操作统一使用主题主色图标底板，仅危险操作使用错误色。
 class ActionSheet extends StatelessWidget {
   final String? title;
   final List<ActionSheetItem> items;
+  final ActionSheetLayout layout;
 
   const ActionSheet({
     super.key,
     this.title,
     required this.items,
+    this.layout = ActionSheetLayout.list,
   });
 
   /// 显示操作菜单
@@ -39,10 +56,15 @@ class ActionSheet extends StatelessWidget {
     BuildContext context, {
     String? title,
     required List<ActionSheetItem> items,
+    ActionSheetLayout layout = ActionSheetLayout.list,
   }) async {
     await AppBottomSheet.show<void>(
       context,
-      builder: (_) => ActionSheet(title: title, items: items),
+      builder: (_) => ActionSheet(
+        title: title,
+        items: items,
+        layout: layout,
+      ),
     );
   }
 
@@ -53,7 +75,10 @@ class ActionSheet extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ...items.map((item) => _buildItem(context, item)),
+          if (layout == ActionSheetLayout.grid)
+            _buildGrid(context)
+          else
+            ...items.map((item) => _buildListItem(context, item)),
 
           // 取消按钮
           const SizedBox(height: AppSpacing.spacing2),
@@ -77,15 +102,74 @@ class ActionSheet extends StatelessWidget {
     );
   }
 
-  Widget _buildItem(BuildContext context, ActionSheetItem item) {
+  Color _tintOf(BuildContext context, ActionSheetItem item) {
     final colorScheme = Theme.of(context).colorScheme;
-    final tint = item.color ?? colorScheme.primary;
+    return item.destructive ? colorScheme.error : colorScheme.primary;
+  }
+
+  void _handleTap(BuildContext context, ActionSheetItem item) {
+    Navigator.pop(context);
+    item.onTap();
+  }
+
+  Widget _buildGrid(BuildContext context) {
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.sheetHorizontal,
+        AppSpacing.spacing3,
+        AppSpacing.sheetHorizontal,
+        AppSpacing.spacing1,
+      ),
+      itemCount: items.length,
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 4,
+        mainAxisExtent: 84,
+        crossAxisSpacing: AppSpacing.spacing1,
+        mainAxisSpacing: AppSpacing.spacing1,
+      ),
+      itemBuilder: (context, index) => _buildGridItem(context, items[index]),
+    );
+  }
+
+  Widget _buildGridItem(BuildContext context, ActionSheetItem item) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppRadius.menu),
+      onTap: () => _handleTap(context, item),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          AppIconTile(
+            icon: item.icon,
+            color: _tintOf(context, item),
+            size: AppSizes.iconButtonMd,
+            iconSize: AppSizes.iconMd,
+            alpha: 0.12,
+          ),
+          const SizedBox(height: AppSpacing.spacing2),
+          Text(
+            item.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontSize: AppFontSize.xs,
+                  color: colorScheme.onSurface,
+                ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildListItem(BuildContext context, ActionSheetItem item) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final tint = _tintOf(context, item);
 
     return InkWell(
-      onTap: () {
-        Navigator.pop(context);
-        item.onTap();
-      },
+      onTap: () => _handleTap(context, item),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 44),
         child: Padding(
@@ -95,14 +179,19 @@ class ActionSheet extends StatelessWidget {
           ),
           child: Row(
             children: [
-              // 图标底板保留各项语义色，文字统一 onSurface
               AppIconTile(icon: item.icon, color: tint),
               const SizedBox(width: AppSpacing.spacing3),
-              Text(
-                item.label,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.onSurface,
-                    ),
+              Expanded(
+                child: Text(
+                  item.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: item.destructive
+                            ? colorScheme.error
+                            : colorScheme.onSurface,
+                      ),
+                ),
               ),
             ],
           ),

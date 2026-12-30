@@ -1,5 +1,7 @@
 // lib/models/video_transform_spec.dart — 原生视频转换请求参数模型（MethodChannel 参数序列化）
 
+import 'video_tool_options.dart';
+
 /// 参与处理的一个片段（可带裁剪起止毫秒）
 class VideoTransformClip {
   final String path;
@@ -28,7 +30,15 @@ class VideoTransformSpec {
   final int? targetWidth;
   final int? targetHeight;
   final bool fastMode;
-  final int? targetFrameRate;
+
+  /// 帧率上限（仅压缩使用；由 FrameDropEffect 在源帧率高于上限时丢帧）
+  final int? frameRateCap;
+
+  /// 输出视频编码（裁剪/合并固定 H.264）
+  final CompressCodec videoCodec;
+
+  /// 音频是否直通（仅单素材压缩使用，且调用方保证不传音频码率）
+  final bool copyAudio;
 
   const VideoTransformSpec({
     required this.taskId,
@@ -40,7 +50,9 @@ class VideoTransformSpec {
     this.targetWidth,
     this.targetHeight,
     this.fastMode = false,
-    this.targetFrameRate,
+    this.frameRateCap,
+    this.videoCodec = CompressCodec.h264,
+    this.copyAudio = false,
   });
 
   Map<String, dynamic> toMap() {
@@ -54,7 +66,9 @@ class VideoTransformSpec {
       if (targetWidth != null) 'targetWidth': targetWidth,
       if (targetHeight != null) 'targetHeight': targetHeight,
       if (fastMode) 'fastMode': true,
-      if (targetFrameRate != null) 'targetFrameRate': targetFrameRate,
+      if (frameRateCap != null) 'frameRateCap': frameRateCap,
+      'videoCodec': videoCodec.wireName,
+      if (copyAudio) 'copyAudio': true,
     };
   }
 }

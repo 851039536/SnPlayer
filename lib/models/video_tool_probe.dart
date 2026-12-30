@@ -16,6 +16,7 @@ class VideoToolProbe {
   final String audioCodecMime;
   final int audioSampleRate;
   final int audioChannelCount;
+  final int audioBitrateBps;
   final double frameRate;
 
   const VideoToolProbe({
@@ -31,6 +32,7 @@ class VideoToolProbe {
     this.audioCodecMime = '',
     this.audioSampleRate = 0,
     this.audioChannelCount = 0,
+    this.audioBitrateBps = 0,
     this.frameRate = 0,
   });
 
@@ -51,6 +53,7 @@ class VideoToolProbe {
     final audioCodecMime = map['audioCodecMime']?.toString() ?? '';
     final audioSampleRate = (map['audioSampleRate'] as num?)?.toInt() ?? 0;
     final audioChannelCount = (map['audioChannelCount'] as num?)?.toInt() ?? 0;
+    final audioBitrateBps = (map['audioBitrateBps'] as num?)?.toInt() ?? 0;
     final frameRate = (map['frameRate'] as num?)?.toDouble() ?? 0;
     return VideoToolProbe(
       durationMs: durationMs,
@@ -65,6 +68,7 @@ class VideoToolProbe {
       audioCodecMime: audioCodecMime,
       audioSampleRate: audioSampleRate,
       audioChannelCount: audioChannelCount,
+      audioBitrateBps: audioBitrateBps,
       frameRate: frameRate,
     );
   }

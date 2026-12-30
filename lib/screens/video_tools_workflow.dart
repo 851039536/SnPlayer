@@ -10,6 +10,7 @@ import '../models/video_item.dart';
 import '../models/video_tool_draft_clip.dart';
 import '../models/video_tool_options.dart';
 import '../providers/video_tool_operations.dart';
+import '../services/compress_options_store.dart';
 import '../services/video_keyframe_service.dart';
 import '../services/video_tool_pipeline.dart';
 import '../utils/video_tool_errors.dart';
@@ -31,11 +32,13 @@ class VideoToolsWorkflow extends ChangeNotifier {
     VideoToolNoticePresenter? showNotice,
     VideoToolCancelledPresenter? showCancelled,
     Future<int?> Function(VideoItem video, int startMs)? snapKeyframe,
+    CompressOptionsStore? compressOptionsStore,
   })  : _runWithProgress = runWithProgress ?? VideoToolUi.runProgress,
         _collectPasswords = collectPasswords ?? VideoToolUi.collectPasswords,
         _showNotice = showNotice ?? VideoToolUi.showNotice,
         _showCancelled = showCancelled ?? VideoToolUi.showCancelled,
-        _snapKeyframe = snapKeyframe ?? _defaultSnapKeyframe {
+        _snapKeyframe = snapKeyframe ?? _defaultSnapKeyframe,
+        _compressOptionsStore = compressOptionsStore {
     _compress = VideoToolBatchCompressController(
       runWithProgress: _runWithProgress,
       collectPasswords: _collectPasswords,
@@ -43,6 +46,7 @@ class VideoToolsWorkflow extends ChangeNotifier {
       showCancelled: _showCancelled,
     )..addListener(_onChildChanged);
     _trim.addListener(_onChildChanged);
+    unawaited(_restoreCompressOptions());
   }
 
   final VideoToolProgressInvoker _runWithProgress;
@@ -50,6 +54,8 @@ class VideoToolsWorkflow extends ChangeNotifier {
   final VideoToolNoticePresenter _showNotice;
   final VideoToolCancelledPresenter _showCancelled;
   final Future<int?> Function(VideoItem video, int startMs) _snapKeyframe;
+  final CompressOptionsStore? _compressOptionsStore;
+  bool _compressOptionsTouched = false;
   final VideoToolTrimController _trim = VideoToolTrimController();
   late final VideoToolBatchCompressController _compress;
 
@@ -436,7 +442,25 @@ class VideoToolsWorkflow extends ChangeNotifier {
   }
 
   void setCompressOptions(CompressOptions options) {
+    _compressOptionsTouched = true;
     _compress.setOptions(options);
+    final store = _compressOptionsStore;
+    if (store != null) {
+      unawaited(store.save(options));
+    }
+  }
+
+  /// 恢复上次保存的压缩参数（用户已改动选项或页面已销毁时不覆盖）
+  Future<void> _restoreCompressOptions() async {
+    final store = _compressOptionsStore;
+    if (store == null) {
+      return;
+    }
+    final saved = await store.load();
+    if (_disposed || _compressOptionsTouched || saved == null) {
+      return;
+    }
+    _compress.setOptions(saved);
   }
 
   void setCompressError(String? message) {

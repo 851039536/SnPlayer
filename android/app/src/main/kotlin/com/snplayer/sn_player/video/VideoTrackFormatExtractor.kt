@@ -10,6 +10,7 @@ data class VideoTrackFormat(
     val audioCodecMime: String,
     val audioSampleRate: Int,
     val audioChannelCount: Int,
+    val audioBitrateBps: Int,
     val frameRate: Double
 ) {
     fun toProbeMap(): Map<String, Any?> = mapOf(
@@ -17,11 +18,12 @@ data class VideoTrackFormat(
         "audioCodecMime" to audioCodecMime,
         "audioSampleRate" to audioSampleRate,
         "audioChannelCount" to audioChannelCount,
+        "audioBitrateBps" to audioBitrateBps,
         "frameRate" to frameRate
     )
 
     companion object {
-        val EMPTY = VideoTrackFormat("", "", 0, 0, 0.0)
+        val EMPTY = VideoTrackFormat("", "", 0, 0, 0, 0.0)
     }
 }
 
@@ -40,6 +42,7 @@ object VideoTrackFormatExtractor {
             var audioMime = ""
             var sampleRate = 0
             var channelCount = 0
+            var audioBitrate = 0
             var frameRate = 0.0
             for (i in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(i)
@@ -51,6 +54,7 @@ object VideoTrackFormatExtractor {
                     audioMime = mime
                     sampleRate = format.getIntegerOrZero(MediaFormat.KEY_SAMPLE_RATE)
                     channelCount = format.getIntegerOrZero(MediaFormat.KEY_CHANNEL_COUNT)
+                    audioBitrate = format.getIntegerOrZero(MediaFormat.KEY_BIT_RATE)
                 }
             }
             return VideoTrackFormat(
@@ -58,6 +62,7 @@ object VideoTrackFormatExtractor {
                 audioCodecMime = audioMime,
                 audioSampleRate = sampleRate,
                 audioChannelCount = channelCount,
+                audioBitrateBps = audioBitrate,
                 frameRate = frameRate
             )
         } catch (_: Exception) {

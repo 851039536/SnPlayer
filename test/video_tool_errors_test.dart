@@ -18,6 +18,10 @@ void main() {
       VideoToolErrorMapper.encodeFailed,
     );
     expect(
+      VideoToolErrorMapper.fromNativeCode('VIDEO_CODEC_UNSUPPORTED'),
+      VideoToolErrorMapper.videoCodecUnsupported,
+    );
+    expect(
       VideoToolErrorMapper.fromNativeCode('MUX_FAILED'),
       VideoToolErrorMapper.muxFailed,
     );
@@ -72,6 +76,15 @@ void main() {
     expect(
       VideoToolErrorMapper.messageFor(VideoToolErrorMapper.fastUnsupported),
       contains('精确模式'),
+    );
+    expect(
+      VideoToolErrorMapper.messageFor(VideoToolErrorMapper.compressNoGain),
+      contains('5%'),
+    );
+    expect(
+      VideoToolErrorMapper.messageFor(
+          VideoToolErrorMapper.videoCodecUnsupported),
+      contains('H.264'),
     );
   });
 }

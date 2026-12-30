@@ -1,6 +1,12 @@
 package com.snplayer.sn_player.video
 
+import androidx.media3.common.MimeTypes
 import java.io.File
+
+enum class VideoCodec(val mime: String) {
+    H264(MimeTypes.VIDEO_H264),
+    HEVC(MimeTypes.VIDEO_H265)
+}
 
 data class TransformClip(
     val path: String,
@@ -18,7 +24,9 @@ data class VideoTransformRequest(
     val targetWidth: Int?,
     val targetHeight: Int?,
     val fastMode: Boolean,
-    val targetFrameRate: Int?
+    val frameRateCap: Int?,
+    val videoCodec: VideoCodec,
+    val copyAudio: Boolean
 ) {
     companion object {
         fun parse(args: Map<String, Any?>): VideoTransformRequest? {
@@ -60,15 +68,26 @@ data class VideoTransformRequest(
             val targetWidth = (args["targetWidth"] as? Number)?.toInt()?.takeIf { it > 0 }
             val targetHeight = (args["targetHeight"] as? Number)?.toInt()?.takeIf { it > 0 }
             val fastMode = args["fastMode"] as? Boolean ?: false
-            val targetFrameRate =
-                (args["targetFrameRate"] as? Number)?.toInt()?.takeIf { it > 0 }
+            val frameRateCap =
+                (args["frameRateCap"] as? Number)?.toInt()?.takeIf { it > 0 }
+            val videoCodec = when ((args["videoCodec"] as? String ?: "h264").lowercase()) {
+                "h264" -> VideoCodec.H264
+                "hevc" -> VideoCodec.HEVC
+                else -> return null
+            }
+            val copyAudio = args["copyAudio"] as? Boolean ?: false
             // 快速模式只做关键帧对齐 + 流拷贝，不接受压缩参数（会阻断 transmux）
             if (fastMode && (
                     videoBitrateBps != null || audioBitrateBps != null ||
                     targetWidth != null || targetHeight != null ||
-                    targetFrameRate != null
+                    frameRateCap != null || copyAudio ||
+                    videoCodec != VideoCodec.H264
                 )
             ) {
+                return null
+            }
+            // 音频直通必须与码率设置互斥，避免同一轨道既要求复制又要求重编码
+            if (copyAudio && audioBitrateBps != null) {
                 return null
             }
             return VideoTransformRequest(
@@ -81,7 +100,9 @@ data class VideoTransformRequest(
                 targetWidth = targetWidth,
                 targetHeight = targetHeight,
                 fastMode = fastMode,
-                targetFrameRate = targetFrameRate
+                frameRateCap = frameRateCap,
+                videoCodec = videoCodec,
+                copyAudio = copyAudio
             )
         }
     }

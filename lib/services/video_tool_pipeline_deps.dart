@@ -1,5 +1,8 @@
 // lib/services/video_tool_pipeline_deps.dart — 视频工具管线依赖与结果/进度模型（可注入便于单测）
 
+import 'dart:io';
+
+import '../models/video_encoder_capabilities.dart';
 import '../models/video_item.dart';
 import '../models/video_tool_probe.dart';
 import '../models/video_transform_event.dart';
@@ -11,6 +14,7 @@ import 'path_provider_service.dart';
 import 'thumbnail_service.dart';
 import 'v3_credential_verifier.dart';
 import 'video_metadata_service.dart';
+import 'video_encoder_capability_service.dart';
 import 'video_tool_output.dart';
 import 'video_tool_password_service.dart';
 import 'video_tool_runner.dart';
@@ -28,7 +32,8 @@ class VideoToolProgressUpdate {
   });
 }
 
-typedef VideoToolProgressCallback = void Function(VideoToolProgressUpdate update);
+typedef VideoToolProgressCallback = void Function(
+    VideoToolProgressUpdate update);
 
 /// 处理成功结果
 class VideoToolOutcome {
@@ -68,8 +73,8 @@ class VideoToolPipelineDeps {
     void Function(VideoTransformEvent event)? onDiagnostics,
   }) runTransform;
   final Future<void> Function(String taskId) cancelTransform;
-  final Future<String?> Function(String plainPath, String cacheDir, String videoId)
-      thumbnail;
+  final Future<String?> Function(
+      String plainPath, String cacheDir, String videoId) thumbnail;
   final Future<String> Function() cacheDir;
   final Future<String> Function() thumbCacheDir;
   final Future<VideoToolOutput> Function(VideoItem source) pickOutput;
@@ -85,16 +90,20 @@ class VideoToolPipelineDeps {
   final CacheLease Function(String path) pinTemp;
 
   final Future<void> Function(String path) deleteFile;
+  final Future<int> Function(String path) fileLength;
+  final Future<VideoEncoderCapabilities> Function() compressionCapabilities;
   final DateTime Function() now;
 
   static final VideoToolRunner _defaultRunner = VideoToolRunner();
 
   VideoToolPipelineDeps({
     Future<void> Function(String encPath, String plainOut,
-            {String? password, void Function(double)? onProgress})? decrypt,
+            {String? password, void Function(double)? onProgress})?
+        decrypt,
     Future<void> Function(String plainPath, VideoToolOutput output,
             String displayName, String password,
-            {void Function(double)? onProgress})? encrypt,
+            {void Function(double)? onProgress})?
+        encrypt,
     Future<VideoToolProbe?> Function(String plainPath)? probe,
     Future<bool> Function(String encPath)? requiresPassword,
     Future<String> Function(
@@ -115,6 +124,8 @@ class VideoToolPipelineDeps {
         readDisplayName,
     CacheLease Function(String path)? pinTemp,
     Future<void> Function(String path)? deleteFile,
+    Future<int> Function(String path)? fileLength,
+    Future<VideoEncoderCapabilities> Function()? compressionCapabilities,
     DateTime Function()? now,
   })  : decrypt = decrypt ?? _defaultDecrypt,
         encrypt = encrypt ?? _defaultEncrypt,
@@ -123,8 +134,7 @@ class VideoToolPipelineDeps {
             requiresPassword ?? VideoToolPasswordService.requiresPassword,
         runTransform = runTransform ?? _defaultRunner.run,
         cancelTransform = cancelTransform ?? _defaultRunner.cancel,
-        thumbnail =
-            thumbnail ?? ThumbnailService.generateAndSaveThumbnail,
+        thumbnail = thumbnail ?? ThumbnailService.generateAndSaveThumbnail,
         cacheDir = cacheDir ?? PathProviderService.getCacheDir,
         thumbCacheDir = thumbCacheDir ?? PathProviderService.getThumbCacheDir,
         pickOutput = pickOutput ?? VideoToolOutputService.pickOutput,
@@ -132,6 +142,9 @@ class VideoToolPipelineDeps {
         readDisplayName = readDisplayName ?? _defaultReadDisplayName,
         pinTemp = pinTemp ?? _defaultPinTemp,
         deleteFile = deleteFile ?? AtomicFileWriter.deleteQuietly,
+        fileLength = fileLength ?? _defaultFileLength,
+        compressionCapabilities =
+            compressionCapabilities ?? VideoEncoderCapabilityService.load,
         now = now ?? DateTime.now;
 
   static Future<void> _defaultDecrypt(
@@ -177,4 +190,6 @@ class VideoToolPipelineDeps {
 
   static CacheLease _defaultPinTemp(String path) =>
       CacheActivityRegistry.pin(path, owner: 'vtool');
+
+  static Future<int> _defaultFileLength(String path) => File(path).length();
 }

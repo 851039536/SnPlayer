@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sn_player/config/crypto.dart';
 import 'package:sn_player/config/video_tools.dart';
+import 'package:sn_player/models/video_encoder_capabilities.dart';
 import 'package:sn_player/models/video_crop_range.dart';
 import 'package:sn_player/models/video_item.dart';
 import 'package:sn_player/models/video_merge_clip.dart';
@@ -44,6 +45,7 @@ VideoToolProbe _probe({
   bool hasAudio = true,
   String videoCodecMime = '',
   String audioCodecMime = '',
+  int audioBitrateBps = 0,
   double frameRate = 0,
 }) {
   return VideoToolProbe(
@@ -54,6 +56,7 @@ VideoToolProbe _probe({
     hasAudio: hasAudio,
     videoCodecMime: videoCodecMime,
     audioCodecMime: audioCodecMime,
+    audioBitrateBps: audioBitrateBps,
     frameRate: frameRate,
   );
 }
@@ -97,6 +100,10 @@ class _Recorder {
   bool emitTransmuxDiagnostics = false;
   VideoToolJobToken? tokenToCancelOnEncrypt;
   bool cancelThenThrowOnEncrypt = false;
+  int sourcePlainBytes = 10000000000;
+  int outputPlainBytes = 1000000;
+  bool hevcCapable = false;
+  int capabilityQueries = 0;
 
   List<String> get allTempPaths => [
         ...decryptOuts,
@@ -214,6 +221,16 @@ VideoToolPipelineDeps _deps(_Recorder rec) {
     },
     deleteFile: (path) async {
       rec.deleted.add(path);
+    },
+    fileLength: (path) async {
+      final isOutput = rec.specs.any((spec) => spec.outputPath == path);
+      return isOutput ? rec.outputPlainBytes : rec.sourcePlainBytes;
+    },
+    compressionCapabilities: () async {
+      rec.capabilityQueries++;
+      return VideoEncoderCapabilities(
+        hevcHardwareSupported: rec.hevcCapable,
+      );
     },
     now: () => DateTime(2026, 1, 2, 3, 4, 5),
   );
@@ -343,8 +360,19 @@ void main() {
     expect(spec.videoBitrateKbps, 500);
     expect(spec.audioBitrateKbps, isNull);
     expect(spec.hasAudio, isFalse);
+    expect(spec.videoCodec, CompressCodec.h264);
+    expect(spec.copyAudio, isFalse);
+    expect(spec.frameRateCap, isNull);
+    expect(rec.capabilityQueries, 0);
     expect(rec.encrypts.single['displayName'], 'a_压缩.mp4');
-    expect(rec.events, ['pick', 'decrypt:/lock/a.enc', 'probe', 'transform', 'encrypt', 'thumb']);
+    expect(rec.events, [
+      'pick',
+      'decrypt:/lock/a.enc',
+      'probe',
+      'transform',
+      'encrypt',
+      'thumb'
+    ]);
     expect(rec.releasedOutputs, ['/lock/out.enc']);
   });
 
@@ -463,7 +491,8 @@ void main() {
       onProgress: _recordProgress(rec),
     );
     expect(outcome.outputPath, '/lock/out.enc');
-    expect(rec.events.indexOf('thumb'), greaterThan(rec.events.indexOf('encrypt')));
+    expect(rec.events.indexOf('thumb'),
+        greaterThan(rec.events.indexOf('encrypt')));
     expect(rec.pinnedDuringThumbnail, [true, true]);
     expect(rec.deleted, isNot(contains(outcome.outputPath)));
     expect(rec.releasedOutputs, [outcome.outputPath]);
@@ -914,7 +943,7 @@ void main() {
       options: options,
       onProgress: _recordProgress(rec60),
     );
-    expect(rec60.specs.single.targetFrameRate, 30);
+    expect(rec60.specs.single.frameRateCap, 30);
 
     final rec24 = _Recorder();
     rec24.probeByEnc['/lock/a.enc'] = _probe(frameRate: 24);
@@ -923,7 +952,7 @@ void main() {
       options: options,
       onProgress: _recordProgress(rec24),
     );
-    expect(rec24.specs.single.targetFrameRate, isNull);
+    expect(rec24.specs.single.frameRateCap, isNull);
 
     final recUnknown = _Recorder();
     await _pipeline(recUnknown).compress(
@@ -931,7 +960,7 @@ void main() {
       options: options,
       onProgress: _recordProgress(recUnknown),
     );
-    expect(recUnknown.specs.single.targetFrameRate, isNull);
+    expect(recUnknown.specs.single.frameRateCap, isNull);
 
     // 默认上限为 0（保持源帧率）：即使 60fps 源也不下发
     final recDefault = _Recorder();
@@ -941,7 +970,7 @@ void main() {
       options: CompressOptions.defaults(),
       onProgress: _recordProgress(recDefault),
     );
-    expect(recDefault.specs.single.targetFrameRate, isNull);
+    expect(recDefault.specs.single.frameRateCap, isNull);
   });
 
   test('快速流拷贝编码预检：不支持的编码直接报 FAST_UNSUPPORTED（不启动转码、清理并释放输出租约）', () async {
@@ -1004,5 +1033,177 @@ void main() {
     );
     expect(rec3.specs, isEmpty);
     expect(rec3.releasedOutputs, ['/lock/out.enc']);
+  });
+
+  test('压缩音频直通：AAC/MP4 且目标码率不低于源音频时复制，否则仍转 AAC', () async {
+    const copyOptions = CompressOptions(
+      resolution: CompressResolution.p720,
+      videoBitrateKbps: 500,
+      audioBitrateKbps: 192,
+    );
+    final rec = _Recorder();
+    rec.probeByEnc['/lock/a.enc'] = _probe(
+      audioCodecMime: 'audio/mp4a-latm',
+      audioBitrateBps: 128000,
+    );
+    await _pipeline(rec).compress(
+      source: _video('a'),
+      options: copyOptions,
+      onProgress: _recordProgress(rec),
+    );
+    expect(rec.specs.single.copyAudio, isTrue);
+    expect(rec.specs.single.audioBitrateKbps, isNull);
+    expect(rec.events, contains('encrypt'));
+
+    final recLow = _Recorder();
+    recLow.probeByEnc['/lock/a.enc'] = _probe(
+      audioCodecMime: 'audio/mp4a-latm',
+      audioBitrateBps: 128000,
+    );
+    await _pipeline(recLow).compress(
+      source: _video('a'),
+      options: CompressOptions.defaults(),
+      onProgress: _recordProgress(recLow),
+    );
+    expect(recLow.specs.single.copyAudio, isFalse);
+    expect(recLow.specs.single.audioBitrateKbps, 32);
+
+    final recUnknown = _Recorder();
+    recUnknown.probeByEnc['/lock/a.enc'] = _probe(
+      audioCodecMime: 'audio/mp4a-latm',
+    );
+    await _pipeline(recUnknown).compress(
+      source: _video('a'),
+      options: copyOptions,
+      onProgress: _recordProgress(recUnknown),
+    );
+    expect(recUnknown.specs.single.copyAudio, isFalse);
+    expect(recUnknown.specs.single.audioBitrateKbps, 192);
+
+    final recWebm = _Recorder();
+    recWebm.probeByEnc['/lock/a.enc'] = _probe(
+      audioCodecMime: 'audio/opus',
+      audioBitrateBps: 48000,
+    );
+    await _pipeline(recWebm).compress(
+      source: _video('a', ext: 'webm'),
+      options: copyOptions,
+      onProgress: _recordProgress(recWebm),
+    );
+    expect(recWebm.specs.single.copyAudio, isFalse);
+    expect(recWebm.specs.single.audioBitrateKbps, 192);
+  });
+
+  test('压缩 HEVC：仅在设备能力支持时下发；能力缺失或编码失败明确拒绝且不加密', () async {
+    final options = CompressOptions.defaults().copyWith(
+      codec: CompressCodec.hevc,
+    );
+    final rec = _Recorder()..hevcCapable = true;
+    await _pipeline(rec).compress(
+      source: _video('a'),
+      options: options,
+      onProgress: _recordProgress(rec),
+    );
+    expect(rec.capabilityQueries, 1);
+    expect(rec.specs.single.videoCodec, CompressCodec.hevc);
+    expect(rec.encrypts, hasLength(1));
+
+    final recUnsupported = _Recorder();
+    await expectLater(
+      _pipeline(recUnsupported).compress(
+        source: _video('a'),
+        options: options,
+        onProgress: _recordProgress(recUnsupported),
+      ),
+      throwsA(
+        isA<VideoToolException>().having(
+          (e) => e.code,
+          'code',
+          VideoToolErrorMapper.videoCodecUnsupported,
+        ),
+      ),
+    );
+    expect(recUnsupported.capabilityQueries, 1);
+    expect(recUnsupported.specs, isEmpty);
+    expect(recUnsupported.events, isNot(contains('encrypt')));
+    expect(recUnsupported.deleted, contains(recUnsupported.decryptOuts.single));
+    expect(recUnsupported.releasedOutputs, ['/lock/out.enc']);
+    expect(recUnsupported.allTempPaths.any(CacheActivityRegistry.isPinned),
+        isFalse);
+
+    final recEncodeFailed = _Recorder()..hevcCapable = true;
+    recEncodeFailed.onTransform = (spec) async {
+      throw const VideoToolException(VideoToolErrorMapper.encodeFailed);
+    };
+    await expectLater(
+      _pipeline(recEncodeFailed).compress(
+        source: _video('a'),
+        options: options,
+        onProgress: _recordProgress(recEncodeFailed),
+      ),
+      throwsA(
+        isA<VideoToolException>().having(
+          (e) => e.code,
+          'code',
+          VideoToolErrorMapper.videoCodecUnsupported,
+        ),
+      ),
+    );
+    expect(recEncodeFailed.events, isNot(contains('encrypt')));
+    expect(recEncodeFailed.releasedOutputs, ['/lock/out.enc']);
+  });
+
+  test('压缩预检：预测体积明显大于源文件时在转码前跳过，清理临时件并释放输出租约', () async {
+    final rec = _Recorder()..sourcePlainBytes = 500000;
+    await expectLater(
+      _pipeline(rec).compress(
+        source: _video('a'),
+        options: CompressOptions.defaults(),
+        onProgress: _recordProgress(rec),
+      ),
+      throwsA(
+        isA<VideoToolException>().having(
+          (e) => e.code,
+          'code',
+          VideoToolErrorMapper.compressPreflightNoGain,
+        ),
+      ),
+    );
+    expect(rec.specs, isEmpty);
+    expect(rec.events, isNot(contains('transform')));
+    expect(rec.events, isNot(contains('encrypt')));
+    expect(rec.events, isNot(contains('thumb')));
+    expect(rec.deleted, contains(rec.decryptOuts.single));
+    expect(rec.deleted, isNot(contains('/lock/out.enc')));
+    expect(rec.releasedOutputs, ['/lock/out.enc']);
+    expect(rec.allTempPaths.any(CacheActivityRegistry.isPinned), isFalse);
+  });
+
+  test('压缩后置门槛：实际输出未缩小至少 5% 时不加密、不生成缩略图并释放资源', () async {
+    final rec = _Recorder()
+      ..sourcePlainBytes = 1000000
+      ..outputPlainBytes = 960000;
+    await expectLater(
+      _pipeline(rec).compress(
+        source: _video('a'),
+        options: CompressOptions.defaults(),
+        onProgress: _recordProgress(rec),
+      ),
+      throwsA(
+        isA<VideoToolException>().having(
+          (e) => e.code,
+          'code',
+          VideoToolErrorMapper.compressNoGain,
+        ),
+      ),
+    );
+    expect(rec.specs, hasLength(1));
+    expect(rec.events, contains('transform'));
+    expect(rec.events, isNot(contains('encrypt')));
+    expect(rec.events, isNot(contains('thumb')));
+    expect(rec.deleted, containsAll(rec.allTempPaths));
+    expect(rec.deleted, isNot(contains('/lock/out.enc')));
+    expect(rec.releasedOutputs, ['/lock/out.enc']);
+    expect(rec.allTempPaths.any(CacheActivityRegistry.isPinned), isFalse);
   });
 }

@@ -53,7 +53,15 @@ class VideoToolsConfig {
   static const double trimFineSecondsPerPixel = 0.1;
 
   /// 压缩视频码率白名单（Kbps）
-  static const List<int> videoBitrateOptions = [500, 380, 370, 360, 350, 340, 200];
+  static const List<int> videoBitrateOptions = [
+    500,
+    380,
+    370,
+    360,
+    350,
+    340,
+    200
+  ];
 
   /// 压缩默认视频码率（Kbps）
   static const int defaultVideoBitrateKbps = 500;
@@ -69,6 +77,23 @@ class VideoToolsConfig {
 
   /// 压缩默认帧率上限（0=保持源帧率，与旧行为一致）
   static const int defaultFrameRateCap = 0;
+
+  /// 可直通 AAC 音轨的源容器（输出固定 MP4）
+  static const Set<String> compressAudioCopyExtensions = {
+    'mp4',
+    'm4v',
+    'mov',
+    '3gp',
+  };
+
+  /// AAC 音频轨 MIME
+  static const String aacAudioCodecMime = 'audio/mp4a-latm';
+
+  /// 压缩至少需要缩小的比例（低于该收益不保存新文件）
+  static const int compressMinSavingPercent = 5;
+
+  /// 转码前预检仅跳过“预测体积超过源 110%”的明显无收益任务
+  static const int compressPreflightSkipPercent = 110;
 
   /// 720p 分辨率盒（横屏，竖屏自动交换宽高）
   static const int box720Width = 1280;

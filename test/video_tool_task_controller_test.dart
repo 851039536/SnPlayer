@@ -40,6 +40,32 @@ void main() {
     expect(calls, [true, false]);
   });
 
+  test('任务阶段/文件名/百分比同步到常驻通知', () async {
+    const channel = MethodChannel('com.snplayer.sn_player/file');
+    final updates = <Map<Object?, Object?>>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'updateVideoToolTaskNotification') {
+        updates.add(call.arguments as Map<Object?, Object?>);
+      }
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+    final tasks = VideoToolTaskController(keepAliveStopDelay: Duration.zero);
+    await tasks.run('正在压缩视频', 'a.mp4', (controller) async {
+      controller.setStage('压缩中', indeterminate: false);
+      controller.updateProgress(0.42);
+      return _outcome;
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(updates, isNotEmpty);
+    expect(updates.last['text'], '压缩中 · a.mp4');
+    expect(updates.last['progressPercent'], 42);
+  });
+
   test('连续任务共用一次保活会话：批量压缩文件间不停止前台服务', () async {
     const channel = MethodChannel('com.snplayer.sn_player/file');
     final calls = <bool>[];

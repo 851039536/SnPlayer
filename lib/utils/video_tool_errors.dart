@@ -33,6 +33,9 @@ class VideoToolErrorMapper {
   static const String unsupportedInput = 'UNSUPPORTED_INPUT';
   static const String decodeFailed = 'DECODE_FAILED';
   static const String encodeFailed = 'ENCODE_FAILED';
+  static const String videoCodecUnsupported = 'VIDEO_CODEC_UNSUPPORTED';
+  static const String compressPreflightNoGain = 'COMPRESS_PREFLIGHT_NO_GAIN';
+  static const String compressNoGain = 'COMPRESS_NO_GAIN';
   static const String muxFailed = 'MUX_FAILED';
   static const String ioError = 'IO_ERROR';
   static const String busy = 'BUSY';
@@ -54,6 +57,8 @@ class VideoToolErrorMapper {
         return decodeFailed;
       case 'ENCODE_FAILED':
         return encodeFailed;
+      case 'VIDEO_CODEC_UNSUPPORTED':
+        return videoCodecUnsupported;
       case 'MUX_FAILED':
         return muxFailed;
       case 'IO_ERROR':
@@ -119,15 +124,19 @@ class VideoToolErrorMapper {
       case invalidOptions:
         return detail ?? '压缩参数无效，请重新选择';
       case probeFailed:
-        return detail == null
-            ? '无法读取视频信息，文件可能已损坏或格式不受支持'
-            : '无法读取视频信息：$detail';
+        return detail == null ? '无法读取视频信息，文件可能已损坏或格式不受支持' : '无法读取视频信息：$detail';
       case unsupportedInput:
         return '该视频的编码格式不受当前设备支持，无法处理';
       case decodeFailed:
         return '视频解码失败，文件可能损坏或编码不受支持';
       case encodeFailed:
         return '设备的视频编码器无法按所选分辨率或码率编码，请调整参数后重试';
+      case videoCodecUnsupported:
+        return '当前设备无法完成所选视频编码，请切换为 H.264 或调整分辨率、码率后重试';
+      case compressPreflightNoGain:
+        return '当前设置不会让文件变小，已跳过压缩；请降低视频或音频码率后重试';
+      case compressNoGain:
+        return '压缩结果未比原文件小至少 5%，已取消保存；请降低码率或分辨率后重试';
       case muxFailed:
         return '输出封装失败，片段编码参数可能不兼容';
       case ioError:

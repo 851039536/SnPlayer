@@ -1,17 +1,17 @@
 // lib/services/video_tool_pipeline.dart — 视频工具核心管线（解密 → Media3 处理 → 提交加密 → 缩略图 → 清理）
 
-import 'package:flutter/foundation.dart';
-
 import '../config/crypto.dart';
 import '../config/video_tools.dart';
 import '../models/video_crop_range.dart';
+import '../models/video_encoder_capabilities.dart';
 import '../models/video_item.dart';
 import '../models/video_merge_clip.dart';
 import '../models/video_tool_options.dart';
+import '../models/video_transform_event.dart';
 import '../models/video_transform_spec.dart';
 import '../utils/temp_file_names.dart';
+import '../utils/video_compress_planner.dart';
 import '../utils/video_tool_errors.dart';
-import '../utils/video_tool_metrics.dart';
 import '../utils/video_tool_naming.dart';
 import 'video_tool_job_token.dart';
 import 'video_tool_merge_sources.dart';
@@ -145,7 +145,8 @@ class VideoToolPipeline {
       token?.throwIfCancelled();
 
       final count = selections.length;
-      final sources = await VideoToolMergeSources(_deps, _stages).decryptAndProbe(
+      final sources =
+          await VideoToolMergeSources(_deps, _stages).decryptAndProbe(
         clips: [for (final selection in selections) selection.video],
         passwords: decryptPasswords,
         pinnedTemps: pinnedTemps,
@@ -189,7 +190,8 @@ class VideoToolPipeline {
 
       token?.throwIfCancelled();
       final outputTemp = TempFileNames.videoToolOutput(cacheDir);
-      pinnedTemps.add(PinnedVideoToolTemp(outputTemp, _deps.pinTemp(outputTemp)));
+      pinnedTemps
+          .add(PinnedVideoToolTemp(outputTemp, _deps.pinTemp(outputTemp)));
       const transformStart = VideoToolsConfig.mergeDecryptWeight;
       const transformEnd =
           transformStart + VideoToolsConfig.mergeTransformWeight;
@@ -295,7 +297,8 @@ class VideoToolPipeline {
         source.id,
         ext.isEmpty ? 'mp4' : ext,
       );
-      pinnedTemps.add(PinnedVideoToolTemp(sourceTemp, _deps.pinTemp(sourceTemp)));
+      pinnedTemps
+          .add(PinnedVideoToolTemp(sourceTemp, _deps.pinTemp(sourceTemp)));
       const decryptEnd = VideoToolsConfig.singleDecryptWeight;
       onProgress(const VideoToolProgressUpdate('正在解密', 0));
       token?.throwIfCancelled();
@@ -325,35 +328,42 @@ class VideoToolPipeline {
         clipStart = normalized.startMs;
         clipEnd = normalized.endMs;
       }
-      int? targetWidth;
-      int? targetHeight;
-      int? videoBitrate;
-      int? audioBitrate;
-      int? targetFrameRate;
+      CompressPlan? compressPlan;
+      int? sourcePlainBytes;
       if (compressOptions != null) {
-        final size = VideoToolMetrics.computeCompressTargetSize(
-          probe.width,
-          probe.height,
-          compressOptions.resolution,
-        );
-        targetWidth = size?.width;
-        targetHeight = size?.height;
-        videoBitrate = compressOptions.videoBitrateKbps;
-        audioBitrate =
-            probe.hasAudio ? compressOptions.audioBitrateKbps : null;
-        // EditedMediaItem.setFrameRate 是精确帧率（会补帧），只在源帧率超过上限时下发
-        final cap = compressOptions.frameRateCap;
-        if (cap > 0) {
-          if (probe.frameRate > cap) {
-            targetFrameRate = cap;
-          } else if (probe.frameRate <= 0) {
-            debugPrint('[SnPlayer] VideoToolPipeline: 源帧率未知，忽略帧率上限 $cap');
-          }
+        final int sourceBytes;
+        try {
+          sourceBytes = await _deps.fileLength(sourceTemp);
+        } catch (e) {
+          throw VideoToolException(
+            VideoToolErrorMapper.ioError,
+            detail: e.toString(),
+          );
         }
+        token?.throwIfCancelled();
+        final capabilities = compressOptions.codec == CompressCodec.hevc
+            ? await _deps.compressionCapabilities()
+            : VideoEncoderCapabilities.none;
+        token?.throwIfCancelled();
+        final plan = VideoCompressPlanner.plan(
+          probe: probe,
+          options: compressOptions,
+          mediaExtension: source.mediaExtension,
+          sourcePlainBytes: sourceBytes,
+          capabilities: capabilities,
+        );
+        if (plan.skipBeforeTransform) {
+          throw const VideoToolException(
+            VideoToolErrorMapper.compressPreflightNoGain,
+          );
+        }
+        compressPlan = plan;
+        sourcePlainBytes = sourceBytes;
       }
 
       final outputTemp = TempFileNames.videoToolOutput(cacheDir);
-      pinnedTemps.add(PinnedVideoToolTemp(outputTemp, _deps.pinTemp(outputTemp)));
+      pinnedTemps
+          .add(PinnedVideoToolTemp(outputTemp, _deps.pinTemp(outputTemp)));
       const transformStart = VideoToolsConfig.singleDecryptWeight;
       const transformEnd =
           transformStart + VideoToolsConfig.singleTransformWeight;
@@ -376,25 +386,58 @@ class VideoToolPipeline {
         ],
         outputPath: outputTemp,
         hasAudio: probe.hasAudio,
-        videoBitrateKbps: videoBitrate,
-        audioBitrateKbps: audioBitrate,
-        targetWidth: targetWidth,
-        targetHeight: targetHeight,
+        videoBitrateKbps:
+            compressPlan == null ? null : compressOptions!.videoBitrateKbps,
+        audioBitrateKbps: compressPlan?.audioBitrateKbps,
+        targetWidth: compressPlan?.targetWidth,
+        targetHeight: compressPlan?.targetHeight,
         fastMode: trimMode.isFast,
-        targetFrameRate: targetFrameRate,
+        frameRateCap: compressPlan?.frameRateCap,
+        videoCodec: compressPlan?.codec ?? CompressCodec.h264,
+        copyAudio: compressPlan?.copyAudio ?? false,
       );
-      final diagnostics = await _stages.transform(
-        spec: spec,
-        token: token,
-        label: operationLabel,
-        phaseStart: transformStart,
-        phaseEnd: transformEnd,
-        onProgress: onProgress,
-        overallTimeout:
-            VideoToolsConfig.transformOverallTimeout(contentDurationMs),
-        stallTimeout: VideoToolsConfig.transformStallTimeout,
-      );
+      VideoTransformDiagnostics? diagnostics;
+      try {
+        diagnostics = await _stages.transform(
+          spec: spec,
+          token: token,
+          label: operationLabel,
+          phaseStart: transformStart,
+          phaseEnd: transformEnd,
+          onProgress: onProgress,
+          overallTimeout:
+              VideoToolsConfig.transformOverallTimeout(contentDurationMs),
+          stallTimeout: VideoToolsConfig.transformStallTimeout,
+        );
+      } on VideoToolException catch (e) {
+        if (compressPlan?.codec == CompressCodec.hevc &&
+            (e.code == VideoToolErrorMapper.encodeFailed ||
+                e.code == VideoToolErrorMapper.startFailed)) {
+          throw const VideoToolException(
+            VideoToolErrorMapper.videoCodecUnsupported,
+          );
+        }
+        rethrow;
+      }
       token?.throwIfCancelled();
+      if (compressPlan != null) {
+        final int outputBytes;
+        try {
+          outputBytes = await _deps.fileLength(outputTemp);
+        } catch (e) {
+          throw VideoToolException(
+            VideoToolErrorMapper.ioError,
+            detail: e.toString(),
+          );
+        }
+        token?.throwIfCancelled();
+        if (!VideoCompressPlanner.hasMeaningfulSaving(
+          sourcePlainBytes: sourcePlainBytes!,
+          outputPlainBytes: outputBytes,
+        )) {
+          throw const VideoToolException(VideoToolErrorMapper.compressNoGain);
+        }
+      }
       await _stages.save(
         plainPath: outputTemp,
         output: picked,

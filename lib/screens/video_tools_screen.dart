@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../config/video_tools.dart';
 import '../models/video_item.dart';
 import '../providers/video_list_provider.dart';
+import '../services/compress_options_store.dart';
 import '../services/video_tool_validation.dart';
 import '../theme/app_font_size.dart';
 import '../theme/app_spacing.dart';
@@ -51,7 +52,9 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
   @override
   void initState() {
     super.initState();
-    _workflow = VideoToolsWorkflow();
+    _workflow = VideoToolsWorkflow(
+      compressOptionsStore: CompressOptionsStore(),
+    );
     _preview = widget.previewController ?? VideoToolsPreviewController();
     _preview.onSourceReady = (video, durationMs) {
       _workflow.setSource(video, durationMs);

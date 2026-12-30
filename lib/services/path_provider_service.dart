@@ -54,6 +54,12 @@ class PathProviderService {
     return _downloadDir!;
   }
 
+  /// 获取 MewTool 共享配置根目录（Download/MewTool，卸载重装后可读取的持久化配置）
+  static Future<String> getMewToolDir() async {
+    final download = await getDownloadDir();
+    return p.join(download, p.dirname(lockVideoDirName));
+  }
+
   /// 获取加密视频存储根目录
   static Future<String> getLockVideoDir() async {
     final download = await getDownloadDir();
