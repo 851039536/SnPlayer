@@ -364,6 +364,8 @@ class _VideoListScreenState extends State<VideoListScreen>
         onRefresh: _refresh,
         child: CustomScrollView(
           controller: _scrollController,
+          // 少量/空列表也能下拉刷新（否则内容不足一屏时默认物理禁止拖动）
+          physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             SliverToBoxAdapter(
               child: VideoToolTaskBanner(
@@ -423,18 +425,31 @@ class _VideoListScreenState extends State<VideoListScreen>
     );
   }
 
+  /// 切换筛选/排序/搜索/视图后回到顶部，避免停留在新列表中间或空白区
+  void _jumpListToTop() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    if (_scrollController.position.pixels != 0) {
+      _scrollController.jumpTo(0);
+    }
+  }
+
   void _onSearchChanged(String query) {
     context.read<VideoListProvider>().setSearchQuery(query);
+    _jumpListToTop();
     _reloadVisibleThumbnails();
   }
 
   void _toggleViewMode() {
     context.read<VideoListProvider>().toggleViewMode();
+    _jumpListToTop();
     _reloadVisibleThumbnails();
   }
 
   void _applySort(VideoSortOption option) {
     context.read<VideoListProvider>().setSortOption(option);
+    _jumpListToTop();
     _reloadVisibleThumbnails();
   }
 
@@ -455,6 +470,7 @@ class _VideoListScreenState extends State<VideoListScreen>
           selectedFolder: folderProvider.selectedFolder,
           onSelect: (folderName) {
             folderProvider.selectFolder(folderName);
+            _jumpListToTop();
             _reloadVisibleThumbnails();
           },
           onManage: () =>
@@ -471,6 +487,7 @@ class _VideoListScreenState extends State<VideoListScreen>
         video,
         context.read<VideoListProvider>(),
       ),
+      onImport: () => unawaited(_startImport()),
     );
   }
 }

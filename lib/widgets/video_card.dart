@@ -72,7 +72,7 @@ class VideoCard extends StatelessWidget {
       color: AppColors.textPrimary,
       height: 1.35,
     );
-    final meta = video.sizeAndTimeLabel;
+    final meta = video.cardMetaLabel;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(

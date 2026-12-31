@@ -92,6 +92,10 @@ class VideoItem {
   String get sizeAndTimeLabel =>
       '$formattedSize · ${FileUtils.formatDateTimeMinute(encryptedAt)}';
 
+  /// 网格卡片窄宽度用的短「大小 · 短日期」文案（当年省略年份，避免被截断）
+  String get cardMetaLabel =>
+      '$formattedSize · ${FileUtils.formatDateTimeShort(encryptedAt)}';
+
   /// 选择器/压缩队列共用的「时长 · 分辨率 · 大小」文案
   String get mediaMetaLabel {
     final parts = <String>[

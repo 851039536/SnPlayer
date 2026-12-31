@@ -67,6 +67,16 @@ class FileUtils {
     return '$date $time';
   }
 
+  /// 短日期时间（卡片等窄空间展示）：当年 `MM-dd HH:mm`，跨年 `yyyy-MM-dd`
+  static String formatDateTimeShort(DateTime dt, {DateTime? now}) {
+    final reference = now ?? DateTime.now();
+    if (dt.year == reference.year) {
+      return '${_two(dt.month)}-${_two(dt.day)} '
+          '${_two(dt.hour)}:${_two(dt.minute)}';
+    }
+    return '${dt.year}-${_two(dt.month)}-${_two(dt.day)}';
+  }
+
   /// 格式化日期时间为 `yyyy-MM-dd HH:mm:ss`（本地时区，展示用）
   static String formatDateTime(DateTime dt) {
     final date = '${dt.year}-${_two(dt.month)}-${_two(dt.day)}';

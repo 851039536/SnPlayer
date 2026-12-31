@@ -1,6 +1,7 @@
-// test/file_utils_test.dart — 时间格式化工具单测（播放时间 m:ss / h:mm:ss 与分钟精度日期）
+// test/file_utils_test.dart — 时间格式化工具与列表标签单测（播放时间 m:ss / h:mm:ss、分钟精度日期与卡片短日期）
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sn_player/models/video_item.dart';
 import 'package:sn_player/utils/file_utils.dart';
 
 void main() {
@@ -36,5 +37,36 @@ void main() {
       FileUtils.formatDateTimeMinute(DateTime(2026, 3, 5, 8, 7, 9)),
       '2026-03-05 08:07',
     );
+  });
+
+  group('FileUtils.formatDateTimeShort', () {
+    final now = DateTime(2026, 12, 31);
+
+    test('当年省略年份为 MM-dd HH:mm', () {
+      expect(
+        FileUtils.formatDateTimeShort(DateTime(2026, 3, 5, 8, 7), now: now),
+        '03-05 08:07',
+      );
+    });
+
+    test('跨年显示完整日期 yyyy-MM-dd', () {
+      expect(
+        FileUtils.formatDateTimeShort(DateTime(2025, 12, 30, 20, 44), now: now),
+        '2025-12-30',
+      );
+    });
+  });
+
+  test('VideoItem 卡片标签用短日期，列表标签保持完整日期', () {
+    final year = DateTime.now().year;
+    final item = VideoItem(
+      id: 'v1',
+      encPath: '/tmp/sn3_v1.enc',
+      displayName: 'v.mp4',
+      fileSize: 1024 * 1024,
+      encryptedAt: DateTime(year, 3, 5, 8, 7),
+    );
+    expect(item.cardMetaLabel, '1.0 MB · 03-05 08:07');
+    expect(item.sizeAndTimeLabel, '1.0 MB · $year-03-05 08:07');
   });
 }

@@ -1,5 +1,6 @@
-// test/grid_geometry_test.dart — 网格几何纯函数单测（项高/可见区间/clamp 边界/响应式列数）
+// test/grid_geometry_test.dart — 网格几何纯函数单测（项高/信息区高度/可见区间/clamp 边界/响应式列数）
 
+import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sn_player/config/grid_layout.dart';
 import 'package:sn_player/utils/grid_geometry.dart';
@@ -13,12 +14,26 @@ void main() {
     expect(GridLayout.columnsForWidth(900), 4);
   });
 
-  test('项高 = 16:9 缩略图高度 + 固定信息区高度', () {
+  test('项高 = 16:9 缩略图高度 + 动态信息区高度', () {
     const itemWidth = 100.0;
+    final infoHeight = GridGeometry.cardInfoHeight(TextScaler.noScaling);
+    expect(infoHeight, greaterThanOrEqualTo(GridLayout.cardInfoMinHeight));
     expect(
-      GridGeometry.itemHeight(itemWidth),
-      closeTo(itemWidth * 9 / 16 + GridLayout.cardInfoHeight, 0.001),
+      GridGeometry.itemHeight(itemWidth, infoHeight),
+      closeTo(itemWidth * 9 / 16 + infoHeight, 0.001),
     );
+  });
+
+  test('卡片信息区随文字缩放增高并封顶 1.3 倍（两行标题 + 元信息）', () {
+    final base = GridGeometry.cardInfoHeight(TextScaler.noScaling);
+    final scaled = GridGeometry.cardInfoHeight(const TextScaler.linear(1.3));
+    final beyond = GridGeometry.cardInfoHeight(const TextScaler.linear(2.0));
+
+    expect(base, GridLayout.cardInfoMinHeight);
+    expect(scaled, greaterThan(base));
+    // 两行标题 14×1.35×2 + 元信息 12×1.5，均按 1.3 缩放，加间距 4 与内边距 24
+    expect(scaled, closeTo((37.8 * 1.3 + 18 * 1.3 + 28).ceilToDouble(), 0.001));
+    expect(beyond, scaled, reason: '缩放封顶与卡片内展示一致');
   });
 
   test('首屏可见区间从 0 开始且不超过总数', () {

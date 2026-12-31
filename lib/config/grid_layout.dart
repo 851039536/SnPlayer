@@ -25,8 +25,11 @@ class GridLayout {
   /// 卡片缩略图宽高比（对齐 fnEncryptedPlayer 的 16:9）
   static const double thumbnailAspectRatio = 16 / 9;
 
-  /// 卡片信息区固定高度（名称最多 2 行 14px + 元信息 12px + 内边距）
-  static const double cardInfoHeight = 78.0;
+  /// 卡片信息区最小高度
+  ///
+  /// 实际高度由 `GridGeometry.cardInfoHeight(TextScaler)` 按系统文字缩放动态计算
+  /// （两行标题 + 一行元信息，保证两行标题不被裁切），此处仅保留基准值说明。
+  static const double cardInfoMinHeight = 84.0;
 
   /// 按可用宽度返回列数
   ///

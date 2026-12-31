@@ -79,12 +79,15 @@ class VisibleThumbnailScheduler {
 
     final viewportHeight = _scrollController.position.viewportDimension;
     final mode = provider.viewMode;
+    final textScaler = MediaQuery.textScalerOf(context)
+        .clamp(maxScaleFactor: GridGeometry.cardMaxTextScaleFactor);
     final range = mode == VideoViewMode.grid
         ? GridGeometry.visibleRange(
             viewportWidth: MediaQuery.of(context).size.width,
             scrollOffset: _scrollController.offset,
             viewportHeight: viewportHeight,
             itemCount: videos.length,
+            infoHeight: GridGeometry.cardInfoHeight(textScaler),
             preloadRows: _preloadRows,
           )
         : GridGeometry.visibleRangeForList(

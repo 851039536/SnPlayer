@@ -31,56 +31,60 @@ class VideoListTile extends StatelessWidget {
     );
     final meta = video.sizeAndTimeLabel;
 
-    return SizedBox(
-      height: ListLayout.itemExtent,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: ListLayout.horizontalPadding,
-          ),
-          decoration: const BoxDecoration(
-            border: Border(
-              bottom: BorderSide(color: AppColors.borderMuted, width: 1),
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: SizedBox(
+        height: ListLayout.itemExtent,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: ListLayout.horizontalPadding,
             ),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: video.listTitle,
-                        style: titleStyle,
-                      ),
-                      if (video.lockedNameHint != null)
+            decoration: const BoxDecoration(
+              border: Border(
+                bottom: BorderSide(color: AppColors.borderMuted, width: 1),
+              ),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
                         TextSpan(
-                          text: video.lockedNameHint!,
-                          style: titleStyle?.copyWith(
-                            color: AppColors.textMuted,
-                            fontSize: AppFontSize.xs,
-                          ),
+                          text: video.listTitle,
+                          style: titleStyle,
                         ),
-                    ],
+                        if (video.lockedNameHint != null)
+                          TextSpan(
+                            text: video.lockedNameHint!,
+                            style: titleStyle?.copyWith(
+                              color: AppColors.textMuted,
+                              fontSize: AppFontSize.xs,
+                            ),
+                          ),
+                      ],
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
+                ),
+                if (processingState != null) ...[
+                  const SizedBox(width: AppSpacing.spacing2),
+                  ProcessingBadge(state: processingState!),
+                ],
+                const SizedBox(width: AppSpacing.spacing3),
+                Text(
+                  meta,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: AppColors.textMuted,
+                  ),
                 ),
-              ),
-              if (processingState != null) ...[
-                const SizedBox(width: AppSpacing.spacing2),
-                ProcessingBadge(state: processingState!),
               ],
-              const SizedBox(width: AppSpacing.spacing3),
-              Text(
-                meta,
-                maxLines: 1,
-                style: textTheme.bodySmall?.copyWith(
-                  color: AppColors.textMuted,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),

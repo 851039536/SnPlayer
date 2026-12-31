@@ -9,6 +9,7 @@ import '../models/video_item.dart';
 import '../models/video_sort.dart';
 import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
+import '../theme/app_sizes.dart';
 import '../utils/grid_geometry.dart';
 import 'status_view.dart';
 import 'video_card.dart';
@@ -32,7 +33,10 @@ typedef _CollectionData = ({
 class VideoCollection extends StatelessWidget {
   final void Function(VideoItem video) onTap;
 
-  const VideoCollection({super.key, required this.onTap});
+  /// 空目录态「导入视频」按钮回调（为空时不显示按钮）
+  final VoidCallback? onImport;
+
+  const VideoCollection({super.key, required this.onTap, this.onImport});
 
   @override
   Widget build(BuildContext context) {
@@ -56,23 +60,37 @@ class VideoCollection extends StatelessWidget {
                     title: '没有匹配的视频',
                     message: '换个关键词，或清除搜索查看全部内容',
                   )
-                : const StatusView(
+                : StatusView(
                     icon: Icons.video_library_outlined,
                     title: '此目录为空',
-                    message: '点击右上角导入加密视频',
+                    message: '导入加密视频后会显示在这里',
+                    action: onImport == null
+                        ? null
+                        : FilledButton.icon(
+                            onPressed: onImport,
+                            icon: const Icon(
+                              Icons.add_rounded,
+                              size: AppSizes.iconXs,
+                            ),
+                            label: const Text('导入视频'),
+                          ),
                   ),
           );
         }
 
         return data.mode == VideoViewMode.grid
-            ? _buildGrid(data.videos)
+            ? _buildGrid(context, data.videos)
             : _buildList(data.videos);
       },
     );
   }
 
-  Widget _buildGrid(List<VideoItem> videos) {
-    // 列数、间距与项高走 GridLayout/GridGeometry 单一来源，与可见区估算保持一致
+  Widget _buildGrid(BuildContext context, List<VideoItem> videos) {
+    // 列数、间距与项高走 GridLayout/GridGeometry 单一来源，与可见区估算保持一致；
+    // 信息区高度随系统文字缩放变化（封顶 1.3 与卡片内一致），可见区调度器传同一值。
+    final textScaler = MediaQuery.textScalerOf(context)
+        .clamp(maxScaleFactor: GridGeometry.cardMaxTextScaleFactor);
+    final infoHeight = GridGeometry.cardInfoHeight(textScaler);
     return SliverLayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.crossAxisExtent;
@@ -88,7 +106,7 @@ class VideoCollection extends StatelessWidget {
               crossAxisCount: columns,
               mainAxisSpacing: GridLayout.gridSpacing,
               crossAxisSpacing: GridLayout.gridSpacing,
-              mainAxisExtent: GridGeometry.itemHeight(itemWidth),
+              mainAxisExtent: GridGeometry.itemHeight(itemWidth, infoHeight),
             ),
             delegate: SliverChildBuilderDelegate(
               (context, index) {
