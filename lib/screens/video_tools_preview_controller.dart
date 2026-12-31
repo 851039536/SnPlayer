@@ -61,7 +61,7 @@ class VideoToolsPreviewController extends ChangeNotifier {
   int? _pendingSeekMs;
   VideoItem? _video;
   int _durationMs = 0;
-  int _positionMs = 0;
+  final ValueNotifier<int> _position = ValueNotifier<int>(0);
 
   static const String _seekErrorText = '定位失败，请重试';
 
@@ -73,7 +73,10 @@ class VideoToolsPreviewController extends ChangeNotifier {
   bool get hasSource => _video != null && _controller != null;
   VideoItem? get video => _video;
   int get durationMs => _durationMs;
-  int get positionMs => _positionMs;
+  int get positionMs => _position.value;
+
+  /// 播放/定位位置（高频变化，仅订阅它的控件需要重建）
+  ValueListenable<int> get positionListenable => _position;
   double? get decryptProgress => _decryptProgress;
   String? get error => _error;
   String? get switchError => _switchError;
@@ -154,7 +157,7 @@ class VideoToolsPreviewController extends ChangeNotifier {
       _controllerEpoch++;
       _video = video;
       _durationMs = durationMs;
-      _positionMs =
+      _position.value =
           newController.value.position.inMilliseconds.clamp(0, durationMs);
       _isPlaying = newController.value.isPlaying;
       _seeking = false;
@@ -228,8 +231,10 @@ class VideoToolsPreviewController extends ChangeNotifier {
       }
       return;
     }
-    if (position != _positionMs || playing != _isPlaying) {
-      _positionMs = position;
+    if (position != _position.value) {
+      _position.value = position;
+    }
+    if (playing != _isPlaying) {
       _isPlaying = playing;
       notifyListeners();
     }
@@ -240,9 +245,8 @@ class VideoToolsPreviewController extends ChangeNotifier {
       return;
     }
     final target = ms.clamp(0, _durationMs < 0 ? 0 : _durationMs);
-    if (target != _positionMs) {
-      _positionMs = target;
-      notifyListeners();
+    if (target != _position.value) {
+      _position.value = target;
     }
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) {
@@ -269,7 +273,8 @@ class VideoToolsPreviewController extends ChangeNotifier {
         if (!_disposed && epoch == _controllerEpoch) {
           // 乐观更新的位置回滚为控制器实际位置，避免显示时间与画面不一致
           final actual = controller.value.position.inMilliseconds;
-          _positionMs = actual.clamp(0, _durationMs < 0 ? 0 : _durationMs);
+          _position.value =
+              actual.clamp(0, _durationMs < 0 ? 0 : _durationMs);
           _switchError = _seekErrorText;
           notifyListeners();
         }
@@ -334,7 +339,7 @@ class VideoToolsPreviewController extends ChangeNotifier {
     _controller = null;
     _video = null;
     _durationMs = 0;
-    _positionMs = 0;
+    _position.value = 0;
     _isPlaying = false;
     _seeking = false;
     _pendingSeekMs = null;
@@ -372,6 +377,7 @@ class VideoToolsPreviewController extends ChangeNotifier {
     _controller = null;
     _seeking = false;
     _pendingSeekMs = null;
+    _position.dispose();
     if (session != null) {
       // ToolPreviewSession.dispose 内部 try/finally 释放控制器与播放源，不会再抛
       unawaited(session.dispose());

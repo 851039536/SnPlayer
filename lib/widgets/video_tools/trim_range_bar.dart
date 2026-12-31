@@ -1,20 +1,23 @@
 // lib/widgets/video_tools/trim_range_bar.dart — 裁剪时间轴（单行/精细两行，双把手拖动与轨道定位）
 
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../models/video_crop_range.dart';
-import '../../theme/app_font_size.dart';
-import '../../theme/app_spacing.dart';
-import '../../utils/video_tool_trim_range.dart';
+import '../../utils/coalescing_throttle.dart';import '../../utils/video_tool_trim_range.dart';
 import 'trim_range_row.dart';
-
-enum _DragMode { start, end, scrub }
+import 'trim_timeline_hit.dart';
 
 /// 裁剪时间轴
 ///
 /// 对齐参考项目：单行或按时间顺序折成上下两行；选区外暗区、选区高亮、播放头、
 /// 两个 8px 握柄（宽命中区）。手柄拖动更新边界并预览该边界；轨道点击/拖动定位。
+///
+/// 交互直接用指针事件（与播放器手势层同策略），按下点相对握柄锚点的偏移被
+/// 保留，越过判定阈值后立即按全程位移计算，拖动过程零跳变、零滞后；纵向占优
+/// 时放弃本次手势，交给外层滚动。拖动中只回调 [onRangePreview] 供读数展示，
+/// 松手才通过 [onRangeChanged] 提交一次；定位 seek 经过合并节流并补发尾帧。
 class TrimRangeBar extends StatefulWidget {
   final int durationMs;
   final int startMs;
@@ -26,6 +29,12 @@ class TrimRangeBar extends StatefulWidget {
   final ValueChanged<VideoCropRange> onRangeChanged;
   final ValueChanged<int> onSeek;
   final VoidCallback? onRequestPause;
+
+  /// 拖动中的临时区间（每帧变化，仅用于读数展示，不提交状态）
+  final ValueChanged<VideoCropRange>? onRangePreview;
+
+  /// 拖动即将开始（用于作废在途关键帧吸附）
+  final VoidCallback? onDragStarted;
 
   /// 起点把手拖动结束时回调（用于快速模式关键帧吸附）
   final VoidCallback? onRangeCommitted;
@@ -41,6 +50,8 @@ class TrimRangeBar extends StatefulWidget {
     this.enabled = true,
     required this.onRangeChanged,
     required this.onSeek,
+    this.onRangePreview,
+    this.onDragStarted,
     this.onRequestPause,
     this.onRangeCommitted,
   });
@@ -51,196 +62,174 @@ class TrimRangeBar extends StatefulWidget {
 
 class _TrimRangeBarState extends State<TrimRangeBar> {
   static const double _rowHeight = TrimTimelineMetrics.rowHeight;
-  static const double _handleHitRadius = 24;
-  static const int _emitIntervalMs = 80;
+  static const Duration _seekEmitInterval = Duration(milliseconds: 80);
 
-  int? _pendingRangeStartMs;
-  int? _pendingRangeEndMs;
-  int? _pendingSeekMs;
-  DateTime _lastRangeEmitAt = DateTime.fromMillisecondsSinceEpoch(0);
-  DateTime _lastSeekEmitAt = DateTime.fromMillisecondsSinceEpoch(0);
+  late final CoalescingThrottle<int> _seekThrottle = CoalescingThrottle<int>(
+    interval: _seekEmitInterval,
+    onEmit: (ms) => widget.onSeek(ms),
+  );
 
-  _DragMode? _dragMode;
-  double _dragStartX = 0;
-  double _dragLastX = 0;
-  double _dragRowWidth = 0;
-  int _dragRowStartMs = 0;
-  int _dragRowSpanMs = 0;
-  int _dragAnchorMs = 0;
+  double _trackWidth = 0;
+  int? _pointerId;
+  Offset? _downPosition;
+  bool _abandoned = false;
+  TrimDragMode? _dragMode;
+  bool _fineAdjusting = false;
   int _calcStartMs = 0;
   int _calcEndMs = 0;
   int _calcScrubMs = 0;
+  double _grabOffsetPx = 0;
+  double _dragLastX = 0;
+  int _dragAnchorMs = 0;
+  int _dragRowStartMs = 0;
+  int _dragRowSpanMs = 0;
+  int? _lastSubmittedSeekMs;
 
-  void _endDrag() {
-    final mode = _dragMode;
-    if (mode == null) {
+  @override
+  void didUpdateWidget(covariant TrimRangeBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final sourceChanged = oldWidget.durationMs != widget.durationMs;
+    if (_pointerId != null && (!widget.enabled || sourceChanged)) {
+      _seekThrottle.cancel();
+      _resetPointer();
+      _dragMode = null;
+      _fineAdjusting = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _seekThrottle.dispose();
+    super.dispose();
+  }
+
+  void _resetPointer() {
+    _pointerId = null;
+    _downPosition = null;
+    _abandoned = false;
+    _lastSubmittedSeekMs = null;
+  }
+
+  void _onPointerDown(PointerDownEvent event) {
+    if (!widget.enabled || widget.durationMs <= 0 || _pointerId != null) {
       return;
     }
-    if (mode != _DragMode.scrub) {
-      _flushRangeEmit();
-    }
-    _flushSeekEmit();
-    setState(() => _dragMode = null);
-    if (mode == _DragMode.start) {
-      widget.onRangeCommitted?.call();
-    }
+    _pointerId = event.pointer;
+    _downPosition = event.localPosition;
+    _abandoned = false;
   }
 
-  void _scheduleRangeEmit() {
-    _pendingRangeStartMs = _calcStartMs;
-    _pendingRangeEndMs = _calcEndMs;
-    final now = DateTime.now();
-    if (now.difference(_lastRangeEmitAt).inMilliseconds >= _emitIntervalMs) {
-      _flushRangeEmit();
-    }
-  }
-
-  void _flushRangeEmit() {
-    final start = _pendingRangeStartMs;
-    final end = _pendingRangeEndMs;
-    if (start == null || end == null) {
+  void _onPointerMove(PointerMoveEvent event) {
+    if (event.pointer != _pointerId || _abandoned) {
       return;
     }
-    _pendingRangeStartMs = null;
-    _pendingRangeEndMs = null;
-    _lastRangeEmitAt = DateTime.now();
-    widget.onRangeChanged(VideoCropRange(startMs: start, endMs: end));
-  }
-
-  void _scheduleSeekEmit(int ms) {
-    _pendingSeekMs = ms;
-    final now = DateTime.now();
-    if (now.difference(_lastSeekEmitAt).inMilliseconds >= _emitIntervalMs) {
-      _flushSeekEmit();
-    }
-  }
-
-  void _flushSeekEmit() {
-    final target = _pendingSeekMs;
-    if (target == null) {
+    final down = _downPosition;
+    if (down == null) {
       return;
     }
-    _pendingSeekMs = null;
-    _lastSeekEmitAt = DateTime.now();
-    widget.onSeek(target);
-  }
-
-  int _rowIndexAt(double dy, int rowCount) {
-    if (rowCount <= 1) {
-      return 0;
-    }
-    final index = (dy / _rowHeight).floor();
-    return index.clamp(0, rowCount - 1);
-  }
-
-  double _anchorX(int ms, TrimTimelineRow row, double width) {
-    if (row.spanMs <= 0) {
-      return 0;
-    }
-    final fraction = ((ms - row.startMs) / row.spanMs).clamp(0.0, 1.0);
-    return fraction * width;
-  }
-
-  _DragMode? _hitHandle(
-    Offset local,
-    double width,
-    List<TrimTimelineRow> rows,
-  ) {
-    final rowIndex = _rowIndexAt(local.dy, rows.length);
-    final row = rows[rowIndex];
-    final startRow = trimBoundaryRow(true, widget.startMs, rows);
-    final endRow = trimBoundaryRow(false, widget.endMs, rows);
-    double? startDistance;
-    double? endDistance;
-    if (rowIndex == startRow) {
-      startDistance = (local.dx - _anchorX(widget.startMs, row, width)).abs();
-    }
-    if (rowIndex == endRow) {
-      endDistance = (local.dx - _anchorX(widget.endMs, row, width)).abs();
-    }
-    if (startDistance != null && startDistance <= _handleHitRadius) {
-      if (endDistance == null ||
-          endDistance > _handleHitRadius ||
-          startDistance <= endDistance) {
-        return _DragMode.start;
+    final local = event.localPosition;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    if (_dragMode == null) {
+      final dx = local.dx - down.dx;
+      final dy = local.dy - down.dy;
+      if (dx.abs() < kTouchSlop && dy.abs() < kTouchSlop) {
+        return;
       }
-    }
-    if (endDistance != null && endDistance <= _handleHitRadius) {
-      return _DragMode.end;
-    }
-    return null;
-  }
-
-  void _onDragStart(
-    DragStartDetails details,
-    double width,
-    List<TrimTimelineRow> rows,
-  ) {
-    if (!widget.enabled || widget.durationMs <= 0) {
+      if (dy.abs() > dx.abs()) {
+        // 纵向占优：交给外层滚动，等抬起再重置指针
+        _abandoned = true;
+        return;
+      }
+      _beginDrag(down, local, shift);
+      if (_dragMode == null) {
+        return;
+      }
       return;
     }
-    final local = details.localPosition;
-    final rowIndex = _rowIndexAt(local.dy, rows.length);
+    if (_dragMode == TrimDragMode.scrub) {
+      _updateScrub(local.dx, shift);
+    } else {
+      _updateHandle(local.dx, shift);
+    }
+  }
+
+  void _onPointerUp(PointerUpEvent event) {
+    if (event.pointer != _pointerId) {
+      return;
+    }
+    if (_dragMode != null) {
+      _finishDrag();
+      return;
+    }
+    final down = _downPosition;
+    final abandoned = _abandoned;
+    _resetPointer();
+    if (abandoned || down == null) {
+      return;
+    }
+    _handleTap(event.localPosition);
+  }
+
+  void _onPointerCancel(PointerCancelEvent event) {
+    if (event.pointer != _pointerId) {
+      return;
+    }
+    if (_dragMode != null) {
+      _finishDrag();
+      return;
+    }
+    _resetPointer();
+  }
+
+  void _beginDrag(Offset down, Offset current, bool shift) {
+    final width = _trackWidth;
+    if (width <= 0) {
+      return;
+    }
+    final rows = trimTimelineRows(widget.durationMs, widget.fineTwoRows);
+    final rowIndex = trimRowIndexAt(down.dy, _rowHeight, rows.length);
     final row = rows[rowIndex];
-    _dragRowWidth = width;
-    _dragRowStartMs = row.startMs;
-    _dragRowSpanMs = row.spanMs;
-    _dragStartX = local.dx;
-    _dragLastX = local.dx;
     _calcStartMs = widget.startMs;
     _calcEndMs = widget.endMs;
-
-    final hit = _hitHandle(local, width, rows);
+    _dragRowStartMs = row.startMs;
+    _dragRowSpanMs = row.spanMs;
+    _dragLastX = down.dx;
+    final hit = _hitHandleAt(down, width, rows);
     if (hit != null) {
       _dragMode = hit;
-      _dragAnchorMs = hit == _DragMode.start ? widget.startMs : widget.endMs;
+      _dragAnchorMs = hit == TrimDragMode.start ? widget.startMs : widget.endMs;
+      _grabOffsetPx = down.dx - trimAnchorX(_dragAnchorMs, row, width);
+      _fineAdjusting = shift;
+      widget.onDragStarted?.call();
       setState(() {});
+      _updateHandle(current.dx, shift);
       return;
     }
-    _dragMode = _DragMode.scrub;
-    _calcScrubMs = row.startMs +
-        trimMsFromPointer(local.dx, 0, width, row.spanMs);
+    _dragMode = TrimDragMode.scrub;
+    _fineAdjusting = shift;
+    _calcScrubMs =
+        row.startMs + trimMsFromPointer(down.dx, 0, width, row.spanMs);
     if (widget.pauseOnScrub) {
       widget.onRequestPause?.call();
     }
-    widget.onSeek(_calcScrubMs);
     setState(() {});
+    _updateScrub(current.dx, shift, force: true);
   }
 
-  void _onDragUpdate(
-    DragUpdateDetails details,
-    List<TrimTimelineRow> rows,
-  ) {
+  void _updateHandle(double x, bool shift) {
     final mode = _dragMode;
     if (mode == null) {
       return;
     }
-    final x = details.localPosition.dx;
-    final shift = HardwareKeyboard.instance.isShiftPressed;
-    if (mode == _DragMode.scrub) {
-      final lower = _dragRowStartMs;
-      final upper = _dragRowStartMs + _dragRowSpanMs;
-      int next;
-      if (shift) {
-        next = trimShiftScrubTarget(
-          _calcScrubMs,
-          x,
-          _dragLastX,
-          widget.durationMs,
-        ).clamp(lower, upper);
-      } else {
-        next = _dragRowStartMs +
-            trimMsFromPointer(x, 0, _dragRowWidth, _dragRowSpanMs);
-      }
-      _calcScrubMs = next;
-      _dragLastX = x;
-      _scheduleSeekEmit(next);
-      setState(() {});
+    final isStart = mode == TrimDragMode.start;
+    final width = _trackWidth;
+    if (width <= 0) {
       return;
     }
-
-    final isStart = mode == _DragMode.start;
-    final twoRows = _dragRowSpanMs < widget.durationMs;
+    final xEff = x - _grabOffsetPx;
+    final downEff = (_downPosition?.dx ?? 0) - _grabOffsetPx;
+    final twoRows =
+        _dragRowSpanMs > 0 && _dragRowSpanMs < widget.durationMs;
     int target;
     if (twoRows) {
       target = trimRowHandleDragTarget(
@@ -249,53 +238,113 @@ class _TrimRangeBarState extends State<TrimRangeBar> {
         startMs: _calcStartMs,
         endMs: _calcEndMs,
         durationMs: widget.durationMs,
-        pointerX: x,
-        pointerStartX: _dragStartX,
-        trackWidth: _dragRowWidth,
+        pointerX: xEff,
+        pointerStartX: downEff,
+        trackWidth: width,
         rowSpanMs: _dragRowSpanMs,
       );
     } else {
-      final result = trimHandleDragTarget(
+      target = trimHandleDragTarget(
         isStart: isStart,
         startMs: _calcStartMs,
         endMs: _calcEndMs,
         durationMs: widget.durationMs,
-        pointerX: x,
-        lastPointerX: _dragLastX,
+        pointerX: xEff,
+        lastPointerX: _dragLastX - _grabOffsetPx,
         trackLeft: 0,
-        trackWidth: _dragRowWidth,
+        trackWidth: width,
         shiftKey: shift,
-      );
-      target = result.valueMs;
+      ).valueMs;
     }
     _dragLastX = x;
     final changed = isStart ? target != _calcStartMs : target != _calcEndMs;
-    if (isStart) {
-      _calcStartMs = target;
-    } else {
-      _calcEndMs = target;
-    }
     if (changed) {
-      _scheduleRangeEmit();
-      setState(() {});
+      if (isStart) {
+        _calcStartMs = target;
+      } else {
+        _calcEndMs = target;
+      }
+      widget.onRangePreview?.call(
+        VideoCropRange(startMs: _calcStartMs, endMs: _calcEndMs),
+      );
     }
-    _scheduleSeekEmit(target);
+    if (changed || shift != _fineAdjusting) {
+      setState(() => _fineAdjusting = shift);
+    }
+    _submitSeek(target);
   }
 
-  void _onTapUp(
-    TapUpDetails details,
-    double width,
-    List<TrimTimelineRow> rows,
-  ) {
-    if (!widget.enabled || widget.durationMs <= 0 || _dragMode != null) {
+  void _updateScrub(double x, bool shift, {bool force = false}) {
+    final lower = _dragRowStartMs;
+    final upper = _dragRowStartMs + _dragRowSpanMs;
+    int next;
+    if (shift) {
+      next = trimShiftScrubTarget(
+        _calcScrubMs,
+        x,
+        _dragLastX,
+        widget.durationMs,
+      ).clamp(lower, upper);
+    } else {
+      next = _dragRowStartMs +
+          trimMsFromPointer(x, 0, _trackWidth, _dragRowSpanMs);
+    }
+    _dragLastX = x;
+    final changed = next != _calcScrubMs;
+    if (changed) {
+      _calcScrubMs = next;
+    }
+    if (force || changed || shift != _fineAdjusting) {
+      setState(() => _fineAdjusting = shift);
+    }
+    if (changed || force) {
+      _submitSeek(next);
+    }
+  }
+
+  void _submitSeek(int ms) {
+    if (_lastSubmittedSeekMs == ms) {
       return;
     }
-    final local = details.localPosition;
-    if (_hitHandle(local, width, rows) != null) {
+    _lastSubmittedSeekMs = ms;
+    _seekThrottle.submit(ms);
+  }
+
+  void _finishDrag() {
+    final mode = _dragMode;
+    final start = _calcStartMs;
+    final end = _calcEndMs;
+    _resetPointer();
+    if (mode == null) {
       return;
     }
-    final rowIndex = _rowIndexAt(local.dy, rows.length);
-    final row = rows[rowIndex];
+    _seekThrottle.flush();
+    if (mode != TrimDragMode.scrub &&
+        (start != widget.startMs || end != widget.endMs)) {
+      widget.onRangeChanged(VideoCropRange(startMs: start, endMs: end));
+    }
+    if (mode == TrimDragMode.start) {
+      widget.onRangeCommitted?.call();
+    }
+    setState(() {
+      _dragMode = null;
+      _fineAdjusting = false;
+    });
+  }
+
+  void _handleTap(Offset local) {
+    if (!widget.enabled || widget.durationMs <= 0) {
+      return;
+    }
+    final width = _trackWidth;
+    if (width <= 0) {
+      return;
+    }
+    final rows = trimTimelineRows(widget.durationMs, widget.fineTwoRows);
+    if (_hitHandleAt(local, width, rows) != null) {
+      return;
+    }
+    final row = rows[trimRowIndexAt(local.dy, _rowHeight, rows.length)];
     final target =
         row.startMs + trimMsFromPointer(local.dx, 0, width, row.spanMs);
     if (widget.pauseOnScrub) {
@@ -306,10 +355,10 @@ class _TrimRangeBarState extends State<TrimRangeBar> {
 
   int? _draggingRow(List<TrimTimelineRow> rows) {
     final mode = _dragMode;
-    if (mode == null || mode == _DragMode.scrub || rows.length <= 1) {
+    if (mode == null || mode == TrimDragMode.scrub || rows.length <= 1) {
       return null;
     }
-    final isStart = mode == _DragMode.start;
+    final isStart = mode == TrimDragMode.start;
     return trimBoundaryRow(
       isStart,
       isStart ? _calcStartMs : _calcEndMs,
@@ -317,41 +366,66 @@ class _TrimRangeBarState extends State<TrimRangeBar> {
     );
   }
 
+  String? _overlayHint(int? draggingRow) {
+    if (draggingRow != null) {
+      return _fineAdjusting
+          ? '第 ${draggingRow + 1} 行微调 · 精细 0.1 秒/像素'
+          : '正在第 ${draggingRow + 1} 行微调 · 拉到行尾自动换到另一行继续，松开后仍在两行';
+    }
+    if (_fineAdjusting && _dragMode != null) {
+      return '精细调节中 · 0.1 秒/像素';
+    }
+    return null;
+  }
+
+  TrimDragMode? _hitHandleAt(Offset local, double width, List<TrimTimelineRow> rows) {
+    return trimHitHandle(
+      local: local,
+      width: width,
+      rows: rows,
+      rowHeight: _rowHeight,
+      startMs: widget.startMs,
+      endMs: widget.endMs,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final rows = trimTimelineRows(widget.durationMs, widget.fineTwoRows);
-    final draggingRow = _draggingRow(rows);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final dragging = _dragMode;
+    final holdingHandle =
+        dragging == TrimDragMode.start || dragging == TrimDragMode.end;
+    final displayStart = holdingHandle ? _calcStartMs : widget.startMs;
+    final displayEnd = holdingHandle ? _calcEndMs : widget.endMs;
+    final int displayPosition;
+    if (dragging == TrimDragMode.scrub) {
+      displayPosition = _calcScrubMs;
+    } else if (holdingHandle) {
+      displayPosition =
+          dragging == TrimDragMode.start ? _calcStartMs : _calcEndMs;
+    } else {
+      displayPosition = widget.positionMs;
+    }
+    final hint = _overlayHint(_draggingRow(rows));
+    return Stack(
       children: [
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final width = constraints.maxWidth;
-            final dragging = _dragMode;
-            final holdingHandle =
-                dragging == _DragMode.start || dragging == _DragMode.end;
-            final displayStart = holdingHandle ? _calcStartMs : widget.startMs;
-            final displayEnd = holdingHandle ? _calcEndMs : widget.endMs;
-            final displayPosition =
-                dragging == _DragMode.scrub ? _calcScrubMs : widget.positionMs;
-            return GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTapUp: (details) => _onTapUp(details, width, rows),
-              onHorizontalDragStart: (details) {
-                _onDragStart(details, width, rows);
-              },
-              onHorizontalDragUpdate: (details) {
-                _onDragUpdate(details, rows);
-              },
-              onHorizontalDragEnd: (_) => _endDrag(),
-              onHorizontalDragCancel: _endDrag,
-              child: Column(
+        Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: _onPointerDown,
+          onPointerMove: _onPointerMove,
+          onPointerUp: _onPointerUp,
+          onPointerCancel: _onPointerCancel,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              _trackWidth = width;
+              return Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   for (final row in rows)
                     SizedBox(
                       height: _rowHeight,
+                      width: width,
                       child: TrimTimelineRowView(
                         row: row,
                         rows: rows,
@@ -361,30 +435,29 @@ class _TrimRangeBarState extends State<TrimRangeBar> {
                         positionMs: displayPosition,
                         width: width,
                         enabled: widget.enabled,
-                        activeStart: _dragMode == _DragMode.start &&
-                            row.index == trimBoundaryRow(true, displayStart, rows),
-                        activeEnd: _dragMode == _DragMode.end &&
-                            row.index == trimBoundaryRow(false, displayEnd, rows),
+                        activeStart: dragging == TrimDragMode.start &&
+                            row.index ==
+                                trimBoundaryRow(true, displayStart, rows),
+                        activeEnd: dragging == TrimDragMode.end &&
+                            row.index ==
+                                trimBoundaryRow(false, displayEnd, rows),
                       ),
                     ),
                 ],
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
-        if (draggingRow != null)
-          Padding(
-            padding: const EdgeInsets.only(top: AppSpacing.spacing1),
-            child: Text(
-              '正在第 ${draggingRow + 1} 行微调 · 拉到行尾会自动换到另一行继续，松开后仍在两行。',
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.primary,
-                fontSize: AppFontSize.xs,
-              ),
+        if (hint != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: IgnorePointer(
+              child: Center(child: TrimTimelineHintPill(text: hint)),
             ),
           ),
       ],
     );
   }
-
 }

@@ -79,6 +79,7 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
     _preview.onSourceReady = (video, durationMs) {
       _workflow.setSource(video, durationMs);
     };
+    _workflow.onStartSnapped = (snappedMs) => _preview.seekTo(snappedMs);
     final initial = widget.initialVideo;
     if (initial != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -260,6 +261,7 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
   @override
   void dispose() {
     _preview.onSourceReady = null;
+    _workflow.onStartSnapped = null;
     if (_ownsPreview) {
       _preview.dispose();
     }
@@ -403,6 +405,9 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
           switchError: preview.switchError,
           playing: preview.isPlaying,
           positionMs: preview.positionMs,
+          positionListenable: preview.positionListenable,
+          snapping: workflow.startSnapInFlight,
+          onDragStarted: workflow.cancelStartSnap,
           durationMs: preview.durationMs,
           trimStartMs: workflow.trimStartMs,
           trimEndMs: workflow.trimEndMs,
@@ -434,9 +439,7 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
           onTogglePlay: preview.togglePlay,
           onReplace: processing ? null : () => _pickSource(context),
           onClear: processing ? null : _clearSource,
-          onCut: () {
-            unawaited(workflow.cutToMergeList());
-          },
+          onCut: () => unawaited(workflow.cutToMergeList()),
           onSelectWhole: workflow.selectWhole,
         ),
         const SizedBox(height: AppSpacing.spacing3),
@@ -464,6 +467,7 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
                   source: source,
                   playing: preview.isPlaying,
                   positionMs: preview.positionMs,
+                  positionListenable: preview.positionListenable,
                   durationMs: preview.durationMs,
                   onTogglePlay: preview.togglePlay,
                   onBackToTrim: () => _switchTab(_mergeTab),

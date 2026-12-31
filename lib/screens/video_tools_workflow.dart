@@ -60,6 +60,7 @@ class VideoToolsWorkflow extends ChangeNotifier {
         _mergeError = null;
         _touchClipName();
       },
+      onStartSnapped: (snappedMs) => onStartSnapped?.call(snappedMs),
     );
     unawaited(_restoreCompressOptions());
   }
@@ -150,6 +151,17 @@ class VideoToolsWorkflow extends ChangeNotifier {
     if (mode.isFast) {
       unawaited(snapTrimStartToKeyframe());
     }
+  }
+
+  /// 起点吸附真正生效后的回调（页面用它把预览定位到吸附后的起点）
+  void Function(int snappedMs)? onStartSnapped;
+
+  /// 快速模式起点关键帧吸附是否在途（用于界面提示「正在吸附…」）
+  bool get startSnapInFlight => _keyframeSnap.hasInFlight;
+
+  /// 丢弃在途吸附结果（用户已开始新的拖动）
+  void cancelStartSnap() {
+    _keyframeSnap.invalidate();
   }
 
   /// 快速模式下把当前起点吸附到最近关键帧（协调器只应用最新结果，失败明示）

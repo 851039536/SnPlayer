@@ -2,6 +2,7 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
@@ -332,6 +333,9 @@ class CollapsedPreviewBar extends StatelessWidget {
   final VoidCallback onTogglePlay;
   final VoidCallback onBackToTrim;
 
+  /// 高频播放位置通知源；提供后仅时间文字跟随它重建
+  final ValueListenable<int>? positionListenable;
+
   const CollapsedPreviewBar({
     super.key,
     required this.source,
@@ -340,7 +344,29 @@ class CollapsedPreviewBar extends StatelessWidget {
     required this.durationMs,
     required this.onTogglePlay,
     required this.onBackToTrim,
+    this.positionListenable,
   });
+
+  Widget _buildTimeText(BuildContext context, TextTheme textTheme) {
+    final colorScheme = Theme.of(context).colorScheme;
+    Widget text(int ms) => Text(
+          '${formatVideoToolTime(ms)} / '
+          '${formatVideoToolTime(durationMs)}',
+          style: textTheme.bodySmall?.copyWith(
+            color: colorScheme.primary,
+            fontWeight: FontWeight.w600,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        );
+    final listenable = positionListenable;
+    if (listenable == null) {
+      return text(positionMs);
+    }
+    return ValueListenableBuilder<int>(
+      valueListenable: listenable,
+      builder: (context, ms, _) => text(ms),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -377,15 +403,7 @@ class CollapsedPreviewBar extends StatelessWidget {
             ),
           ),
           const SizedBox(width: AppSpacing.spacing2),
-          Text(
-            '${formatVideoToolTime(positionMs)} / '
-            '${formatVideoToolTime(durationMs)}',
-            style: textTheme.bodySmall?.copyWith(
-              color: colorScheme.primary,
-              fontWeight: FontWeight.w600,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
+          _buildTimeText(context, textTheme),
           const SizedBox(width: AppSpacing.spacing2),
           Expanded(
             child: Text(

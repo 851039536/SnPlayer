@@ -25,13 +25,15 @@ class VideoToolCutFlow {
     required VideoTrimMode Function() trimMode,
     required VoidCallback onChanged,
     required VoidCallback onClipAdded,
+    void Function(int snappedMs)? onStartSnapped,
   })  : _trim = trim,
         _clips = clips,
         _keyframeSnap = keyframeSnap,
         _isProcessing = isProcessing,
         _trimMode = trimMode,
         _onChanged = onChanged,
-        _onClipAdded = onClipAdded;
+        _onClipAdded = onClipAdded,
+        _onStartSnapped = onStartSnapped;
 
   final VideoToolTrimController _trim;
   final VideoToolClipDraftController _clips;
@@ -40,6 +42,7 @@ class VideoToolCutFlow {
   final VideoTrimMode Function() _trimMode;
   final VoidCallback _onChanged;
   final VoidCallback _onClipAdded;
+  final void Function(int snappedMs)? _onStartSnapped;
 
   bool _cutPending = false;
 
@@ -172,28 +175,41 @@ class VideoToolCutFlow {
   /// 快速模式下把当前起点吸附到最近关键帧（协调器只应用最新结果，失败明示）
   ///
   /// [previousCutEndMs] 为上一段裁切终点：吸附结果早于它时在提示中明示重叠与切换精确模式的建议。
-  Future<void> snapTrimStartToKeyframe({int? previousCutEndMs}) {
+  Future<void> snapTrimStartToKeyframe({int? previousCutEndMs}) async {
     final source = _trim.source;
     if (source == null || !_trimMode().isFast) {
-      return Future<void>.value();
+      return;
     }
-    return _keyframeSnap.snap(
-      source: source,
-      requestedStart: _trim.startMs,
-      requestedEnd: _trim.endMs,
-      stillApplicable: (video, start, end) {
-        final current = _trim.source;
-        return current != null &&
-            current.id == video.id &&
-            _trim.startMs == start &&
-            _trim.endMs == end;
-      },
-      apply: (snapped) => _trim.applyKeyframeSnap(
-        snapped,
-        notice: _keyframeSnapNotice(snapped, previousCutEndMs),
-      ),
-      onUnknownChanged: (_) => _onChanged(),
-    );
+    if (!_keyframeSnap.hasInFlight) {
+      // 进入吸附在途状态，界面显示「正在吸附到关键帧…」
+      _onChanged();
+    }
+    try {
+      await _keyframeSnap.snap(
+        source: source,
+        requestedStart: _trim.startMs,
+        requestedEnd: _trim.endMs,
+        stillApplicable: (video, start, end) {
+          final current = _trim.source;
+          return current != null &&
+              current.id == video.id &&
+              _trim.startMs == start &&
+              _trim.endMs == end;
+        },
+        apply: (snapped) {
+          _trim.applyKeyframeSnap(
+            snapped,
+            notice: _keyframeSnapNotice(snapped, previousCutEndMs),
+          );
+          // 预览跟随吸附后的起点，避免画面停在拖动后的位置
+          _onStartSnapped?.call(snapped);
+        },
+        onUnknownChanged: (_) => _onChanged(),
+      );
+    } finally {
+      // 吸附结束（成功/失败/过期）：退出在途提示
+      _onChanged();
+    }
   }
 
   String _keyframeSnapNotice(int snappedMs, int? previousCutEndMs) {
