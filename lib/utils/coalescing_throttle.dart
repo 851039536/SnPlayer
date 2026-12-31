@@ -74,6 +74,9 @@ class CoalescingThrottle<T> {
   }
 
   void _startCooldown() {
+    if (_disposed) {
+      return;
+    }
     _cooldown?.cancel();
     _cooldown = Timer(_interval, () {
       _cooldown = null;

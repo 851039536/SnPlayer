@@ -161,7 +161,11 @@ class VideoToolsWorkflow extends ChangeNotifier {
 
   /// 丢弃在途吸附结果（用户已开始新的拖动）
   void cancelStartSnap() {
+    if (!_keyframeSnap.hasInFlight) {
+      return;
+    }
     _keyframeSnap.invalidate();
+    notifyListeners();
   }
 
   /// 快速模式下把当前起点吸附到最近关键帧（协调器只应用最新结果，失败明示）

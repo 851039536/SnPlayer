@@ -180,34 +180,38 @@ class VideoToolCutFlow {
     if (source == null || !_trimMode().isFast) {
       return;
     }
-    if (!_keyframeSnap.hasInFlight) {
-      // 进入吸附在途状态，界面显示「正在吸附到关键帧…」
+    final wasInFlight = _keyframeSnap.hasInFlight;
+    final snapTask = _keyframeSnap.snap(
+      source: source,
+      requestedStart: _trim.startMs,
+      requestedEnd: _trim.endMs,
+      stillApplicable: (video, start, end) {
+        final current = _trim.source;
+        return current != null &&
+            current.id == video.id &&
+            _trim.startMs == start &&
+            _trim.endMs == end;
+      },
+      apply: (snapped) {
+        final applied = _trim.applyKeyframeSnap(
+          snapped,
+          notice: _keyframeSnapNotice(snapped, previousCutEndMs),
+        );
+        if (applied) {
+          // 预览跟随吸附后的起点，避免画面停在拖动后的位置
+          _onStartSnapped?.call(snapped);
+        }
+      },
+      onUnknownChanged: (_) => _onChanged(),
+    );
+    if (!wasInFlight) {
+      // snap() 内部已同步登记在途状态，此时通知界面才能读到「正在吸附…」
       _onChanged();
     }
     try {
-      await _keyframeSnap.snap(
-        source: source,
-        requestedStart: _trim.startMs,
-        requestedEnd: _trim.endMs,
-        stillApplicable: (video, start, end) {
-          final current = _trim.source;
-          return current != null &&
-              current.id == video.id &&
-              _trim.startMs == start &&
-              _trim.endMs == end;
-        },
-        apply: (snapped) {
-          _trim.applyKeyframeSnap(
-            snapped,
-            notice: _keyframeSnapNotice(snapped, previousCutEndMs),
-          );
-          // 预览跟随吸附后的起点，避免画面停在拖动后的位置
-          _onStartSnapped?.call(snapped);
-        },
-        onUnknownChanged: (_) => _onChanged(),
-      );
+      await snapTask;
     } finally {
-      // 吸附结束（成功/失败/过期）：退出在途提示
+      // 吸附结束（成功/失败/过期/被作废）：退出在途提示
       _onChanged();
     }
   }

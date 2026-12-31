@@ -37,16 +37,25 @@ class VideoToolsKeyframeSnap {
   void reset() {
     _epoch++;
     _unknown = false;
+    _clearInFlight();
   }
 
   /// 仅作废在途结果（如切换裁剪模式），不改未知状态
   void invalidate() {
     _epoch++;
+    _clearInFlight();
   }
 
   void dispose() {
     _disposed = true;
     _epoch++;
+    _clearInFlight();
+  }
+
+  void _clearInFlight() {
+    _inFlight = null;
+    _inFlightStartMs = null;
+    _inFlightEndMs = null;
   }
 
   /// 等待在途吸附结束（无在途立即完成）
@@ -89,9 +98,7 @@ class VideoToolsKeyframeSnap {
       await task;
     } finally {
       if (identical(_inFlight, task)) {
-        _inFlight = null;
-        _inFlightStartMs = null;
-        _inFlightEndMs = null;
+        _clearInFlight();
       }
     }
   }

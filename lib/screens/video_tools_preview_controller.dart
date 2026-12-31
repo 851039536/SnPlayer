@@ -329,6 +329,9 @@ class VideoToolsPreviewController extends ChangeNotifier {
   }
 
   void clear() {
+    if (_disposed) {
+      return;
+    }
     _openGen++;
     _controllerEpoch++;
     _detachTickListener();

@@ -122,16 +122,19 @@ class VideoToolTrimController extends ChangeNotifier {
   }
 
   /// 应用快速模式起点关键帧吸附（终点不变；提示由调用方按吸附结果给出）
-  void applyKeyframeSnap(int snappedStartMs, {required String notice}) {
+  ///
+  /// 返回是否真正应用（起点无效/过近时不改动并返回 false）。
+  bool applyKeyframeSnap(int snappedStartMs, {required String notice}) {
     if (_source == null || snappedStartMs < 0 || snappedStartMs >= _endMs) {
-      return;
+      return false;
     }
     if (_endMs - snappedStartMs < trimMinimumGapMs(_durationMs)) {
-      return;
+      return false;
     }
     _startMs = snappedStartMs;
     _notice = notice;
     notifyListeners();
+    return true;
   }
 
   bool snapEnd(int positionMs) {

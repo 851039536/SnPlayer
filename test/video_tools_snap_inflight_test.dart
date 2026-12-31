@@ -30,7 +30,13 @@ void main() {
     workflow.onStartSnapped = snapped.add;
     workflow.setSource(_video(), 10000);
     workflow.updateRange(const VideoCropRange(startMs: 1500, endMs: 5000));
+    // 吸附开始后的通知中必须能读到「在途」，界面才会显示「正在吸附…」
+    final notifiedInFlight = <bool>[];
+    workflow.addListener(() {
+      notifiedInFlight.add(workflow.startSnapInFlight);
+    });
     final pending = workflow.snapTrimStartToKeyframe();
+    expect(notifiedInFlight, contains(true));
     expect(workflow.startSnapInFlight, isTrue);
     gate.complete(1200);
     await pending;
@@ -39,7 +45,7 @@ void main() {
     expect(snapped, [1200]);
   });
 
-  test('拖动开始作废在途吸附：不改起点也不回调预览定位', () async {
+  test('拖动开始作废在途吸附：立即退出在途状态，不改起点也不回调预览定位', () async {
     final gate = Completer<int?>();
     final workflow = VideoToolsWorkflow(
       snapKeyframe: (video, startMs) => gate.future,
@@ -50,7 +56,9 @@ void main() {
     workflow.setSource(_video(), 10000);
     workflow.updateRange(const VideoCropRange(startMs: 1500, endMs: 5000));
     final pending = workflow.snapTrimStartToKeyframe();
+    expect(workflow.startSnapInFlight, isTrue);
     workflow.cancelStartSnap();
+    expect(workflow.startSnapInFlight, isFalse, reason: '作废后提示应立即消失');
     gate.complete(1200);
     await pending;
     expect(workflow.trimStartMs, 1500);

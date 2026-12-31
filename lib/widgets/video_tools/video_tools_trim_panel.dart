@@ -183,7 +183,11 @@ class _VideoToolsTrimPanelState extends State<VideoToolsTrimPanel> {
     final committedChanged = oldWidget.trimStartMs != widget.trimStartMs ||
         oldWidget.trimEndMs != widget.trimEndMs ||
         oldWidget.durationMs != widget.durationMs;
-    if (committedChanged && _rangePreview.value != null) {
+    final editingAborted = oldWidget.loading != widget.loading ||
+        oldWidget.processing != widget.processing ||
+        oldWidget.source.id != widget.source.id;
+    if ((committedChanged || editingAborted) &&
+        _rangePreview.value != null) {
       _rangePreview.value = null;
     }
   }

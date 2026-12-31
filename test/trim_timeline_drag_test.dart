@@ -147,6 +147,21 @@ void main() {
     expect(rec.seeks, isEmpty);
   });
 
+  testWidgets('指针被系统取消时按当前拖动值提交一次', (tester) async {
+    final rec = _Recorder();
+    await tester.pumpWidget(_bar(rec: rec));
+    final origin = tester.getTopLeft(find.byType(TrimRangeBar));
+    final gesture = await tester.startGesture(origin + const Offset(36, 10));
+    await gesture.moveBy(const Offset(20, 0));
+    await tester.pump();
+    expect(rec.previews.last.startMs, 15000);
+    await gesture.cancel();
+    await tester.pump();
+    expect(rec.ranges.length, 1);
+    expect(rec.ranges.single.startMs, 15000);
+    expect(rec.seeks.last, 15000);
+  });
+
   testWidgets('轻触轨道定位并支持定位前暂停', (tester) async {
     final rec = _Recorder();
     await tester.pumpWidget(_bar(rec: rec, pauseOnScrub: true));
