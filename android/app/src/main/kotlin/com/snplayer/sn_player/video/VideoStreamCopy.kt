@@ -17,6 +17,9 @@ class StreamCopyUnsupportedException(message: String) : Exception(message)
 /** 流拷贝被取消 */
 class StreamCopyCancelledException : Exception()
 
+/** 流拷贝实际产出摘要：总时长与是否写出音轨，用于产物校验 */
+class StreamCopySummary(val durationUs: Long, val hasAudio: Boolean)
+
 /**
  * 原生无损流拷贝（MediaExtractor + MediaMuxer）：关键帧对齐裁剪与多段顺序合并，不做任何重编码。
  *
@@ -49,7 +52,7 @@ object VideoStreamCopy {
         request: VideoTransformRequest,
         cancelled: AtomicBoolean,
         onProgress: (Double) -> Unit
-    ) {
+    ): StreamCopySummary {
         val plans = request.clips.mapIndexed { index, clip -> planClip(request, index, clip) }
         checkCompatibility(plans)
         val muxer = MediaMuxer(request.outputPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -182,9 +185,7 @@ object VideoStreamCopy {
                             ptsUs,
                             keyFrameFlag(videoExtractor.sampleFlags)
                         )
-                        if (!muxer.writeSampleData(videoTrackOut, buffer, bufferInfo)) {
-                            throw IOException("${segment}视频样本写入封装失败")
-                        }
+                        muxer.writeSampleData(videoTrackOut, buffer, bufferInfo)
                         lastVideoPtsUs = ptsUs
                         videoSamples++
                         if (previousPtsUs >= 0L && formatFrameDurationUs == null) {
@@ -242,9 +243,7 @@ object VideoStreamCopy {
                                 )
                             }
                             bufferInfo.set(0, read, ptsUs, 0)
-                            if (!muxer.writeSampleData(audioTrackOut, buffer, bufferInfo)) {
-                                throw IOException("${segment}音频样本写入封装失败")
-                            }
+                            muxer.writeSampleData(audioTrackOut, buffer, bufferInfo)
                             lastAudioPtsUs = ptsUs
                             audioSamples++
                             audioExtractor.advance()
@@ -286,6 +285,7 @@ object VideoStreamCopy {
                 }
             }
             report(1.0)
+            return StreamCopySummary(outputOffsetUs, hasAudio)
         } catch (t: Throwable) {
             failure = t
             throw t

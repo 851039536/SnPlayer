@@ -87,87 +87,148 @@ class VideoTransformController(
     fun start(args: Map<String, Any?>, result: MethodChannel.Result) {
         val handler = ensureHandler()
         handler.post {
-            if (activeTaskId != null) {
-                replyErrorOnMain(result, "BUSY", "已有视频处理任务正在进行中")
-                return@post
-            }
-            val request = VideoTransformRequest.parse(args)
-            if (request == null) {
-                replyErrorOnMain(result, "INVALID_ARGS", "视频处理参数无效或源文件缺失")
-                return@post
-            }
-            val outputFile = File(request.outputPath)
-            if (outputFile.exists()) {
-                replyErrorOnMain(result, "OUTPUT_EXISTS", "输出文件已存在")
-                return@post
-            }
-            try {
-                outputFile.parentFile?.mkdirs()
-                if (request.fastMode) {
-                    startStreamCopy(handler, request, result)
-                    return@post
-                }
-                val glExecutor = newGlExecutor()
-                activeGlExecutor = glExecutor
-                val transformer = VideoTransformComposer.buildTransformer(
-                    context,
-                    handler.looper,
-                    request,
-                    object : Transformer.Listener {
-                        override fun onCompleted(
-                            composition: Composition,
-                            exportResult: ExportResult
-                        ) {
-                            val taskId = activeTaskId ?: return
-                            val outputPath = activeOutputPath ?: return
-                            finishTask()
-                            invokeOnMain(
-                                "videoTransformCompleted",
-                                diagnosticsPayload(
-                                    mapOf("taskId" to taskId, "outputPath" to outputPath),
-                                    exportResult
-                                )
-                            )
-                        }
+            handleStart(
+                handler,
+                args,
+                result,
+                SystemClock.uptimeMillis() + START_WAIT_CANCEL_MS
+            )
+        }
+    }
 
-                        override fun onError(
-                            composition: Composition,
-                            exportResult: ExportResult,
-                            exportException: ExportException
-                        ) {
-                            val taskId = activeTaskId ?: return
+    private fun handleStart(
+        handler: Handler,
+        args: Map<String, Any?>,
+        result: MethodChannel.Result,
+        deadlineMs: Long
+    ) {
+        if (activeTaskId != null) {
+            // 取消中的旧任务清理完成后即可接新任务（超时重试等场景），超时才报 BUSY
+            if (isActiveCancelling() && SystemClock.uptimeMillis() < deadlineMs) {
+                handler.postDelayed(
+                    { handleStart(handler, args, result, deadlineMs) },
+                    START_CANCEL_RETRY_MS
+                )
+                return
+            }
+            replyErrorOnMain(result, "BUSY", "已有视频处理任务正在进行中")
+            return
+        }
+        val request = VideoTransformRequest.parse(args)
+        if (request == null) {
+            replyErrorOnMain(result, "INVALID_ARGS", "视频处理参数无效或源文件缺失")
+            return
+        }
+        val outputFile = File(request.outputPath)
+        if (outputFile.exists()) {
+            replyErrorOnMain(result, "OUTPUT_EXISTS", "输出文件已存在")
+            return
+        }
+        try {
+            outputFile.parentFile?.mkdirs()
+            if (request.fastMode) {
+                startStreamCopy(handler, request, result)
+                return
+            }
+            val glExecutor = newGlExecutor()
+            activeGlExecutor = glExecutor
+            val transformer = VideoTransformComposer.buildTransformer(
+                context,
+                handler.looper,
+                request,
+                object : Transformer.Listener {
+                    override fun onCompleted(
+                        composition: Composition,
+                        exportResult: ExportResult
+                    ) {
+                        val taskId = activeTaskId ?: return
+                        val outputPath = activeOutputPath ?: return
+                        val validationError = validateOutput(
+                            outputPath,
+                            request.hasAudio,
+                            VideoOutputVerifier.expectedDurationUs(request)
+                        )
+                        if (validationError != null) {
                             cleanupActive()
                             invokeOnMain(
                                 "videoTransformFailed",
-                                diagnosticsPayload(
-                                    mapOf(
-                                        "taskId" to taskId,
-                                        "errorCode" to mapExportError(exportException.errorCode),
-                                        "message" to exportException.errorCodeName
-                                    ),
-                                    exportResult
+                                mapOf(
+                                    "taskId" to taskId,
+                                    "errorCode" to "MUX_FAILED",
+                                    "message" to "输出校验失败：$validationError"
                                 )
                             )
+                            return
                         }
-                    },
-                    glExecutor
-                )
-                activeTaskId = request.taskId
-                activeOutputPath = request.outputPath
-                activeTransformer = transformer
-                activeIsStreamCopy = false
-                cancelRequested = false
-                lastProgressFraction = 0.0
-                lastProgressSentAtMs = 0L
-                val composition = VideoTransformComposer.buildComposition(request)
-                transformer.start(composition, request.outputPath)
-                handler.postDelayed(progressRunnable, PROGRESS_POLL_MS)
-                replySuccessOnMain(result, true)
-            } catch (e: Exception) {
-                Log.w(TAG, "start 失败", e)
-                cleanupActive()
-                replyErrorOnMain(result, "START_FAILED", e.message ?: "无法启动视频处理")
-            }
+                        finishTask()
+                        invokeOnMain(
+                            "videoTransformCompleted",
+                            diagnosticsPayload(
+                                mapOf("taskId" to taskId, "outputPath" to outputPath),
+                                exportResult
+                            )
+                        )
+                    }
+
+                    override fun onError(
+                        composition: Composition,
+                        exportResult: ExportResult,
+                        exportException: ExportException
+                    ) {
+                        val taskId = activeTaskId ?: return
+                        cleanupActive()
+                        invokeOnMain(
+                            "videoTransformFailed",
+                            diagnosticsPayload(
+                                mapOf(
+                                    "taskId" to taskId,
+                                    "errorCode" to mapExportError(exportException.errorCode),
+                                    "message" to exportException.errorCodeName
+                                ),
+                                exportResult
+                            )
+                        )
+                    }
+                },
+                glExecutor
+            )
+            activeTaskId = request.taskId
+            activeOutputPath = request.outputPath
+            activeTransformer = transformer
+            activeIsStreamCopy = false
+            cancelRequested = false
+            lastProgressFraction = 0.0
+            lastProgressSentAtMs = 0L
+            val composition = VideoTransformComposer.buildComposition(request)
+            transformer.start(composition, request.outputPath)
+            handler.postDelayed(progressRunnable, PROGRESS_POLL_MS)
+            replySuccessOnMain(result, true)
+        } catch (e: Exception) {
+            Log.w(TAG, "start 失败", e)
+            cleanupActive()
+            replyErrorOnMain(result, "START_FAILED", e.message ?: "无法启动视频处理")
+        }
+    }
+
+    private fun isActiveCancelling(): Boolean =
+        if (activeIsStreamCopy) {
+            copyCancel?.get() == true
+        } else {
+            cancelRequested
+        }
+
+    private fun validateOutput(
+        path: String,
+        expectAudio: Boolean,
+        expectedDurationUs: Long?
+    ): String? {
+        return try {
+            VideoOutputVerifier.verify(path, expectAudio, expectedDurationUs)
+            null
+        } catch (e: OutputValidationException) {
+            e.message ?: "输出不满足校验条件"
+        } catch (e: Exception) {
+            "输出读取失败：${e.message ?: e.javaClass.simpleName}"
         }
     }
 
@@ -187,21 +248,19 @@ class VideoTransformController(
                 return@post
             }
             val transformer = activeTransformer
-            val outputPath = activeOutputPath
-            val glExecutor = activeGlExecutor
-            activeTaskId = null
-            activeOutputPath = null
-            activeTransformer = null
-            activeGlExecutor = null
-            activeIsStreamCopy = false
+            if (transformer == null) {
+                cleanupActive()
+                invokeOnMain("videoTransformCancelled", mapOf("taskId" to taskId))
+                replySuccessOnMain(result, true)
+                return@post
+            }
+            // Transformer.cancel() 阻塞到内部资源释放完成后再返回；期间保持 activeTaskId/BUSY，
+            // 释放完成后才清状态、删输出并回报 Cancelled（取消路径不会再回调 onError/onCompleted）
             try {
-                transformer?.cancel()
+                transformer.cancel()
             } catch (e: Exception) {
                 Log.w(TAG, "transformer 取消失败", e)
-                shutdownGlExecutor(glExecutor)
-                if (outputPath != null) {
-                    deleteOutput(outputPath)
-                }
+                cleanupActive()
                 invokeOnMain(
                     "videoTransformFailed",
                     mapOf(
@@ -213,10 +272,7 @@ class VideoTransformController(
                 replySuccessOnMain(result, true)
                 return@post
             }
-            shutdownGlExecutor(glExecutor)
-            if (outputPath != null) {
-                deleteOutput(outputPath)
-            }
+            cleanupActive()
             invokeOnMain("videoTransformCancelled", mapOf("taskId" to taskId))
             replySuccessOnMain(result, true)
         }
@@ -235,6 +291,11 @@ class VideoTransformController(
             val glExecutor = activeGlExecutor
             handler.removeCallbacks(progressRunnable)
             val outputPath = activeOutputPath
+            try {
+                transformer?.cancel()
+            } catch (e: Exception) {
+                Log.w(TAG, "release 时取消失败", e)
+            }
             activeTaskId = null
             activeOutputPath = null
             activeTransformer = null
@@ -243,11 +304,6 @@ class VideoTransformController(
             cancelRequested = false
             if (!outputPath.isNullOrEmpty()) {
                 deleteOutput(outputPath)
-            }
-            try {
-                transformer?.cancel()
-            } catch (e: Exception) {
-                Log.w(TAG, "release 时取消失败", e)
             }
             shutdownGlExecutor(glExecutor)
         }
@@ -272,7 +328,7 @@ class VideoTransformController(
         try {
             copyExecutor().execute {
                 try {
-                    VideoStreamCopy.run(request, cancelFlag) { fraction ->
+                    val summary = VideoStreamCopy.run(request, cancelFlag) { fraction ->
                         if (activeTaskId == taskId) {
                             invokeOnMain(
                                 "videoTransformProgress",
@@ -280,7 +336,7 @@ class VideoTransformController(
                             )
                         }
                     }
-                    handler.post { completeStreamCopy(taskId, request) }
+                    handler.post { completeStreamCopy(taskId, request, summary) }
                 } catch (_: StreamCopyCancelledException) {
                     handler.post { cleanupStreamCopy(taskId) }
                 } catch (e: StreamCopyUnsupportedException) {
@@ -322,8 +378,29 @@ class VideoTransformController(
         return created
     }
 
-    private fun completeStreamCopy(taskId: String, request: VideoTransformRequest) {
+    private fun completeStreamCopy(
+        taskId: String,
+        request: VideoTransformRequest,
+        summary: StreamCopySummary
+    ) {
         if (activeTaskId != taskId) {
+            return
+        }
+        val validationError = validateOutput(
+            request.outputPath,
+            summary.hasAudio,
+            summary.durationUs
+        )
+        if (validationError != null) {
+            cleanupActive()
+            invokeOnMain(
+                "videoTransformFailed",
+                mapOf(
+                    "taskId" to taskId,
+                    "errorCode" to "MUX_FAILED",
+                    "message" to "输出校验失败：$validationError"
+                )
+            )
             return
         }
         finishTask()
@@ -336,7 +413,7 @@ class VideoTransformController(
                 "audioEncoderName" to null,
                 "videoConversionProcess" to CONVERSION_PROCESS_TRANSMUXED,
                 "audioConversionProcess" to
-                    (if (request.hasAudio) CONVERSION_PROCESS_TRANSMUXED else CONVERSION_PROCESS_NA),
+                    (if (summary.hasAudio) CONVERSION_PROCESS_TRANSMUXED else CONVERSION_PROCESS_NA),
                 "optimizationResult" to OPTIMIZATION_NONE
             )
         )
@@ -510,6 +587,8 @@ class VideoTransformController(
         private const val TAG = "VideoTransformController"
         private const val PROGRESS_POLL_MS = 400L
         private const val PROGRESS_HEARTBEAT_MS = 1000L
+        private const val START_WAIT_CANCEL_MS = 3000L
+        private const val START_CANCEL_RETRY_MS = 50L
         // Media3 ExportResult 转换过程/优化结果常量（与 Dart 侧 VideoTransformEvent 保持一致）
         private const val CONVERSION_PROCESS_NA = 0
         private const val CONVERSION_PROCESS_TRANSMUXED = 2
