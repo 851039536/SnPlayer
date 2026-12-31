@@ -146,7 +146,8 @@ class VideoTransformController(
                         val validationError = validateOutput(
                             outputPath,
                             request.hasAudio,
-                            VideoOutputVerifier.expectedDurationUs(request)
+                            VideoOutputVerifier.expectedDurationUs(request),
+                            false
                         )
                         if (validationError != null) {
                             cleanupActive()
@@ -154,7 +155,7 @@ class VideoTransformController(
                                 "videoTransformFailed",
                                 mapOf(
                                     "taskId" to taskId,
-                                    "errorCode" to "MUX_FAILED",
+                                    "errorCode" to "OUTPUT_INVALID",
                                     "message" to "输出校验失败：$validationError"
                                 )
                             )
@@ -220,15 +221,20 @@ class VideoTransformController(
     private fun validateOutput(
         path: String,
         expectAudio: Boolean,
-        expectedDurationUs: Long?
+        expectedDurationUs: Long?,
+        strictDuration: Boolean
     ): String? {
         return try {
-            VideoOutputVerifier.verify(path, expectAudio, expectedDurationUs)
+            VideoOutputVerifier.verify(path, expectAudio, expectedDurationUs, strictDuration)
             null
         } catch (e: OutputValidationException) {
-            e.message ?: "输出不满足校验条件"
+            val message = e.message ?: "输出不满足校验条件"
+            Log.w(TAG, "输出校验失败：$message")
+            message
         } catch (e: Exception) {
-            "输出读取失败：${e.message ?: e.javaClass.simpleName}"
+            val message = "输出读取失败：${e.message ?: e.javaClass.simpleName}"
+            Log.w(TAG, "输出校验失败：$message", e)
+            message
         }
     }
 
@@ -389,7 +395,8 @@ class VideoTransformController(
         val validationError = validateOutput(
             request.outputPath,
             summary.hasAudio,
-            summary.durationUs
+            summary.durationUs,
+            true
         )
         if (validationError != null) {
             cleanupActive()
@@ -397,7 +404,7 @@ class VideoTransformController(
                 "videoTransformFailed",
                 mapOf(
                     "taskId" to taskId,
-                    "errorCode" to "MUX_FAILED",
+                    "errorCode" to "OUTPUT_INVALID",
                     "message" to "输出校验失败：$validationError"
                 )
             )

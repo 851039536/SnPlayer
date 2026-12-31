@@ -49,8 +49,8 @@ void main() {
   });
 
   test('裁剪/合并模式：标签与默认模式由配置派生', () {
-    expect(VideoTrimMode.fast.label, '快速（关键帧对齐）');
-    expect(VideoTrimMode.precise.label, '精确（重编码）');
+    expect(VideoTrimMode.fast.label, '快速');
+    expect(VideoTrimMode.precise.label, '精确');
     expect(VideoTrimMode.fast.isFast, isTrue);
     expect(VideoTrimMode.precise.isFast, isFalse);
     expect(

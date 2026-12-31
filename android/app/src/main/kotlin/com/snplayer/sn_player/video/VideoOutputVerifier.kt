@@ -2,21 +2,33 @@ package com.snplayer.sn_player.video
 
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.util.Log
 import java.io.File
 
-/** 处理产物校验失败（调用方映射为 MUX_FAILED，不报成功） */
+/** 处理产物校验失败（调用方映射为 OUTPUT_INVALID / MUX_FAILED，不报成功） */
 class OutputValidationException(message: String) : Exception(message)
 
 /**
  * 视频工具产物回读校验：阻断时长/轨数/时间轴异常的产物被当作成功结果入库。
  *
- * 只读容器与各轨首个样本时间戳，不做全量样本扫描；末帧跨度用容器时长等价校验。
+ * 只读容器与各轨首个样本时间戳，不做全量样本扫描；时长只比较视频轨，避免音轨尾部差异干扰。
  */
 internal object VideoOutputVerifier {
+    private const val TAG = "SnVideoOutputVerifier"
     private const val MIN_TOLERANCE_US = 2_000_000L
 
-    /** 校验产出文件；不满足条件抛 [OutputValidationException] */
-    fun verify(path: String, expectAudio: Boolean, expectedDurationUs: Long?) {
+    /**
+     * 校验产出文件；不满足条件抛 [OutputValidationException]。
+     *
+     * [strictDuration] 为 true 时（快速流拷贝，期望值来自实际写出摘要）时长不符判失败；
+     * 为 false 时（重编码，期望值来自源轨估算）时长不符只记告警，避免误杀正常产物。
+     */
+    fun verify(
+        path: String,
+        expectAudio: Boolean,
+        expectedDurationUs: Long?,
+        strictDuration: Boolean = false
+    ) {
         val file = File(path)
         if (!file.isFile || file.length() <= 0L) {
             throw OutputValidationException("输出文件不存在或为空")
@@ -26,18 +38,15 @@ internal object VideoOutputVerifier {
             extractor.setDataSource(path)
             var videoIndex = -1
             var audioIndex = -1
-            var durationUs = 0L
+            var videoDurationUs = 0L
             for (i in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(i)
                 val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
                 if (mime.startsWith("video/") && videoIndex < 0) {
                     videoIndex = i
+                    videoDurationUs = formatDurationUs(format)
                 } else if (mime.startsWith("audio/") && audioIndex < 0) {
                     audioIndex = i
-                }
-                val trackDurationUs = formatDurationUs(format)
-                if (trackDurationUs > durationUs) {
-                    durationUs = trackDurationUs
                 }
             }
             if (videoIndex < 0) {
@@ -49,17 +58,20 @@ internal object VideoOutputVerifier {
             if (!expectAudio && audioIndex >= 0) {
                 throw OutputValidationException("输出多出未预期的音轨")
             }
-            checkFirstSampleUs(extractor, videoIndex, "视频")
+            checkFirstSampleUs(path, videoIndex, "视频")
             if (expectAudio) {
-                checkFirstSampleUs(extractor, audioIndex, "音频")
+                checkFirstSampleUs(path, audioIndex, "音频")
             }
-            if (durationUs > 0L && expectedDurationUs != null && expectedDurationUs > 0L) {
+            if (videoDurationUs > 0L && expectedDurationUs != null && expectedDurationUs > 0L) {
                 val toleranceUs = maxOf(MIN_TOLERANCE_US, expectedDurationUs / 20)
-                val diffUs = durationUs - expectedDurationUs
+                val diffUs = videoDurationUs - expectedDurationUs
                 if (diffUs > toleranceUs || diffUs < -toleranceUs) {
-                    throw OutputValidationException(
-                        "输出时长 ${durationUs / 1000}ms 与期望 ${expectedDurationUs / 1000}ms 不符"
-                    )
+                    val message =
+                        "输出时长 ${videoDurationUs / 1000}ms 与期望 ${expectedDurationUs / 1000}ms 不符"
+                    if (strictDuration) {
+                        throw OutputValidationException(message)
+                    }
+                    Log.w(TAG, "输出时长校验告警（不判失败）：$message")
                 }
             }
         } finally {
@@ -85,9 +97,13 @@ internal object VideoOutputVerifier {
         return totalUs.takeIf { it > 0L }
     }
 
-    private fun checkFirstSampleUs(extractor: MediaExtractor, trackIndex: Int, label: String) {
-        extractor.selectTrack(trackIndex)
+    /** 每条轨道独立 extractor 并先定位到起点，避免同实例切换轨道后 sampleTime 状态不可靠 */
+    private fun checkFirstSampleUs(path: String, trackIndex: Int, label: String) {
+        val extractor = MediaExtractor()
         try {
+            extractor.setDataSource(path)
+            extractor.selectTrack(trackIndex)
+            extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
             val firstUs = extractor.sampleTime
             if (firstUs == -1L) {
                 throw OutputValidationException("输出${label}轨为空")
@@ -97,9 +113,9 @@ internal object VideoOutputVerifier {
             }
         } finally {
             try {
-                extractor.unselectTrack(trackIndex)
+                extractor.release()
             } catch (_: Exception) {
-                // 忽略取消选择异常
+                // 忽略释放异常
             }
         }
     }

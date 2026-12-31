@@ -103,6 +103,8 @@ class VideoToolRunner {
             completer.complete(event.outputPath ?? spec.outputPath);
           }
         case VideoTransformEventType.failed:
+          debugPrint('[SnPlayer] VideoTool ${spec.taskId} failed: '
+              'code=${event.errorCode} msg=${event.message}');
           _logDiagnostics(spec.taskId, event);
           onDiagnostics?.call(event);
           if (!completer.isCompleted) {

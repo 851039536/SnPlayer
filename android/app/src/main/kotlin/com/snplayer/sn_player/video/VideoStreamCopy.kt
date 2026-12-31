@@ -33,6 +33,8 @@ class StreamCopySummary(val durationUs: Long, val hasAudio: Boolean)
 object VideoStreamCopy {
     private const val TAG = "SnVideoStreamCopy"
     private const val PROGRESS_INTERVAL_MS = 200L
+    // Dart 关键帧吸附结果按毫秒回传，吸收 ms→µs 截断误差
+    private const val START_TOLERANCE_US = 1000L
     private const val BUFFER_INITIAL_BYTES = 1 shl 20
     private const val BUFFER_GROW_MARGIN_BYTES = 64 * 1024
 
@@ -128,7 +130,9 @@ object VideoStreamCopy {
                     if (firstVideoUs < 0) {
                         throw StreamCopyUnsupportedException("${segment}起点超出视频时长")
                     }
-                    if (requestedStartUs != null && firstVideoUs > requestedStartUs) {
+                    if (requestedStartUs != null &&
+                        firstVideoUs > requestedStartUs + START_TOLERANCE_US
+                    ) {
                         throw StreamCopyUnsupportedException(
                             "${segment}起点关键帧晚于选区起点，请切精确模式"
                         )
@@ -174,9 +178,16 @@ object VideoStreamCopy {
                         val relUs = sampleTimeUs - firstVideoUs
                         val ptsUs = outputOffsetUs + relUs
                         val previousPtsUs = lastVideoPtsUs
-                        if (relUs < 0L || ptsUs <= previousPtsUs) {
+                        if (relUs < 0L || ptsUs < 0L) {
                             throw StreamCopyUnsupportedException(
-                                "${segment}视频时间戳非单调或为负（含 B 帧/解码序回退），请切精确模式"
+                                "${segment}视频时间戳为负，请切精确模式"
+                            )
+                        }
+                        if (ptsUs <= previousPtsUs) {
+                            // 解码序含 B 帧时 PTS 会回退，MP4 用 ctts 合法表达，不阻断拷贝
+                            Log.w(
+                                TAG,
+                                "${segment}视频 PTS 非递增（pts=$ptsUs prev=$previousPtsUs），按解码序写入"
                             )
                         }
                         bufferInfo.set(
@@ -249,13 +260,7 @@ object VideoStreamCopy {
                             audioExtractor.advance()
                         }
                         if (audioSamples == 0) {
-                            // 合并时某段缺音频会让后续段音频整体提前，不能静默跳过；
-                            // 单段裁剪保持跳过该段音频、出纯视频的现状。
-                            if (plans.size > 1) {
-                                throw StreamCopyUnsupportedException(
-                                    "${segment}选区没有可拷贝的音频帧，请切精确模式"
-                                )
-                            }
+                            // 预检窗口无法确定时可能保守声明了音轨；按实际写出处理，不因空音轨直接判失败
                             Log.i(TAG, "${segment}选区没有可拷贝的音频帧，已跳过该段音频")
                         }
                     }

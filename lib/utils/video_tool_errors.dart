@@ -37,6 +37,7 @@ class VideoToolErrorMapper {
   static const String compressPreflightNoGain = 'COMPRESS_PREFLIGHT_NO_GAIN';
   static const String compressNoGain = 'COMPRESS_NO_GAIN';
   static const String muxFailed = 'MUX_FAILED';
+  static const String outputInvalid = 'OUTPUT_INVALID';
   static const String ioError = 'IO_ERROR';
   static const String busy = 'BUSY';
   static const String cancelled = 'VIDEO_TOOL_CANCELLED';
@@ -63,6 +64,8 @@ class VideoToolErrorMapper {
         return videoCodecUnsupported;
       case 'MUX_FAILED':
         return muxFailed;
+      case 'OUTPUT_INVALID':
+        return outputInvalid;
       case 'IO_ERROR':
         return ioError;
       case 'UNSUPPORTED_FORMAT':
@@ -141,6 +144,8 @@ class VideoToolErrorMapper {
         return '压缩结果未比原文件小至少 5%，已取消保存；请降低码率或分辨率后重试';
       case muxFailed:
         return '输出封装失败，片段编码参数可能不兼容';
+      case outputInvalid:
+        return detail ?? '输出校验失败，请重试';
       case ioError:
         return '读写文件失败，请检查存储空间与权限';
       case busy:

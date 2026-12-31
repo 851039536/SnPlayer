@@ -93,7 +93,8 @@ object VideoTrackFormatExtractor {
                 extractor.seekTo(targetUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 val sampleTimeUs = extractor.sampleTime
                 if (sampleTimeUs >= 0) {
-                    result[i] = sampleTimeUs / 1000L
+                    // 四舍五入到毫秒，避免截断后回传 native 比真实关键帧更早而触发起点偏差校验
+                    result[i] = (sampleTimeUs + 500L) / 1000L
                 }
             }
         } finally {
