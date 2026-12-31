@@ -346,26 +346,18 @@ class FileIntentGateway {
     }
   }
 
-  /// 删除 file_picker 选中的真实源文件
-  ///
-  /// 原生侧按「媒体库删除 → 真实路径删除 → 原 provider」依次尝试，
-  /// 成功后通知媒体库刷新并返回 true；通道缺失/全部失败返回 false。
-  static Future<bool> deletePickedSource({
-    required String uri,
-    required String path,
-  }) async {
+  /// 源文件删除后通知原生媒体库刷新（避免相册/选择器残留已删除条目）
+  static Future<void> notifyMediaRemoved(String path) async {
     try {
-      final ok = await _channel.invokeMethod<bool>(
-        'deletePickedSource',
-        {'uri': uri, 'path': path},
+      await _channel.invokeMethod<void>(
+        'notifyMediaRemoved',
+        {'path': path},
       );
-      return ok == true;
     } on PlatformException catch (e) {
-      debugPrint('[SnPlayer] FileIntentGateway.deletePickedSource: '
+      debugPrint('[SnPlayer] FileIntentGateway.notifyMediaRemoved: '
           'code=${e.code}, msg=${e.message}');
-      return false;
     } on MissingPluginException {
-      return false;
+      // 测试/非 Android 平台无原生实现，忽略
     }
   }
 

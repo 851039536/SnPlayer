@@ -152,24 +152,6 @@ class VideoImportService {
         return false;
       }
       targetPath = resolved;
-      if (_isInsideAny(targetPath, protectedDirs)) {
-        debugPrint(
-            '[SnPlayer] VideoImportService: 源文件位于受管目录，跳过删除 $targetPath');
-        return false;
-      }
-      final removed = await FileIntentGateway.deletePickedSource(
-        uri: sourceIdentifier,
-        path: targetPath,
-      );
-      if (!removed) {
-        debugPrint('[SnPlayer] VideoImportService: 原生删除源文件失败 $targetPath');
-        return false;
-      }
-      if (targetPath != readPath) {
-        // 顺手清理 picker 缓存副本（真实源文件已删除）
-        await SafeDeleteHelper.fastDelete(readPath);
-      }
-      return true;
     }
     if (_isInsideAny(targetPath, protectedDirs)) {
       debugPrint('[SnPlayer] VideoImportService: 源文件位于受管目录，跳过删除 $targetPath');
@@ -179,6 +161,10 @@ class VideoImportService {
     if (!removed) {
       debugPrint('[SnPlayer] VideoImportService: 删除源文件失败 $targetPath');
       return false;
+    }
+    if (targetPath != readPath) {
+      await FileIntentGateway.notifyMediaRemoved(targetPath);
+      await SafeDeleteHelper.fastDelete(readPath);
     }
     return true;
   }

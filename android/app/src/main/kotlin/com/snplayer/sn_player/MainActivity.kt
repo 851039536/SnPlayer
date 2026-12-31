@@ -172,22 +172,14 @@ class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 result.success(
-                    PickedDocumentResolver.resolveToFilePath(applicationContext, uri)
+                    PickedDocumentResolver.resolveToFilePath(uri)
                 )
-            } else if (call.method == "deletePickedSource") {
-                val uri = call.argument<String>("uri")
+            } else if (call.method == "notifyMediaRemoved") {
                 val path = call.argument<String>("path")
-                if (uri == null) {
-                    result.error("INVALID_ARGS", "uri required", null)
-                    return@setMethodCallHandler
+                if (path != null) {
+                    PickedDocumentResolver.notifyMediaRemoved(applicationContext, path)
                 }
-                result.success(
-                    PickedDocumentResolver.deletePickedSource(
-                        applicationContext,
-                        uri,
-                        path,
-                    )
-                )
+                result.success(null)
             } else {
                 result.notImplemented()
             }
