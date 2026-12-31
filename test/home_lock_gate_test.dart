@@ -261,6 +261,40 @@ void main() {
     semantics.dispose();
     await _disposeTree(tester);
   });
+
+  testWidgets('锁屏态吞掉系统返回，不弹出被遮住的页面', (tester) async {
+    final now = DateTime(2026, 12, 30, 15, 20);
+    addTearDown(
+      () => tester.binding
+          .handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+    );
+    await _pumpGate(
+      tester,
+      readNow: () => now,
+      child: const _PushProbe(),
+    );
+
+    // 冷启动锁定：系统返回被门禁吞掉，不退出应用
+    expect(await tester.binding.handlePopRoute(), isTrue);
+
+    await _drawCircle(tester);
+    await tester.tap(find.text('push'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('PUSHED'), findsOneWidget);
+
+    // 退后台重锁：返回键被吞掉，被遮住的页面不被弹出
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(find.byType(HomeLockOverlay), findsOneWidget);
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await tester.pump();
+
+    await _drawCircle(tester);
+    expect(find.text('PUSHED'), findsOneWidget);
+
+    await _disposeTree(tester);
+  });
 }
 
 void _noop() {}
@@ -301,6 +335,28 @@ Future<void> _drawCircle(
 Future<void> _disposeTree(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox.shrink());
   await tester.pump();
+}
+
+class _PushProbe extends StatelessWidget {
+  const _PushProbe();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: TextButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(
+                body: Center(child: Text('PUSHED')),
+              ),
+            ),
+          ),
+          child: const Text('push'),
+        ),
+      ),
+    );
+  }
 }
 
 class _Probe extends StatefulWidget {

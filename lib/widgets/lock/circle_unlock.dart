@@ -1,8 +1,11 @@
 // lib/widgets/lock/circle_unlock.dart — 全屏画圈解锁层（任意位置画近似闭合圆，方向不限，无轨迹反馈）
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 
 /// 包裹锁屏内容并在一次画圈手势完成后回调 [onUnlocked]。
 ///
@@ -107,10 +110,18 @@ class _CircleUnlockState extends State<CircleUnlock> {
     _activePointer = null;
     final unlocked = _completed;
     if (unlocked) {
-      widget.onUnlocked();
+      _completeUnlock();
       return;
     }
     _reset();
+  }
+
+  /// 解锁成功：触觉反馈并通知外层（手势解锁与无障碍解锁共用）
+  void _completeUnlock() {
+    _completed = true;
+    _activePointer = null;
+    unawaited(HapticFeedback.mediumImpact());
+    widget.onUnlocked();
   }
 
   void _handlePointerCancel(PointerCancelEvent event) {
@@ -119,6 +130,14 @@ class _CircleUnlockState extends State<CircleUnlock> {
     }
     _activePointer = null;
     _reset();
+  }
+
+  /// 读屏/开关操作等无法画圈时的解锁入口
+  void _unlockBySemantics() {
+    if (_completed) {
+      return;
+    }
+    _completeUnlock();
   }
 
   void _reset() {
@@ -142,6 +161,9 @@ class _CircleUnlockState extends State<CircleUnlock> {
       label: '首页已锁定',
       value: _litFireflies == 0 ? null : '已点亮 $_litFireflies 个萤火',
       liveRegion: true,
+      customSemanticsActions: <CustomSemanticsAction, VoidCallback>{
+        const CustomSemanticsAction(label: '画圈解锁'): _unlockBySemantics,
+      },
       child: Listener(
         behavior: HitTestBehavior.opaque,
         onPointerDown: _handlePointerDown,

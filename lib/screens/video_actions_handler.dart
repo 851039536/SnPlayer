@@ -105,18 +105,12 @@ class VideoActionsHandler {
     BuildContext context,
     VideoItem video,
     VideoListProvider provider,
-  ) async {
-    if (!video.nameLocked) {
-      return true;
-    }
-    final unlocked = await VideoDialogs.showPasswordDialog(
+  ) {
+    return VideoDialogs.ensureUnlocked(
       context,
+      locked: video.nameLocked,
       onSubmit: (password) => provider.unlockVideo(video, password),
     );
-    if (!unlocked || !context.mounted) {
-      return false;
-    }
-    return true;
   }
 
   Future<void> _playVideo(
@@ -255,7 +249,11 @@ class VideoActionsHandler {
       debugPrint('[SnPlayer] VideoActionsHandler._moveVideoTo: $e');
     }
     if (!success && context.mounted) {
-      AppSnackBar.show(context, '移动失败，请重试', isError: true);
+      AppSnackBar.show(
+        context,
+        '移动失败，请重试（目标文件夹可能已不存在或目标已存在同名视频）',
+        isError: true,
+      );
     }
   }
 
@@ -272,6 +270,9 @@ class VideoActionsHandler {
       }
     } catch (e) {
       debugPrint('[SnPlayer] VideoActionsHandler._openStoragePath: $e');
+      if (context.mounted) {
+        AppSnackBar.show(context, '打开目录失败，请重试', isError: true);
+      }
     }
   }
 

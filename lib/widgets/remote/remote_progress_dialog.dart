@@ -64,8 +64,14 @@ class RemoteProgressDialog extends StatelessWidget {
           destructive: destructive,
           actions: <Widget>[
             TextButton(
-              onPressed: controller.isCancelled ? null : controller.cancel,
-              child: Text(controller.isCancelled ? '正在取消…' : '取消'),
+              onPressed: controller.isCancelled || !controller.cancelable
+                  ? null
+                  : controller.cancel,
+              child: Text(
+                controller.isCancelled
+                    ? '正在取消…'
+                    : (controller.cancelable ? '取消' : '加密中不可中断'),
+              ),
             ),
           ],
         );

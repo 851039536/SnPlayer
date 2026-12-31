@@ -21,6 +21,7 @@ import '../widgets/app_snack_bar.dart';
 import '../widgets/local_video_picker_sheet.dart';
 import '../widgets/remote/remote_progress_dialog.dart';
 import '../widgets/remote/remote_upload_sheet.dart';
+import '../widgets/video_dialogs.dart';
 
 class _BatchResult {
   final int success;
@@ -174,19 +175,10 @@ class RemoteTransferHandler {
     if (paths.isEmpty || !context.mounted) {
       return;
     }
-    final password = await AppDialog.prompt<String>(
+    final password = await VideoDialogs.promptNewPassword(
       context,
       title: '加密密码',
       confirmText: '下一步',
-      hintText: '留空使用默认密钥；输入内容则使用自定义密码',
-      obscureText: true,
-      trimValue: false,
-      onSubmit: (value) async {
-        if (value.isNotEmpty && value.length < 4) {
-          return (result: null, error: '自定义密码至少 4 个字符');
-        }
-        return (result: value, error: null);
-      },
     );
     if (password == null || !context.mounted) {
       return;
@@ -209,7 +201,11 @@ class RemoteTransferHandler {
                 targetPrefix: targetPrefix,
                 password: actualPassword,
                 onStage: (stage) {
-                  active.setStage(stage == 'encrypt' ? '正在加密' : '正在上传');
+                  active.setStage(
+                    stage == 'encrypt'
+                        ? '正在加密（取消将在当前步骤完成后生效）'
+                        : '正在上传',
+                  );
                 },
                 onEncryptProgress: active.updateProgress,
                 onUploadProgress: active.updateProgress,
@@ -354,9 +350,13 @@ class RemoteTransferHandler {
           try {
             written = await provider.transferService.downloadPlainToLibrary(
               entry,
-              onStage: (stage) => controller.setStage(
-                stage == 'encrypt' ? '正在加密' : '正在下载',
-              ),
+                onStage: (stage) {
+                  final encrypting = stage == 'encrypt';
+                  controller.setStage(
+                    encrypting ? '正在加密（不可中断）' : '正在下载',
+                  );
+                  controller.setCancelable(!encrypting);
+                },
               onProgress: controller.updateProgress,
               cancel: controller.cancelToken,
             );
@@ -404,7 +404,7 @@ class RemoteTransferHandler {
     RemoteVideosProvider provider, {
     required bool success,
   }) async {
-    final refreshed = await _refreshRemote(provider);
+    final refreshed = await provider.refreshAfterMutation();
     if (!refreshed && success && context.mounted) {
       AppSnackBar.showError(context, '操作已成功，但云空间列表刷新失败，请下拉刷新');
     }
@@ -447,16 +447,6 @@ class RemoteTransferHandler {
       cancelled: controller.isCancelled,
       lastError: lastError,
     );
-  }
-
-  static Future<bool> _refreshRemote(RemoteVideosProvider provider) async {
-    try {
-      await provider.loadDirectory();
-      return provider.loadError == null;
-    } catch (e) {
-      debugPrint('[SnPlayer] RemoteTransferHandler: 上传后刷新云空间失败: $e');
-      return false;
-    }
   }
 
   static void _reportBatchResult(

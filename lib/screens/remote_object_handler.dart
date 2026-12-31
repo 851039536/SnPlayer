@@ -274,8 +274,8 @@ class RemoteObjectHandler {
     RemoteVideosProvider provider,
     Iterable<String> keys,
   ) async {
-    final bucket = provider.connection?.bucket.trim() ?? '';
-    final videoIds = keys.map((key) => 'remote:$bucket/$key').toList();
+    final bucket = provider.connection?.bucket ?? '';
+    final videoIds = keys.map((key) => remoteVideoId(bucket, key)).toList();
     if (videoIds.isEmpty) {
       return;
     }
@@ -291,19 +291,9 @@ class RemoteObjectHandler {
     RemoteVideosProvider provider, {
     required bool reportFailure,
   }) async {
-    final refreshed = await _refreshRemote(provider);
+    final refreshed = await provider.refreshAfterMutation();
     if (!refreshed && reportFailure && context.mounted) {
       AppSnackBar.showError(context, '操作已成功，但云空间列表刷新失败，请下拉刷新');
-    }
-  }
-
-  static Future<bool> _refreshRemote(RemoteVideosProvider provider) async {
-    try {
-      await provider.loadDirectory();
-      return provider.loadError == null;
-    } catch (e) {
-      debugPrint('[SnPlayer] RemoteObjectHandler: 操作后刷新云空间失败: $e');
-      return false;
     }
   }
 }

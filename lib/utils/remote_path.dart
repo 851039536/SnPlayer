@@ -97,6 +97,11 @@ String replaceRemotePrefix(
   return '$to${key.substring(from.length)}';
 }
 
+/// 云空间视频的本地唯一标识（续播位置键与播放缓存键共用）
+String remoteVideoId(String bucket, String key) {
+  return 'remote:${bucket.trim()}/$key';
+}
+
 /// 文件/文件夹自身所在的父目录前缀（顶层为空串）。
 String remoteParentPrefix(String key) {
   var value = key;

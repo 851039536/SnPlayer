@@ -1,4 +1,4 @@
-// lib/screens/player_page_actions.dart — 播放页系统 UI 与提示动作（全屏系统栏/方向切换、断点续播 SnackBar）
+// lib/screens/player_page_actions.dart — 播放页系统 UI 与提示动作（全屏系统栏/方向切换、断点续播 SnackBar、退后台暂停策略）
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -39,6 +39,21 @@ class PlayerSystemUi {
       overlays: SystemUiOverlay.values,
     );
     await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+  }
+}
+
+/// 播放页退后台暂停策略
+class PlayerLifecyclePolicy {
+  PlayerLifecyclePolicy._();
+
+  /// 进入后台时是否需要暂停播放。
+  ///
+  /// 画中画（PiP）状态下系统同样会发 `paused`，此时应保持播放，不能暂停。
+  static bool shouldPauseForLifecycle(
+    AppLifecycleState state, {
+    required bool inPip,
+  }) {
+    return state == AppLifecycleState.paused && !inPip;
   }
 }
 

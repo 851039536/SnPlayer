@@ -8,15 +8,19 @@ import '../../theme/app_radius.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 
-/// 播放页错误视图（对齐 fnEncryptedPlayer 的深色错误卡片）
+/// 播放页错误视图（深色卡片 + 重试/返回按钮）
 class PlayerErrorView extends StatelessWidget {
   final String message;
   final VoidCallback onBack;
+
+  /// 可选重试动作（网络抖动/流式读取失败后可重新初始化播放）
+  final VoidCallback? onRetry;
 
   const PlayerErrorView({
     super.key,
     required this.message,
     required this.onBack,
+    this.onRetry,
   });
 
   @override
@@ -51,6 +55,25 @@ class PlayerErrorView extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: AppSpacing.spacing5),
+              if (onRetry != null) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: TextButton(
+                    onPressed: onRetry,
+                    style: TextButton.styleFrom(
+                      backgroundColor: AppColors.playerButtonFill,
+                      foregroundColor: AppColors.playerOnSurface,
+                      minimumSize: const Size(0, AppSizes.buttonHeight),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(AppRadius.button),
+                        side: const BorderSide(color: AppColors.playerOutline),
+                      ),
+                    ),
+                    child: const Text('重试'),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.spacing3),
+              ],
               SizedBox(
                 width: double.infinity,
                 child: TextButton(

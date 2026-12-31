@@ -7,11 +7,9 @@ import 'package:provider/provider.dart';
 
 import '../providers/folder_provider.dart';
 import '../providers/video_list_provider.dart';
-import '../services/permission_service.dart';
 import '../theme/app_font_size.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
-import '../widgets/app_dialog.dart';
 import '../widgets/app_progress_dialog.dart';
 import '../widgets/app_snack_bar.dart';
 import '../widgets/crypto_progress_dialog.dart';
@@ -26,36 +24,6 @@ import 'remote_videos_screen.dart';
 class ListActionsHandler {
   ListActionsHandler._();
 
-  /// 完全访问模式：先确保拥有 MANAGE_EXTERNAL_STORAGE 权限，再打开文件选择器
-  ///
-  /// Android scoped storage 下若未授予此权限，FilePicker 会走 SAF 显示"安全访问"，
-  /// 仅能看到媒体库中的视频。授予后直接浏览文件系统（"完全访问"）。
-  static Future<void> pickAndEncryptVideos(BuildContext context) async {
-    final status = await PermissionService.checkStoragePermission();
-    if (!context.mounted) {
-      return;
-    }
-    if (status.granted) {
-      await importVideos(context);
-      return;
-    }
-
-    // API<30：请求传统存储权限，不跳设置
-    if (status.requirement == StoragePermissionRequirement.legacyStorage) {
-      final granted = await PermissionService.requestStoragePermission();
-      if (granted && context.mounted) {
-        await importVideos(context);
-      }
-      return;
-    }
-
-    // Android 11+：引导用户去系统设置单次开启「所有文件访问」
-    final goSettings = await VideoDialogs.showFullAccessGuide(context);
-    if (goSettings == true) {
-      await PermissionService.openPermissionSettings();
-    }
-  }
-
   /// 选择视频并批量加密（模态进度对话框显示文件名/第 n 个/百分比）
   ///
   /// 也供列表页在权限授予返回后继续待执行的导入流程使用。
@@ -69,13 +37,10 @@ class ListActionsHandler {
     }
     // 可选的「导入成功后删除源文件」：默认关闭，只在单个文件加密提交成功后删除
     var deleteSourceOnSuccess = false;
-    final importPassword = await AppDialog.prompt<String>(
+    final importPassword = await VideoDialogs.promptNewPassword(
       context,
       title: '加密密码',
       confirmText: '开始加密',
-      hintText: '留空使用默认密钥；输入内容则使用自定义密码',
-      obscureText: true,
-      trimValue: false,
       extra: (dialogContext, setDialogState) {
         return _DeleteSourceOption(
           value: deleteSourceOnSuccess,
@@ -85,12 +50,6 @@ class ListActionsHandler {
             });
           },
         );
-      },
-      onSubmit: (value) async {
-        if (value.isNotEmpty && value.length < 4) {
-          return (result: null, error: '自定义密码至少 4 个字符');
-        }
-        return (result: value, error: null);
       },
     );
     if (importPassword == null || !context.mounted) {
@@ -119,7 +78,10 @@ class ListActionsHandler {
         message.write('，已删除源文件 ${result.deleted} 个');
       }
       if (deleteSourceOnSuccess && result.deleteFailed > 0) {
-        message.write('，${result.deleteFailed} 个源文件未能删除');
+        message.write(
+          '，${result.deleteFailed} 个源文件未能删除'
+          '（加密库/导出/缓存目录内文件不会删除）',
+        );
       }
       AppSnackBar.show(
         context,

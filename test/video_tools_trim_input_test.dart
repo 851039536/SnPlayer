@@ -1,11 +1,10 @@
-// test/video_tools_trim_input_test.dart — 裁剪输入草稿/已提交区间分离、动作前冲刷与外部覆盖（状态+输入框组件）
+// test/video_tools_trim_input_test.dart — 裁剪输入草稿/已提交区间分离、动作前冲刷与外部覆盖（状态）及中文时长展示
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sn_player/models/video_crop_range.dart';
 import 'package:sn_player/models/video_item.dart';
 import 'package:sn_player/screens/video_tools_workflow.dart';
-import 'package:sn_player/widgets/video_tools/trim_range_editor.dart';
+import 'package:sn_player/utils/video_tool_time.dart';
 
 VideoItem _video(String id) {
   return VideoItem(
@@ -221,26 +220,13 @@ void main() {
     });
   });
 
-  group('TrimRangeEditor 只读展示', () {
-    testWidgets('起止时间只读展示，不提供输入框', (tester) async {
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: TrimRangeEditor(
-              startMs: 1000,
-              endMs: 9000,
-              startText: '1.0',
-              endText: '9.0',
-              currentMs: 2500,
-            ),
-          ),
-        ),
-      );
-      expect(find.byType(TextField), findsNothing);
-      expect(find.text('1.0'), findsOneWidget);
-      expect(find.text('9.0'), findsOneWidget);
-      expect(find.textContaining('当前 0:02'), findsOneWidget);
-      expect(find.textContaining('选中 0:08'), findsOneWidget);
+  group('中文时长展示', () {
+    test('秒/分钟/小时按单位展示，整秒省略小数', () {
+      expect(formatVideoToolDuration(0), '0 秒');
+      expect(formatVideoToolDuration(2500), '2.5 秒');
+      expect(formatVideoToolDuration(109000), '1 分 49 秒');
+      expect(formatVideoToolDuration(65000), '1 分 5 秒');
+      expect(formatVideoToolDuration(3661000), '1 时 1 分 1 秒');
     });
   });
 }

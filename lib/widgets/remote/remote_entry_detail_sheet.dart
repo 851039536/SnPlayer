@@ -3,14 +3,10 @@
 import 'package:flutter/material.dart';
 
 import '../../models/remote_video.dart';
-import '../../theme/app_colors.dart';
-import '../../theme/app_sizes.dart';
-import '../../theme/app_spacing.dart';
 import '../../utils/file_utils.dart';
 import '../../utils/remote_path.dart';
-import '../app_bottom_sheet.dart';
 import '../app_detail_row.dart';
-import '../app_icon_tile.dart';
+import '../detail_sheet.dart';
 
 /// 云空间条目详情弹窗
 class RemoteEntryDetailSheet {
@@ -19,41 +15,13 @@ class RemoteEntryDetailSheet {
   /// 显示云空间条目详情
   static void show(BuildContext context, RemoteEntry entry) {
     final rows = _buildRows(entry);
-    AppBottomSheet.show<void>(
+    DetailSheet.show(
       context,
-      builder: (ctx) => AppBottomSheet(
-        title: entry.displayName,
-        leading: const AppIconTile(
-          icon: Icons.info_outline_rounded,
-          color: AppColors.brand,
-          size: AppSizes.iconXxl,
-          iconSize: AppSizes.iconMd,
-          alpha: 0.12,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final row in rows)
-              AppDetailRow(icon: row.icon, label: row.label, value: row.value),
-            const SizedBox(height: AppSpacing.spacing2),
-            Padding(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: AppSpacing.spacing4),
-              child: SizedBox(
-                width: double.infinity,
-                child: OutlinedButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                        vertical: AppSpacing.spacing3),
-                  ),
-                  child: const Text('关闭'),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+      title: entry.displayName,
+      rows: [
+        for (final row in rows)
+          AppDetailRow(icon: row.icon, label: row.label, value: row.value),
+      ],
     );
   }
 

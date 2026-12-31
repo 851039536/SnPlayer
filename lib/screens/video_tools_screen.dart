@@ -51,6 +51,22 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
   late final VideoToolsWorkflow _workflow;
   final FocusNode _rootFocus = FocusNode(debugLabel: 'VideoToolsScreen');
   int _tab = _mergeTab;
+  bool _leaveDialogOpen = false;
+
+  /// 离开页面会丢失的未生成内容（片段草稿 / 用户额外加入的压缩队列）
+  ///
+  /// 卡片入口自动加入的当前视频不计入，避免刚进入未做任何修改就提示；
+  /// 后台任务运行中离开由列表页任务横幅继续展示，不拦截。
+  bool get _hasUnsavedWork {
+    if (_workflow.processing) {
+      return false;
+    }
+    if (_workflow.clips.isNotEmpty) {
+      return true;
+    }
+    final autoAdded = widget.initialVideo == null ? 0 : 1;
+    return _workflow.compressItems.length > autoAdded;
+  }
 
   @override
   void initState() {
@@ -163,6 +179,22 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
     _workflow.addCompressVideos(picked);
   }
 
+  /// 有未生成草稿/压缩队列时，返回前确认一次（防误退丢失）
+  Future<void> _confirmLeave() async {
+    if (_leaveDialogOpen) {
+      return;
+    }
+    _leaveDialogOpen = true;
+    try {
+      final leave = await VideoToolUi.confirmLeave(context);
+      if (leave && mounted) {
+        Navigator.of(context).pop();
+      }
+    } finally {
+      _leaveDialogOpen = false;
+    }
+  }
+
   void _switchTab(int index) {
     setState(() {
       _tab = index;
@@ -240,7 +272,15 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final colorScheme = Theme.of(context).colorScheme;
-    return Scaffold(
+    return PopScope(
+      canPop: !_hasUnsavedWork,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) {
+          return;
+        }
+        unawaited(_confirmLeave());
+      },
+      child: Scaffold(
       appBar: AppBar(title: const Text('视频工具')),
       body: SafeArea(
         child: Focus(
@@ -297,6 +337,7 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
             },
           ),
         ),
+      ),
       ),
     );
   }
@@ -365,8 +406,6 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
           durationMs: preview.durationMs,
           trimStartMs: workflow.trimStartMs,
           trimEndMs: workflow.trimEndMs,
-          trimStartText: workflow.trimStartText,
-          trimEndText: workflow.trimEndText,
           fineTwoRows: workflow.fineTrimRow,
           pauseOnScrub: workflow.pauseOnScrub,
           keyboardShortcuts: workflow.keyboardShortcuts,

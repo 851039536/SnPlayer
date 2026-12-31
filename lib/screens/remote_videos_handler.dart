@@ -13,6 +13,7 @@ import '../services/s3/s3_client.dart';
 import '../services/v3_credential_verifier.dart';
 import '../utils/playback_cache_naming.dart';
 import '../utils/remote_path.dart';
+import '../widgets/app_progress_dialog.dart';
 import '../widgets/app_snack_bar.dart';
 import '../widgets/remote/remote_connection_dialog.dart';
 import '../widgets/video_dialogs.dart';
@@ -36,10 +37,20 @@ class RemoteVideosHandler {
       return;
     }
     try {
-      await provider.saveConnection(result);
-      if (context.mounted) {
-        AppSnackBar.show(context, '云空间配置已保存');
+      await AppProgressDialog.runLoading<void>(
+        context,
+        label: '正在保存并连接云空间',
+        action: () => provider.saveConnection(result),
+      );
+      if (!context.mounted) {
+        return;
       }
+      final loadError = provider.loadError;
+      if (loadError != null) {
+        AppSnackBar.showError(context, '配置已保存，但连接云空间失败：$loadError');
+        return;
+      }
+      AppSnackBar.show(context, '云空间配置已保存');
     } catch (e) {
       if (context.mounted) {
         AppSnackBar.showError(context, '保存配置失败：$e');
@@ -57,6 +68,9 @@ class RemoteVideosHandler {
       return;
     }
     if (!provider.beginPlayback(entry.key)) {
+      if (context.mounted) {
+        AppSnackBar.show(context, '正在播放另一个云空间视频，请先返回播放页');
+      }
       return;
     }
     try {
@@ -74,30 +88,18 @@ class RemoteVideosHandler {
     BuildContext context,
     RemoteVideosProvider provider,
     RemoteEntry entry,
-  ) async {
-    final active = provider.activeConnection;
-    if (active == null) {
-      if (context.mounted) {
-        AppSnackBar.showError(context, '无法播放：当前没有可用的云空间连接');
-      }
-      return;
-    }
-    // 播放会话持有独立客户端快照，避免后续自动切换端点关闭正在使用的连接。
-    final playbackClient = S3Client(active);
-    final playbackService = RemoteVideoService(active, client: playbackClient);
-    final sessionContext = RemotePlainPlaybackSessionContext(
-      service: playbackService,
-      entry: entry,
-      onDispose: playbackClient.close,
-    );
-    await _pushPlayer(
+  ) {
+    return _openPlayback(
       context,
       provider: provider,
       key: entry.key,
       title: entry.displayName,
       mediaExtension: remoteFileExtension(entry.key),
-      sessionContext: sessionContext,
-      client: playbackClient,
+      buildSession: (service, client) => RemotePlainPlaybackSessionContext(
+        service: service,
+        entry: entry,
+        onDispose: client.close,
+      ),
     );
   }
 
@@ -120,11 +122,12 @@ class RemoteVideosHandler {
         if (!context.mounted) {
           return;
         }
-        final unlocked = await VideoDialogs.showPasswordDialog(
+        final unlocked = await VideoDialogs.ensureUnlocked(
           context,
+          locked: true,
           onSubmit: (password) => provider.unlock(current, password),
         );
-        if (unlocked != true || !context.mounted) {
+        if (!unlocked || !context.mounted) {
           return;
         }
         current = provider.entryForKey(entry.key) ?? current;
@@ -152,43 +155,47 @@ class RemoteVideosHandler {
         current = refreshed;
       }
     }
-    final active = provider.activeConnection;
-    if (active == null) {
-      AppSnackBar.showError(context, '无法播放：当前没有可用的云空间连接');
-      return;
-    }
-    // 播放会话持有独立客户端快照，避免后续自动切换端点关闭正在使用的连接。
-    final playbackClient = S3Client(active);
-    final playbackService = RemoteVideoService(active, client: playbackClient);
-    final sessionContext = RemotePlaybackSessionContext(
-      service: playbackService,
-      entry: current,
-      info: playbackInfo,
-      onDispose: playbackClient.close,
-    );
-    await _pushPlayer(
+    await _openPlayback(
       context,
       provider: provider,
       key: current.key,
       title: current.displayName,
       mediaExtension: playbackInfo.mediaExtension,
-      sessionContext: sessionContext,
-      client: playbackClient,
+      buildSession: (service, client) => RemotePlaybackSessionContext(
+        service: service,
+        entry: current,
+        info: playbackInfo,
+        onDispose: client.close,
+      ),
     );
   }
 
-  static Future<void> _pushPlayer(
+  /// 用独立客户端快照建立播放会话并打开播放页
+  ///
+  /// 会话持有独立客户端，避免后续自动切换端点关闭正在使用的连接。
+  static Future<void> _openPlayback(
     BuildContext context, {
     required RemoteVideosProvider provider,
     required String key,
     required String title,
     required String mediaExtension,
-    required PlaybackSessionContext sessionContext,
-    required S3Client client,
+    required PlaybackSessionContext Function(
+      RemoteVideoService service,
+      S3Client client,
+    ) buildSession,
   }) async {
-    final bucket = provider.connection?.bucket.trim() ?? '';
-    final videoId = 'remote:$bucket/$key';
+    final active = provider.activeConnection;
+    if (active == null) {
+      if (context.mounted) {
+        AppSnackBar.showError(context, '无法播放：当前没有可用的云空间连接');
+      }
+      return;
+    }
+    final playbackClient = S3Client(active);
+    final playbackService = RemoteVideoService(active, client: playbackClient);
+    final sessionContext = buildSession(playbackService, playbackClient);
     try {
+      final videoId = remoteVideoId(provider.connection?.bucket ?? '', key);
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => VideoPlayerScreen(
@@ -205,7 +212,7 @@ class RemoteVideosHandler {
       );
     } catch (e) {
       // 路由入栈失败时没有会话负责释放客户端，这里兜底关闭（幂等）。
-      client.close();
+      playbackClient.close();
       rethrow;
     }
   }

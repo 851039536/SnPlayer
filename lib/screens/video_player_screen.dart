@@ -52,7 +52,8 @@ class VideoPlayerScreen extends StatefulWidget {
   State<VideoPlayerScreen> createState() => _VideoPlayerScreenState();
 }
 
-class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
+class _VideoPlayerScreenState extends State<VideoPlayerScreen>
+    with WidgetsBindingObserver {
   static const SystemUiOverlayStyle _overlayStyle = SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: Brightness.light,
@@ -76,6 +77,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _session = PlayerPlaybackSession(
       videoId: widget.videoId,
       encPath: widget.encPath,
@@ -127,6 +129,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     if (!unlocked || !mounted) {
       return;
     }
+    await _reloadPlayback();
+  }
+
+  /// 重建播放源（更换密码与错误重试共用）
+  Future<void> _reloadPlayback() async {
     setState(() {
       _isLoading = true;
       _error = null;
@@ -144,7 +151,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     } on PlayerSessionCancelledException {
       return;
     } catch (e) {
-      debugPrint('[SnPlayer] VideoPlayerScreen._changePassword: $e');
+      debugPrint('[SnPlayer] VideoPlayerScreen._reloadPlayback: $e');
       if (mounted) {
         setState(() {
           _isLoading = false;
@@ -152,6 +159,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
         });
       }
     }
+  }
+
+  /// 错误页重试：按同一三段式流程重新初始化
+  Future<void> _retryPlayback() {
+    if (_isLoading) {
+      return Future<void>.value();
+    }
+    return _reloadPlayback();
   }
 
   /// 解密进度回调（整数百分比变化才 setState，避免高频重建）
@@ -171,6 +186,33 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       return;
     }
     setState(() => _inPip = inPip);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (PlayerLifecyclePolicy.shouldPauseForLifecycle(state, inPip: _inPip)) {
+      unawaited(_pauseForBackground());
+    }
+  }
+
+  /// 退后台/被锁屏覆盖时暂停播放（回来的前台不自动续播）。
+  ///
+  /// 进入画中画时系统也会先发 `paused`、随后才回调 `pipModeChanged`，
+  /// 因此延后一拍再按最新 `_inPip` 判断，避免误暂停画中画。
+  Future<void> _pauseForBackground() async {
+    await Future<void>.delayed(Duration.zero);
+    if (!mounted || _inPip) {
+      return;
+    }
+    final coordinator = _session.seekCoordinator;
+    if (coordinator == null) {
+      return;
+    }
+    try {
+      await coordinator.pause();
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoPlayerScreen._pauseForBackground: $e');
+    }
   }
 
   Future<void> _enterPip() async {
@@ -203,6 +245,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     FileIntentGateway.setPipModeListener(null);
     // 退出页面时务必恢复系统栏与方向，否则会残留全屏态影响列表页
     unawaited(PlayerSystemUi.restore());
@@ -284,6 +327,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       return PlayerErrorView(
         message: error,
         onBack: () => Navigator.of(context).pop(),
+        onRetry: () => unawaited(_retryPlayback()),
       );
     }
     final controller = _session.controller;

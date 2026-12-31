@@ -46,8 +46,6 @@ Future<void> _pumpPanel(
               durationMs: 109000,
               trimStartMs: 0,
               trimEndMs: 109000,
-              trimStartText: '0.0',
-              trimEndText: '109.0',
               fineTwoRows: false,
               pauseOnScrub: false,
               keyboardShortcuts: false,
@@ -120,5 +118,31 @@ void main() {
     expect(find.textContaining('按关键帧切割、不重编码'), findsOneWidget);
     expect(find.textContaining('逐帧重编码'), findsOneWidget);
     expect(find.textContaining('拖动手柄改范围并预览'), findsOneWidget);
+  });
+
+  testWidgets('模式/快速/精确/帮助与起止时长在同一行，且无输入框', (tester) async {
+    await _pumpPanel(tester, width: 360.0 - 24 - 2);
+    expect(tester.takeException(), isNull);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('模式'), findsOneWidget);
+    expect(find.text('快速'), findsOneWidget);
+    expect(find.text('精确'), findsOneWidget);
+    expect(find.text('0 秒 → 1 分 49 秒'), findsOneWidget);
+    final rowY = tester.getCenter(find.text('模式')).dy;
+    for (final label in ['快速', '精确']) {
+      expect((tester.getCenter(find.text(label)).dy - rowY).abs(), lessThan(4));
+    }
+    expect(
+      (tester.getCenter(find.byTooltip('裁剪说明')).dy - rowY).abs(),
+      lessThan(4),
+    );
+    expect(
+      (tester
+                  .getCenter(find.text('0 秒 → 1 分 49 秒'))
+                  .dy -
+              rowY)
+          .abs(),
+      lessThan(4),
+    );
   });
 }

@@ -7,7 +7,7 @@ enum VideoTrimMode { fast, precise }
 
 /// 裁剪/合并模式元信息
 extension VideoTrimModeInfo on VideoTrimMode {
-  String get label => this == VideoTrimMode.fast ? '快速（关键帧对齐）' : '精确（重编码）';
+  String get label => this == VideoTrimMode.fast ? '快速' : '精确';
 
   bool get isFast => this == VideoTrimMode.fast;
 }

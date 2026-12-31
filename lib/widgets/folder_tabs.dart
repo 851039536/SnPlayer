@@ -79,7 +79,7 @@ class FolderTabs extends StatelessWidget {
               ),
               child: IconButton(
                 icon: const Icon(
-                  Icons.folder_rounded,
+                  Icons.settings_outlined,
                   color: AppColors.textMuted,
                   size: AppSizes.iconSm,
                 ),

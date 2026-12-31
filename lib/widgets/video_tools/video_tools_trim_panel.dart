@@ -11,9 +11,9 @@ import '../../theme/app_font_size.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
+import '../../utils/video_tool_time.dart';
 import '../app_dialog.dart';
 import 'trim_range_bar.dart';
-import 'trim_range_editor.dart';
 import 'trim_toolbar.dart';
 import 'video_preview_dock.dart';
 import 'video_tool_panel_card.dart';
@@ -82,8 +82,6 @@ class VideoToolsTrimPanel extends StatelessWidget {
   final int durationMs;
   final int trimStartMs;
   final int trimEndMs;
-  final String trimStartText;
-  final String trimEndText;
   final bool fineTwoRows;
   final bool pauseOnScrub;
   final bool keyboardShortcuts;
@@ -126,8 +124,6 @@ class VideoToolsTrimPanel extends StatelessWidget {
     required this.durationMs,
     required this.trimStartMs,
     required this.trimEndMs,
-    required this.trimStartText,
-    required this.trimEndText,
     required this.fineTwoRows,
     required this.pauseOnScrub,
     required this.keyboardShortcuts,
@@ -217,53 +213,60 @@ class VideoToolsTrimPanel extends StatelessWidget {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Expanded(
-                      child: Wrap(
-                        spacing: AppSpacing.spacing2,
-                        runSpacing: AppSpacing.spacing2,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            '裁剪模式',
-                            style: textTheme.bodySmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                              fontSize: AppFontSize.xs,
-                            ),
-                          ),
-                          for (final mode in VideoTrimMode.values)
-                            ChoiceChip(
-                              label: Text(mode.label),
-                              selected: mode == trimMode,
-                              visualDensity: VisualDensity.compact,
-                              onSelected: canEdit
-                                  ? (_) => onTrimModeChanged?.call(mode)
-                                  : null,
-                            ),
-                        ],
+                    Text(
+                      '模式',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                        fontSize: AppFontSize.xs,
                       ),
                     ),
+                    const SizedBox(width: AppSpacing.spacing2),
+                    for (final mode in VideoTrimMode.values) ...[
+                      ChoiceChip(
+                        label: Text(mode.label),
+                        selected: mode == trimMode,
+                        showCheckmark: false,
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        labelPadding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.spacing1,
+                        ),
+                        onSelected: canEdit
+                            ? (_) => onTrimModeChanged?.call(mode)
+                            : null,
+                      ),
+                      const SizedBox(width: AppSpacing.spacing2),
+                    ],
                     IconButton(
                       tooltip: '裁剪说明',
+                      padding: EdgeInsets.zero,
                       visualDensity: VisualDensity.compact,
                       constraints: const BoxConstraints(
-                        minWidth: AppSizes.iconButtonSm,
-                        minHeight: AppSizes.iconButtonSm,
+                        minWidth: AppSizes.iconButtonXs,
+                        minHeight: AppSizes.iconButtonXs,
                       ),
                       iconSize: AppSizes.iconSm,
                       color: colorScheme.onSurfaceVariant,
                       onPressed: () => _showTrimHelp(context),
                       icon: const Icon(Icons.help_outline_rounded),
                     ),
+                    const SizedBox(width: AppSpacing.spacing2),
+                    Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          '${formatVideoToolDuration(trimStartMs)} → '
+                          '${formatVideoToolDuration(trimEndMs)}',
+                          style: TextStyle(
+                            color: colorScheme.onSurface,
+                            fontSize: AppFontSize.xs,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
                   ],
-                ),
-                const SizedBox(height: AppSpacing.spacing2),
-                TrimRangeEditor(
-                  startMs: trimStartMs,
-                  endMs: trimEndMs,
-                  startText: trimStartText,
-                  endText: trimEndText,
-                  currentMs: positionMs,
-                  enabled: canEdit,
                 ),
                 const SizedBox(height: AppSpacing.spacing2),
                 // 时间轴紧跟起止读数：数值与拖动手柄在同一屏区，便于对照

@@ -1,73 +1,68 @@
-// lib/providers/remote_transfer_controller.dart — 云空间传输进度与取消控制（ChangeNotifier，供进度弹窗监听）
-
-import 'package:flutter/foundation.dart';
+// lib/providers/remote_transfer_controller.dart — 云空间传输进度与取消控制（复用加解密进度节流，供进度弹窗监听）
 
 import '../services/s3/s3_cancel_token.dart';
-import '../utils/percent.dart';
+import 'crypto_progress_controller.dart';
 
 /// 云空间上传/下载进度控制器
-class RemoteTransferController extends ChangeNotifier {
-  RemoteTransferController({String label = ''}) : _label = label;
+///
+/// 复用 [CryptoProgressController] 的标签/批量计数/百分比节流；
+/// 额外支持取消令牌与取消可用状态（加密阶段不可中断）。
+class RemoteTransferController extends CryptoProgressController {
+  RemoteTransferController({super.label = ''}) : super(progress: 0.0);
 
-  String _label;
-  String _fileName = '';
-  int _current = 0;
-  int _total = 0;
-  double? _progress = 0.0;
   final S3CancelToken _cancelToken = S3CancelToken();
   bool _disposed = false;
-
-  String get label => _label;
-  String get fileName => _fileName;
-  int get current => _current;
-  int get total => _total;
-  double? get progress => _progress;
-  bool get isCancelled => _cancelToken.isCancelled;
+  bool _cancelable = true;
 
   /// 本次操作共用的取消令牌
   S3CancelToken get cancelToken => _cancelToken;
 
+  bool get isCancelled => _cancelToken.isCancelled;
+
+  /// 当前阶段是否允许取消（如加密步骤不可中断）
+  bool get cancelable => _cancelable;
+
+  /// 切换阶段是否允许取消
+  void setCancelable(bool value) {
+    if (_cancelable == value) {
+      return;
+    }
+    _cancelable = value;
+    _safeNotify();
+  }
+
   void cancel() {
-    if (_cancelToken.isCancelled) {
+    if (!_cancelable || _cancelToken.isCancelled) {
       return;
     }
     _cancelToken.cancel();
     _safeNotify();
   }
 
-  /// 切换到下一个文件（批量场景）
-  void nextFile({
-    required String fileName,
-    required int current,
-    required int total,
-  }) {
-    _fileName = fileName;
-    _current = current;
-    _total = total;
-    _progress = 0.0;
-    _safeNotify();
-  }
-
   /// 切换阶段文案（如加密 → 上传）并重置进度
   void setStage(String label, {double? progress = 0.0}) {
-    _label = label;
-    _progress = progress;
-    _safeNotify();
+    setLabel(label, indeterminate: progress == null);
+    if (progress != null) {
+      updateProgress(progress);
+    }
   }
 
   /// 更新 0.0~1.0 进度（仅整数百分比变化时通知）
+  @override
   void updateProgress(double value) {
-    final clamped = value.clamp(0.0, 1.0);
-    final changed = PercentFormat.changedAtIntegerPercent(_progress, clamped);
-    _progress = clamped;
-    if (changed) {
-      _safeNotify();
-    }
+    super.updateProgress(value.clamp(0.0, 1.0));
   }
 
   void _safeNotify() {
     if (!_disposed) {
       notifyListeners();
+    }
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) {
+      super.notifyListeners();
     }
   }
 

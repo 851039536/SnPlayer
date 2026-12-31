@@ -136,23 +136,7 @@ class RemoteVideosProvider extends ChangeNotifier {
         _connection = connection;
         _connectionError = null;
         _currentPrefix = connection.normalizedPrefix;
-        _endpointPoller = _createEndpointPoller(connection);
-        try {
-          final resolved = await _endpointPoller!.resolveInitial();
-          if (_disposed) {
-            return;
-          }
-          _applyActiveConnection(resolved, force: true);
-          if (_pollingRequested) {
-            _endpointPoller?.startPolling();
-          }
-          await _loadDirectory();
-        } catch (e) {
-          if (_disposed) {
-            return;
-          }
-          _loadError = '无法连接云空间：${remoteErrorMessage(e)}';
-        }
+        await _probeAndLoad(connection);
       } else if (connection != null) {
         _connection = connection;
         _connectionError = '连接配置不完整，请重新配置';
@@ -198,13 +182,20 @@ class RemoteVideosProvider extends ChangeNotifier {
     }
     _endpointPoller?.stopPolling();
     _endpointPoller?.dispose();
+    _endpointPoller = null;
     _closeActiveServices();
     _connection = connection;
     _connectionError = null;
     _currentPrefix = _connection!.normalizedPrefix;
     _entries = const <RemoteEntry>[];
     _loadError = null;
-    _endpointPoller = _createEndpointPoller(_connection!);
+    await _probeAndLoad(_connection!);
+    _safeNotify();
+  }
+
+  /// 探测端点并加载当前目录（init 与 saveConnection 共用）
+  Future<void> _probeAndLoad(S3Connection connection) async {
+    _endpointPoller = _createEndpointPoller(connection);
     try {
       final resolved = await _endpointPoller!.resolveInitial();
       if (_disposed) {
@@ -220,7 +211,6 @@ class RemoteVideosProvider extends ChangeNotifier {
         return;
       }
       _loadError = '无法连接云空间：${remoteErrorMessage(e)}';
-      _safeNotify();
     }
   }
 
@@ -351,6 +341,19 @@ class RemoteVideosProvider extends ChangeNotifier {
       }
     }
     return null;
+  }
+
+  /// 云空间操作成功后刷新当前目录；返回是否刷新成功
+  ///
+  /// 供调用方在「操作成功但列表刷新失败」时提示手动下拉刷新。
+  Future<bool> refreshAfterMutation() async {
+    try {
+      await loadDirectory();
+      return _loadError == null;
+    } catch (e) {
+      debugPrint('[SnPlayer] RemoteVideosProvider: 操作后刷新云空间失败: $e');
+      return false;
+    }
   }
 
   /// 列举某个目录下的直接子文件夹（移动目标选择器使用）。

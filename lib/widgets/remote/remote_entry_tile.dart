@@ -19,6 +19,9 @@ class RemoteEntryTile extends StatelessWidget {
   final VoidCallback? onMove;
   final VoidCallback? onDelete;
 
+  /// 该条目是否为当前云空间正在播放的视频（显示「播放中」标识）
+  final bool playing;
+
   const RemoteEntryTile({
     super.key,
     required this.entry,
@@ -27,6 +30,7 @@ class RemoteEntryTile extends StatelessWidget {
     this.onDownload,
     this.onMove,
     this.onDelete,
+    this.playing = false,
   });
 
   @override
@@ -83,6 +87,7 @@ class RemoteEntryTile extends StatelessWidget {
 
   Widget _buildMediaTile(BuildContext context) {
     final subtitle = <String>[
+      if (playing) '播放中',
       if (entry.isPlainVideo)
         '普通视频'
       else if (entry.nameLocked)
@@ -105,12 +110,12 @@ class RemoteEntryTile extends StatelessWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (onDownload != null)
-            IconButton(
-              tooltip: '下载到本地视频库',
-              icon: const Icon(Icons.download_rounded),
-              onPressed: onDownload,
-            ),
+          // 始终占位（忙碌/播放中禁用置灰），避免按钮消失导致行宽跳动
+          IconButton(
+            tooltip: '下载到本地视频库',
+            icon: const Icon(Icons.download_rounded),
+            onPressed: onDownload,
+          ),
           _buildMenu(context),
         ],
       ),

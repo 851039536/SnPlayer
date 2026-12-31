@@ -59,6 +59,12 @@ class _HomeLockGateState extends State<HomeLockGate>
     }
   }
 
+  @override
+  Future<bool> didPopRoute() async {
+    // 锁屏覆盖期间吞掉系统返回：避免返回键弹掉被锁屏遮住的页面（如播放页/云空间页）
+    return _locked;
+  }
+
   void _syncClock() {
     if (!mounted) {
       return;

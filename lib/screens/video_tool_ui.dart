@@ -61,6 +61,19 @@ class VideoToolUi {
     AppSnackBar.show(context, '已取消');
   }
 
+  /// 有未生成片段草稿/压缩队列时，离开页面前确认；返回 true 表示确认离开
+  static Future<bool> confirmLeave(BuildContext context) async {
+    final confirmed = await AppDialog.confirm(
+      context,
+      title: '放弃未生成的内容？',
+      message: '当前片段草稿或压缩队列在离开后会丢失，已生成到视频库的视频不受影响。',
+      confirmText: '离开',
+      destructive: true,
+      icon: Icons.warning_amber_rounded,
+    );
+    return confirmed == true;
+  }
+
   /// 展示完成/汇总提示
   static void showNotice(BuildContext context, String message) {
     AppSnackBar.show(context, message);
@@ -85,11 +98,9 @@ class VideoToolUi {
     VideoItem video,
     VideoListProvider provider,
   ) async {
-    if (!video.nameLocked) {
-      return true;
-    }
-    final unlocked = await VideoDialogs.showPasswordDialog(
+    final unlocked = await VideoDialogs.ensureUnlocked(
       context,
+      locked: video.nameLocked,
       onSubmit: (password) => provider.unlockVideo(video, password),
     );
     return unlocked && context.mounted;
@@ -124,24 +135,12 @@ class VideoToolUi {
       if (!context.mounted) {
         throw const VideoToolException(VideoToolErrorMapper.cancelled);
       }
-      final entered = await AppDialog.prompt<String>(
+      final entered = await VideoDialogs.promptPasswordValue(
         context,
         title: '输入文件密码',
-        confirmText: '确定',
         hintText: video.displayName,
-        obscureText: true,
-        trimValue: false,
-        onSubmit: (password) async {
-          if (password.isEmpty) {
-            return (result: null, error: '请输入密码');
-          }
-          final error =
-              await VideoToolPasswordService.verify(video.encPath, password);
-          if (error != null) {
-            return (result: null, error: error);
-          }
-          return (result: password, error: null);
-        },
+        verify: (password) =>
+            VideoToolPasswordService.verify(video.encPath, password),
       );
       if (entered == null) {
         throw const VideoToolException(VideoToolErrorMapper.cancelled);

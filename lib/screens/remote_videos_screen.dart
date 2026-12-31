@@ -9,6 +9,7 @@ import '../providers/remote_videos_provider.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_spacing.dart';
+import '../widgets/app_snack_bar.dart';
 import '../widgets/remote/remote_entry_detail_sheet.dart';
 import '../widgets/remote/remote_entry_tile.dart';
 import '../widgets/remote/remote_path_bar.dart';
@@ -168,16 +169,27 @@ class _RemoteVideosViewState extends State<_RemoteVideosView>
         separatorBuilder: (_, __) => const Divider(height: 1),
         itemBuilder: (context, index) {
           final entry = entries[index];
-          final locked =
-              provider.busy || provider.activePlaybackKey == entry.key;
+          final playing = provider.activePlaybackKey == entry.key;
+          final anotherPlaying =
+              provider.activePlaybackKey != null && !playing;
+          final locked = provider.busy || playing;
           final canOperate = entry.headerResolved && !locked;
           return RemoteEntryTile(
             entry: entry,
+            playing: playing,
             onTap: entry.isFolder
                 ? () => provider.openFolder(entry)
-                : (entry.isMedia && provider.activePlaybackKey == null
-                    ? () =>
-                        RemoteVideosHandler.playVideo(context, provider, entry)
+                : (entry.isMedia && !playing
+                    ? () {
+                        if (anotherPlaying) {
+                          AppSnackBar.show(
+                            context,
+                            '正在播放另一个云空间视频，请先返回播放页',
+                          );
+                          return;
+                        }
+                        RemoteVideosHandler.playVideo(context, provider, entry);
+                      }
                     : null),
             onDetail: entry.headerResolved
                 ? () => RemoteEntryDetailSheet.show(context, entry)
