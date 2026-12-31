@@ -1,4 +1,4 @@
-// lib/widgets/lock/circle_unlock.dart — 全屏画圈解锁层（任意位置画近似闭合圆，方向不限，无轨迹反馈）
+// lib/widgets/lock/circle_unlock.dart — 全屏画圈解锁层（画圈解锁，横滑/错误手势仅回调假反馈）
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -12,15 +12,29 @@ import 'package:flutter/services.dart';
 /// 通过累计路径转角判断是否画了一个圈，不依赖固定的圆心；
 /// 顺时针、逆时针均可，且需要路径闭合到起点附近。
 /// [builder] 会收到当前已点亮的萤火数量（0~2）。
+///
+/// 未完成画圈的手势按以下优先级在抬起时分类：
+/// 1. 画圈达标 → 仅 [onUnlocked]；
+/// 2. 以水平位移为主且转向很小 → [onHorizontalSwipe]（+1 表示向左滑/下一页）；
+/// 3. 转向或路径明显但未达标 → [onWrongGesture] 假反馈；
+/// 4. 其他（点击、竖滑）→ 无全局动作。
 class CircleUnlock extends StatefulWidget {
   const CircleUnlock({
     super.key,
     required this.onUnlocked,
     required this.builder,
+    this.onHorizontalSwipe,
+    this.onWrongGesture,
   });
 
   final VoidCallback onUnlocked;
   final Widget Function(BuildContext context, int progress) builder;
+
+  /// 非画圈的水平滑动回调：+1 为向左滑（下一页），-1 为向右滑（上一页）。
+  final ValueChanged<int>? onHorizontalSwipe;
+
+  /// 未达标的圈/乱划等错误手势回调，参数为抬起位置，用于墨迹假反馈。
+  final ValueChanged<Offset>? onWrongGesture;
 
   @override
   State<CircleUnlock> createState() => _CircleUnlockState();
@@ -38,6 +52,24 @@ class _CircleUnlockState extends State<CircleUnlock> {
 
   /// 松手前路径终点与起点允许的最大距离。
   static const double _closeDistance = 56;
+
+  /// 判定为翻页横滑所需的最小水平位移。
+  static const double _swipeMinDistance = 72;
+
+  /// 横滑时允许的最大竖向偏离比例（相对水平位移）。
+  static const double _swipeMaxSlope = 0.6;
+
+  /// 横滑时允许的最大累计转向（弧度），超过即视为在画圈而非翻页。
+  static const double _swipeMaxTurning = 0.8;
+
+  /// 判定为错误手势反馈的最小累计转向（弧度）。
+  static const double _wrongMinTurning = 1.2;
+
+  /// 未达标的较长弧线也会给出错误手势反馈。
+  static const double _wrongMinPathLength = 140;
+
+  /// 错误手势反馈所需的最小累计转向（配合较长路径）。
+  static const double _wrongArcTurning = 0.4;
 
   Offset? _start;
   Offset? _last;
@@ -113,7 +145,26 @@ class _CircleUnlockState extends State<CircleUnlock> {
       _completeUnlock();
       return;
     }
+    final start = _start;
+    final turning = _turning.abs();
+    final pathLength = _pathLength;
     _reset();
+    if (start == null) {
+      return;
+    }
+    final delta = event.localPosition - start;
+    final isHorizontalSwipe = delta.dx.abs() >= _swipeMinDistance &&
+        delta.dy.abs() <= delta.dx.abs() * _swipeMaxSlope &&
+        turning < _swipeMaxTurning;
+    if (isHorizontalSwipe) {
+      widget.onHorizontalSwipe?.call(delta.dx < 0 ? 1 : -1);
+      return;
+    }
+    final isWrongGesture = turning >= _wrongMinTurning ||
+        (pathLength >= _wrongMinPathLength && turning >= _wrongArcTurning);
+    if (isWrongGesture) {
+      widget.onWrongGesture?.call(event.localPosition);
+    }
   }
 
   /// 解锁成功：触觉反馈并通知外层（手势解锁与无障碍解锁共用）

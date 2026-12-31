@@ -49,6 +49,24 @@ class DiaryPalette {
     'Songti SC',
   ];
 
+  // ── 假象交互（假面板、假状态条、墨迹反馈） ──
+  static const Color panelSurface = Color(0xFFFFFBF2);
+  static const Color panelScrim = Color(0x993E342B);
+  static const Color panelShadow = Color(0x33000000);
+  static const Color statusInk = Color(0xFF7A6A58);
+  static const Color inkRipple = Color(0x553E342B);
+  static const Color toggleOn = Color(0xFF4F7A63);
+  static const Color toggleOff = Color(0xFFCFC2AE);
+  static const Color noticeUnread = Color(0xFFB05C4B);
+  static const double panelMaxWidth = 360;
+  static const double panelPadding = 18;
+  static const double panelRadius = 14;
+  static const double statusBarHeight = 18;
+  static const double panelTempFontSize = 36;
+  static const double panelLabelWidth = 72;
+  static const double inkRippleRadius = 34;
+  static const Duration inkRippleDuration = Duration(milliseconds: 520);
+
   // ── 版式 ──
   static const double contentLeft = 72;
   static const double contentRight = 20;
