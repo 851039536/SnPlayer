@@ -16,6 +16,7 @@ import '../services/storage_service.dart';
 import '../services/thumbnail_service.dart';
 import '../services/v3_access_cache.dart';
 import '../services/v3_file_service.dart';
+import '../services/video_file_picker.dart';
 import '../services/video_metadata_store.dart';
 import 'crypto_operations.dart';
 import 'crypto_progress_controller.dart';
@@ -255,8 +256,9 @@ class VideoListProvider extends ChangeNotifier {
     _query.invalidate();
   }
 
-  /// 选择要加密的视频文件，返回路径列表（空列表 = 用户取消）
-  Future<List<String>> pickVideoFiles() => _cryptoOperations.pickVideoFiles();
+  /// 选择要加密的视频文件，返回读取路径与原始 URI（空列表 = 用户取消）
+  Future<List<PickedVideo>> pickVideoFiles() =>
+      _cryptoOperations.pickVideoFiles();
 
   /// 批量加密视频文件，返回成功/失败/删除计数
   ///
@@ -265,14 +267,14 @@ class VideoListProvider extends ChangeNotifier {
   /// [deleteSourceOnSuccess] 为 true 时仅在单个文件导入成功后删除其源文件。
   Future<({int success, int failed, int deleted, int deleteFailed})>
       encryptVideos(
-    List<String> paths, {
+    List<PickedVideo> sources, {
     String? targetFolder,
     String? password,
     bool deleteSourceOnSuccess = false,
     CryptoProgressController? controller,
   }) =>
       _cryptoOperations.encryptVideos(
-        paths,
+        sources,
         targetFolder: targetFolder,
         password: password,
         deleteSourceOnSuccess: deleteSourceOnSuccess,

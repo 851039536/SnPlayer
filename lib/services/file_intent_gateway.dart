@@ -326,6 +326,49 @@ class FileIntentGateway {
     }
   }
 
+  /// 把 file_picker 返回的原始文档标识（Android 为 content:// URI）解析为真实文件路径
+  ///
+  /// 仅用于「导入成功后删除源文件」定位真实源文件；非 Android / 通道缺失 /
+  /// 云端文档无法解析时返回 null。
+  static Future<String?> resolvePickedDocumentPath(String uri) async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'resolvePickedDocumentPath',
+        {'uri': uri},
+      );
+      return raw is String && raw.isNotEmpty ? raw : null;
+    } on PlatformException catch (e) {
+      debugPrint('[SnPlayer] FileIntentGateway.resolvePickedDocumentPath: '
+          'code=${e.code}, msg=${e.message}');
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// 删除 file_picker 选中的真实源文件
+  ///
+  /// 原生侧按「媒体库删除 → 真实路径删除 → 原 provider」依次尝试，
+  /// 成功后通知媒体库刷新并返回 true；通道缺失/全部失败返回 false。
+  static Future<bool> deletePickedSource({
+    required String uri,
+    required String path,
+  }) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'deletePickedSource',
+        {'uri': uri, 'path': path},
+      );
+      return ok == true;
+    } on PlatformException catch (e) {
+      debugPrint('[SnPlayer] FileIntentGateway.deletePickedSource: '
+          'code=${e.code}, msg=${e.message}');
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// 原地覆写已有的字节范围，不截断、不追加；Android 上通过原生
   /// RandomAccessFile 避免 Dart append 模式在 POSIX 的 O_APPEND 语义。
   static Future<void> writeFileRange(

@@ -2,6 +2,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sn_player/services/folder_coordinator.dart';
@@ -117,5 +118,116 @@ void main() {
     expect(result.deleted, 0);
     expect(result.deleteFailed, 1);
     expect(await cached.exists(), isTrue);
+  });
+
+  test('Android 缓存副本 + 原始 URI：删除真实源文件并清理缓存副本', () async {
+    const channel = MethodChannel('com.snplayer.sn_player/file');
+    final real = await sourceFile('android_source.mp4');
+    final cacheCopyDir =
+        Directory(p.join(paths.cacheRoot, 'file_picker', '1'));
+    await cacheCopyDir.create(recursive: true);
+    final cacheCopy = File(p.join(cacheCopyDir.path, 'android_source.mp4'));
+    await cacheCopy.writeAsBytes(List<int>.filled(1024, 6));
+
+    final calls = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'resolvePickedDocumentPath') {
+        return real.path;
+      }
+      if (call.method == 'deletePickedSource') {
+        real.deleteSync();
+        return true;
+      }
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    final result = await VideoImportService.importVideos(
+      [cacheCopy.path],
+      deleteSourceOnSuccess: true,
+      sourceIdentifiers: {
+        cacheCopy.path: 'content://com.android.externalstorage.documents/'
+            'document/primary%3Asrc%2Fandroid_source.mp4',
+      },
+    );
+    expect(result.success, 1);
+    expect(result.deleted, 1);
+    expect(result.deleteFailed, 0);
+    expect(await real.exists(), isFalse, reason: '应删除设备上的真实源文件');
+    expect(await cacheCopy.exists(), isFalse, reason: '应清理 picker 缓存副本');
+    expect(calls, contains('resolvePickedDocumentPath'));
+    expect(calls, contains('deletePickedSource'));
+  });
+
+  test('原始 URI 无法解析为本地路径时保留文件并计入删除失败', () async {
+    const channel = MethodChannel('com.snplayer.sn_player/file');
+    final cacheCopyDir =
+        Directory(p.join(paths.cacheRoot, 'file_picker', '2'));
+    await cacheCopyDir.create(recursive: true);
+    final cacheCopy = File(p.join(cacheCopyDir.path, 'cloud.mp4'));
+    await cacheCopy.writeAsBytes(List<int>.filled(1024, 4));
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async => null);
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    final result = await VideoImportService.importVideos(
+      [cacheCopy.path],
+      deleteSourceOnSuccess: true,
+      sourceIdentifiers: {
+        cacheCopy.path: 'content://com.google.android.apps.docs.storage/'
+            'document/abc',
+      },
+    );
+    expect(result.success, 1);
+    expect(result.deleted, 0);
+    expect(result.deleteFailed, 1);
+  });
+
+  test('原生删除返回失败时保留缓存副本并计入删除失败', () async {
+    const channel = MethodChannel('com.snplayer.sn_player/file');
+    final real = await sourceFile('locked.mp4');
+    final cacheCopyDir =
+        Directory(p.join(paths.cacheRoot, 'file_picker', '3'));
+    await cacheCopyDir.create(recursive: true);
+    final cacheCopy = File(p.join(cacheCopyDir.path, 'locked.mp4'));
+    await cacheCopy.writeAsBytes(List<int>.filled(1024, 2));
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'resolvePickedDocumentPath') {
+        return real.path;
+      }
+      if (call.method == 'deletePickedSource') {
+        return false;
+      }
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    final result = await VideoImportService.importVideos(
+      [cacheCopy.path],
+      deleteSourceOnSuccess: true,
+      sourceIdentifiers: {
+        cacheCopy.path:
+            'content://com.android.fileexplorer.documents/document/primary%3A'
+                '%2Fstorage%2Femulated%2F0%2Fsrc%2Flocked.mp4',
+      },
+    );
+    expect(result.success, 1);
+    expect(result.deleted, 0);
+    expect(result.deleteFailed, 1);
+    expect(await real.exists(), isTrue);
   });
 }

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../config/crypto.dart';
+import 'file_intent_gateway.dart';
 import 'output_path_coordinator.dart';
 import 'path_provider_service.dart';
 import 'safe_delete_helper.dart';
@@ -27,12 +28,17 @@ class VideoImportService {
   /// [deleteSourceOnSuccess] 为 true 时，仅在单个文件**加密提交成功**（且缩略图
   /// 尽力生成完成）后删除其源文件；失败的文件保留源文件。删除走快速删除（不做
   /// 零覆写），并拒绝删除受管目录（加密库/导出/缓存）内的路径。
+  ///
+  /// [sourceIdentifiers] 为「读取路径 → 原始文件标识（Android content:// URI）」。
+  /// Android 上 file_picker 只返回应用缓存副本路径，必须按原始 URI 解析真实
+  /// 源文件后再删除。
   static Future<({int success, int failed, int deleted, int deleteFailed})>
       importVideos(
     List<String> paths, {
     String? targetFolder,
     String password = defaultPassword,
     bool deleteSourceOnSuccess = false,
+    Map<String, String> sourceIdentifiers = const {},
     void Function({
       required String fileName,
       required int current,
@@ -80,7 +86,11 @@ class VideoImportService {
         success++;
         // 仅本文件已完成加密提交（且不再需要源文件生成缩略图）才删除源文件
         if (deleteSourceOnSuccess) {
-          final removed = await _deleteSourceAfterImport(path, protectedDirs);
+          final removed = await _deleteSourceAfterImport(
+            path,
+            sourceIdentifiers[path],
+            protectedDirs,
+          );
           if (removed) {
             deleted++;
           } else {
@@ -123,18 +133,54 @@ class VideoImportService {
 
   /// 导入成功后删除源文件：受管目录内或无法确认路径时拒绝删除
   static Future<bool> _deleteSourceAfterImport(
-    String sourcePath,
+    String readPath,
+    String? sourceIdentifier,
     List<String>? protectedDirs,
   ) async {
-    if (protectedDirs == null || _isInsideAny(sourcePath, protectedDirs)) {
-      debugPrint('[SnPlayer] VideoImportService: 源文件位于受管目录或无法确认路径，跳过删除 $sourcePath');
+    if (protectedDirs == null) {
+      debugPrint('[SnPlayer] VideoImportService: 无法确认受管目录，跳过删除 $readPath');
       return false;
     }
-    final removed = await SafeDeleteHelper.fastDelete(sourcePath);
-    if (!removed) {
-      debugPrint('[SnPlayer] VideoImportService: 删除源文件失败 $sourcePath');
+    var targetPath = readPath;
+    if (sourceIdentifier != null &&
+        sourceIdentifier.startsWith('content://')) {
+      final resolved =
+          await FileIntentGateway.resolvePickedDocumentPath(sourceIdentifier);
+      if (resolved == null) {
+        debugPrint('[SnPlayer] VideoImportService: 无法从原始标识解析源文件路径 '
+            '$sourceIdentifier');
+        return false;
+      }
+      targetPath = resolved;
+      if (_isInsideAny(targetPath, protectedDirs)) {
+        debugPrint(
+            '[SnPlayer] VideoImportService: 源文件位于受管目录，跳过删除 $targetPath');
+        return false;
+      }
+      final removed = await FileIntentGateway.deletePickedSource(
+        uri: sourceIdentifier,
+        path: targetPath,
+      );
+      if (!removed) {
+        debugPrint('[SnPlayer] VideoImportService: 原生删除源文件失败 $targetPath');
+        return false;
+      }
+      if (targetPath != readPath) {
+        // 顺手清理 picker 缓存副本（真实源文件已删除）
+        await SafeDeleteHelper.fastDelete(readPath);
+      }
+      return true;
     }
-    return removed;
+    if (_isInsideAny(targetPath, protectedDirs)) {
+      debugPrint('[SnPlayer] VideoImportService: 源文件位于受管目录，跳过删除 $targetPath');
+      return false;
+    }
+    final removed = await SafeDeleteHelper.fastDelete(targetPath);
+    if (!removed) {
+      debugPrint('[SnPlayer] VideoImportService: 删除源文件失败 $targetPath');
+      return false;
+    }
+    return true;
   }
 
   static bool _isInsideAny(String filePath, List<String> dirs) {

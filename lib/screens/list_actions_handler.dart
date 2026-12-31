@@ -63,8 +63,8 @@ class ListActionsHandler {
     final videoProvider = context.read<VideoListProvider>();
     final targetFolder = context.read<FolderProvider>().selectedFolder;
 
-    final paths = await videoProvider.pickVideoFiles();
-    if (paths.isEmpty || !context.mounted) {
+    final sources = await videoProvider.pickVideoFiles();
+    if (sources.isEmpty || !context.mounted) {
       return;
     }
     // 可选的「导入成功后删除源文件」：默认关闭，只在单个文件加密提交成功后删除
@@ -102,7 +102,7 @@ class ListActionsHandler {
       label: '正在加密',
       progress: 0.0,
       action: (controller) => videoProvider.encryptVideos(
-        paths,
+        sources,
         targetFolder: targetFolder,
         password: importPassword.isEmpty ? null : importPassword,
         deleteSourceOnSuccess: deleteSourceOnSuccess,

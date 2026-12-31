@@ -14,6 +14,7 @@ import android.os.Looper
 import android.provider.DocumentsContract
 import android.util.Rational
 import com.snplayer.sn_player.crypto.NativeCryptoController
+import com.snplayer.sn_player.picker.PickedDocumentResolver
 import com.snplayer.sn_player.video.VideoMetadataException
 import com.snplayer.sn_player.video.VideoMetadataExtractor
 import com.snplayer.sn_player.video.VideoEncoderCapabilityProbe
@@ -164,6 +165,29 @@ class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 handleSnapVideoKeyFrames(path, timesMs, result)
+            } else if (call.method == "resolvePickedDocumentPath") {
+                val uri = call.argument<String>("uri")
+                if (uri == null) {
+                    result.error("INVALID_ARGS", "uri required", null)
+                    return@setMethodCallHandler
+                }
+                result.success(
+                    PickedDocumentResolver.resolveToFilePath(applicationContext, uri)
+                )
+            } else if (call.method == "deletePickedSource") {
+                val uri = call.argument<String>("uri")
+                val path = call.argument<String>("path")
+                if (uri == null) {
+                    result.error("INVALID_ARGS", "uri required", null)
+                    return@setMethodCallHandler
+                }
+                result.success(
+                    PickedDocumentResolver.deletePickedSource(
+                        applicationContext,
+                        uri,
+                        path,
+                    )
+                )
             } else {
                 result.notImplemented()
             }

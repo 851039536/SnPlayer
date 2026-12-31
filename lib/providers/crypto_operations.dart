@@ -30,8 +30,9 @@ class CryptoOperations {
         _reloadVideos = reloadVideos,
         _reloadThumbnails = reloadThumbnails;
 
-  /// 选择要加密的视频文件，返回路径列表（空列表 = 用户取消）
-  Future<List<String>> pickVideoFiles() => VideoFilePicker.pickVideos();
+  /// 选择要加密的视频文件，返回读取路径与原始 URI（空列表 = 用户取消）
+  Future<List<PickedVideo>> pickVideoFiles() =>
+      VideoFilePicker.pickVideoSources();
 
   /// 批量加密视频文件，返回成功/失败/删除计数
   ///
@@ -40,14 +41,19 @@ class CryptoOperations {
   /// [deleteSourceOnSuccess] 为 true 时仅在单个文件导入成功后删除其源文件。
   Future<({int success, int failed, int deleted, int deleteFailed})>
       encryptVideos(
-    List<String> paths, {
+    List<PickedVideo> sources, {
     String? targetFolder,
     String? password,
     bool deleteSourceOnSuccess = false,
     CryptoProgressController? controller,
   }) async {
     final result = await VideoImportService.importVideos(
-      paths,
+      [for (final source in sources) source.path],
+      sourceIdentifiers: {
+        for (final source in sources)
+          if (source.sourceIdentifier != null)
+            source.path: source.sourceIdentifier!,
+      },
       targetFolder: targetFolder,
       password: password ?? defaultPassword,
       deleteSourceOnSuccess: deleteSourceOnSuccess,
