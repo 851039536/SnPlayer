@@ -45,16 +45,20 @@ class VideoToolValidation {
     return probe;
   }
 
-  /// 按实际时长校验裁剪区间（越界直接报错，不做夹紧改写）
+  /// 按实际时长校验裁剪区间：起点严格校验；终点允许因播放器与探针时长存在毫秒级差异
+  /// 而略微超出，超出的部分按实际探针时长夹紧（不改变用户选区意图）
   static VideoCropRange normalizeRange(
     VideoCropRange range,
     int totalDurationMs,
   ) {
-    final error = range.validate(totalDurationMs: totalDurationMs);
+    final normalized = range.endMs > totalDurationMs
+        ? range.copyWith(endMs: totalDurationMs < 0 ? 0 : totalDurationMs)
+        : range;
+    final error = normalized.validate(totalDurationMs: totalDurationMs);
     if (error != null) {
       throw VideoToolException(VideoToolErrorMapper.invalidRange, detail: error);
     }
-    return range;
+    return normalized;
   }
 
   /// 快速流拷贝编码白名单预检（编码信息缺失直接报探测失败，不跳过检查）

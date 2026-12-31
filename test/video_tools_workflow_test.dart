@@ -241,6 +241,18 @@ void main() {
       expect(failed.keyframeUnknownNotice, isNull);
     });
 
+    test('吸附关键帧距终点过近无法应用时：保持原起点并明示原因', () async {
+      final workflow = VideoToolsWorkflow(
+        snapKeyframe: (video, startMs) async => 4950,
+      );
+      addTearDown(workflow.dispose);
+      workflow.setSource(_video('a'), 10000);
+      workflow.updateRange(const VideoCropRange(startMs: 1500, endMs: 5000));
+      await workflow.snapTrimStartToKeyframe();
+      expect(workflow.trimStartMs, 1500, reason: '吸附后不足最短选区，不得应用');
+      expect(workflow.keyframeUnknownNotice, isNotNull);
+    });
+
     test('裁切推进后起点吸附回退：提示重叠，显示值与入列表值一致', () async {
       final workflow = VideoToolsWorkflow(
         snapKeyframe: (video, startMs) async => 3000,

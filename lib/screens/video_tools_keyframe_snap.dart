@@ -73,7 +73,7 @@ class VideoToolsKeyframeSnap {
     required int requestedEnd,
     required bool Function(VideoItem source, int startMs, int endMs)
         stillApplicable,
-    required void Function(int snappedMs) apply,
+    required bool Function(int snappedMs) apply,
     required void Function(bool unknown) onUnknownChanged,
   }) async {
     if (requestedStart <= 0 || requestedStart >= requestedEnd) {
@@ -109,7 +109,7 @@ class VideoToolsKeyframeSnap {
     required int requestedEnd,
     required bool Function(VideoItem source, int startMs, int endMs)
         stillApplicable,
-    required void Function(int snappedMs) apply,
+    required bool Function(int snappedMs) apply,
     required void Function(bool unknown) onUnknownChanged,
   }) async {
     final epoch = ++_epoch;
@@ -130,11 +130,17 @@ class VideoToolsKeyframeSnap {
       _setUnknown(true, onUnknownChanged);
       return;
     }
-    _setUnknown(false, onUnknownChanged);
     if (snapped == requestedStart) {
+      _setUnknown(false, onUnknownChanged);
       return;
     }
-    apply(snapped);
+    if (!apply(snapped)) {
+      // 关键帧与终点过近等导致无法应用：与探测失败同样明示，避免界面显示
+      // 非关键帧起点而快速模式实际从更早关键帧开始且无任何提示
+      _setUnknown(true, onUnknownChanged);
+      return;
+    }
+    _setUnknown(false, onUnknownChanged);
   }
 
   void _setUnknown(bool value, void Function(bool unknown) onUnknownChanged) {

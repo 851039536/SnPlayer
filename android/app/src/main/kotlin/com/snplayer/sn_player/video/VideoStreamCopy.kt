@@ -22,7 +22,9 @@ class StreamCopyCancelledException : Exception()
  *
  * 预检或拷贝中任何不满足条件/读取异常都直接失败（[StreamCopyUnsupportedException] /
  * [IOException]），绝不回退到重编码，也不静默跳过样本。
- * 起点不在关键帧时通过 SEEK_TO_PREVIOUS_SYNC 吸附到不晚于起点的最近关键帧；终点按时间戳截断。
+ * 起点不在关键帧时通过 SEEK_TO_PREVIOUS_SYNC 吸附到不晚于起点的最近关键帧；终点按时间戳截断：
+ * 因样本按解码顺序读取，含 B 帧时会被安全截断到首个 PTS≥终点的样本之前，片段实际跨度按已写入
+ * 样本的呈现跨度计算，音频与合并偏移使用同一实际跨度。
  */
 object VideoStreamCopy {
     private const val TAG = "SnVideoStreamCopy"
@@ -59,7 +61,12 @@ object VideoStreamCopy {
             }
             val videoTrackOut = muxer.addTrack(plans.first().videoFormat)
             val firstAudioFormat = plans.first().audioFormat
-            val hasAudio = request.hasAudio && firstAudioFormat != null
+            // 至少一段在选区窗口内有可拷贝音频样本才声明音轨：空轨/音轨短于视频时仍出片（纯视频）
+            val hasAudio = request.hasAudio && firstAudioFormat != null && plans.any {
+                StreamCopyWindowCheck.hasAudioSamples(
+                    it.path, it.videoTrackIndex, it.audioTrackIndex, it.startUs, it.endUs
+                )
+            }
             val audioTrackOut = if (hasAudio) {
                 muxer.addTrack(firstAudioFormat!!)
             } else {
@@ -134,8 +141,7 @@ object VideoStreamCopy {
                     }
 
                     var maxVideoRelUs = 0L
-                    var previousSampleUs = -1L
-                    var lastFrameDeltaUs = 0L
+                    var gcdRelUs = 0L
                     var videoSamples = 0
                     var lastProgressAtMs = 0L
                     while (true) {
@@ -154,10 +160,9 @@ object VideoStreamCopy {
                             throw IOException("${segment}视频样本读取失败：$read")
                         }
                         val relUs = sampleTimeUs - firstVideoUs
-                        if (previousSampleUs >= 0) {
-                            lastFrameDeltaUs = sampleTimeUs - previousSampleUs
+                        if (relUs > 0L) {
+                            gcdRelUs = gcd(gcdRelUs, relUs)
                         }
-                        previousSampleUs = sampleTimeUs
                         bufferInfo.set(
                             0,
                             read,
@@ -183,11 +188,27 @@ object VideoStreamCopy {
                         throw StreamCopyUnsupportedException("${segment}选区没有可拷贝的视频帧")
                     }
 
+                    // 含 B 帧时样本按解码顺序返回、呈现时间非单调，终点只能停在安全解码前缀处；
+                    // 片段跨度取「已写入样本的最大呈现时间 + 帧时长」，后续音频与合并偏移统一按
+                    // 实际跨度截断，避免段间空档与音画时长错位。帧时长取相对呈现时间的最大公约数，
+                    // 兼容 B 帧解码顺序（相邻样本差不是帧间隔）。
+                    val frameDurationUs = when {
+                        gcdRelUs > 0L -> gcdRelUs
+                        plan.endUs != null ->
+                            (plan.endUs - firstVideoUs).coerceAtLeast(1L)
+                        else -> throw StreamCopyUnsupportedException(
+                            "${segment}无法确定最后一帧时长（仅有一个可拷贝帧）"
+                        )
+                    }
+                    val spanUs = maxVideoRelUs + frameDurationUs
+                    val effectiveEndUs = firstVideoUs + spanUs
+
                     if (audioExtractor != null) {
+                        var audioSamples = 0
                         while (true) {
                             checkCancelled(cancelled)
                             val sampleTimeUs = audioExtractor.sampleTime
-                            if (sampleTimeUs < 0 || sampleTimeUs >= endLimitUs) {
+                            if (sampleTimeUs < 0 || sampleTimeUs >= effectiveEndUs) {
                                 break
                             }
                             val size = audioExtractor.sampleSize.toInt()
@@ -206,21 +227,16 @@ object VideoStreamCopy {
                                 0
                             )
                             muxer.writeSampleData(audioTrackOut, buffer, bufferInfo)
+                            audioSamples++
                             audioExtractor.advance()
+                        }
+                        if (audioSamples == 0) {
+                            // 该段视频窗口内没有音频样本（音轨较短/空轨/时间轴错位）：
+                            // 跳过该段音频继续出片，不阻断快速流拷贝。
+                            Log.i(TAG, "${segment}选区没有可拷贝的音频帧，已跳过该段音频")
                         }
                     }
 
-                    val planEndUs = plan.endUs
-                    val spanUs = if (planEndUs != null) {
-                        (planEndUs - firstVideoUs).coerceAtLeast(1L)
-                    } else {
-                        if (lastFrameDeltaUs <= 0L) {
-                            throw StreamCopyUnsupportedException(
-                                "${segment}无法确定最后一帧时长（仅有一个可拷贝帧）"
-                            )
-                        }
-                        maxVideoRelUs + lastFrameDeltaUs
-                    }
                     completedWeight += weight
                     outputOffsetUs += spanUs
                     report(completedWeight.toDouble() / totalWeight)
@@ -425,8 +441,18 @@ object VideoStreamCopy {
         }
     }
 
-    private fun weightOf(plan: ClipPlan): Long =
-        if (plan.estimatedSpanUs > 0) plan.estimatedSpanUs else 1L
+    private fun weightOf(plan: ClipPlan): Long = if (plan.estimatedSpanUs > 0) plan.estimatedSpanUs else 1L
+
+    private fun gcd(a: Long, b: Long): Long {
+        var x = a
+        var y = b
+        while (y != 0L) {
+            val t = x % y
+            x = y
+            y = t
+        }
+        return x
+    }
 
     private fun checkCancelled(cancelled: AtomicBoolean) {
         if (cancelled.get() || Thread.currentThread().isInterrupted) {

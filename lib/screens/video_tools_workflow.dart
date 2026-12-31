@@ -123,10 +123,10 @@ class VideoToolsWorkflow extends ChangeNotifier {
   /// 输出名预览用的稳定时间戳（片段勾选/顺序/数量变化时刷新，避免播放期跳变）
   DateTime get clipNameTimestamp => _clipNameTimestamp;
 
-  /// 快速模式下无法探测关键帧位置时的明示提示（原生仍会按最近关键帧对齐）
+  /// 快速模式下无法确认/应用关键帧位置时的明示提示（原生仍会按最近关键帧对齐）
   String? get keyframeUnknownNotice =>
       _trimMode.isFast && _keyframeSnap.unknown && _trim.source != null
-          ? '无法确认起点的关键帧位置，快速模式生成时会从最近关键帧开始（可能早于所选起点）。'
+          ? '无法确认起点的关键帧位置或关键帧距终点过近，快速模式生成时会从最近关键帧开始（可能早于所选起点）。'
           : null;
   VideoTrimMode get trimMode => _trimMode;
 

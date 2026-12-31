@@ -201,6 +201,7 @@ class VideoToolCutFlow {
           // 预览跟随吸附后的起点，避免画面停在拖动后的位置
           _onStartSnapped?.call(snapped);
         }
+        return applied;
       },
       onUnknownChanged: (_) => _onChanged(),
     );

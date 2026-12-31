@@ -1,5 +1,6 @@
 // lib/services/video_keyframe_service.dart — 快速模式起点关键帧吸附探测（明文缓存 → 部分解密 → 跳过 三级降级）
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -21,6 +22,11 @@ class VideoKeyframeService {
 
   /// 本次进程内的吸附结果缓存（同一文件同一起点不重复部分解密；仅缓存成功结果）
   static final Map<String, int> _cache = <String, int>{};
+
+  /// 同一源的在途探测串行队列：部分解密临时件按 videoId 共用固定路径，
+  /// 并发探测会互相删除临时件导致其中一次失败，这里保证同源探测依次执行
+  static final Map<String, Future<void>> _probeTailBySource =
+      <String, Future<void>>{};
   static const int _cacheLimit = 64;
 
   static Future<int?> snapStart({
@@ -35,6 +41,41 @@ class VideoKeyframeService {
     if (memo != null) {
       return memo;
     }
+    final sourceKey = '$videoId|$encPath';
+    final previous = _probeTailBySource[sourceKey] ?? Future<void>.value();
+    final gate = Completer<void>();
+    final gateFuture = gate.future;
+    _probeTailBySource[sourceKey] = gateFuture;
+    await previous;
+    try {
+      final cached = _cache[cacheKey];
+      if (cached != null) {
+        return cached;
+      }
+      return await _probeUncached(
+        cacheKey: cacheKey,
+        encPath: encPath,
+        videoId: videoId,
+        mediaExtension: mediaExtension,
+        startMs: startMs,
+        password: password,
+      );
+    } finally {
+      gate.complete();
+      if (identical(_probeTailBySource[sourceKey], gateFuture)) {
+        _probeTailBySource.remove(sourceKey);
+      }
+    }
+  }
+
+  static Future<int?> _probeUncached({
+    required String cacheKey,
+    required String encPath,
+    required String videoId,
+    required String mediaExtension,
+    required int startMs,
+    required String? password,
+  }) async {
     try {
       final cacheDir = await PathProviderService.getCacheDir();
       final cachedPath = PlaybackCacheWriter.getCacheFilePath(

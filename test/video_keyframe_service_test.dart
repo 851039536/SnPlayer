@@ -94,4 +94,43 @@ void main() {
     expect(snapped, isNull);
     expect(calls, isEmpty);
   });
+
+  test('同一视频并发探测串行执行，不并发占用部分解密临时件', () async {
+    const encPath = '/lock/v4.enc';
+    const cacheKey = PlaybackCacheKey(videoId: 'v4', mediaExtension: 'mp4');
+    final cached =
+        PlaybackCacheWriter.getCacheFilePath(cacheKey, paths.playCacheDir);
+    await File(cached).writeAsBytes(const [1, 2, 3]);
+    var active = 0;
+    var maxActive = 0;
+    responder = (call) async {
+      active++;
+      if (active > maxActive) {
+        maxActive = active;
+      }
+      final args = call.arguments as Map<Object?, Object?>;
+      final startMs = (args['timesMs'] as List).first as int;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      active--;
+      return {
+        'snappedMs': [startMs - 100],
+      };
+    };
+    final results = await Future.wait([
+      VideoKeyframeService.snapStart(
+        encPath: encPath,
+        videoId: 'v4',
+        mediaExtension: 'mp4',
+        startMs: 1500,
+      ),
+      VideoKeyframeService.snapStart(
+        encPath: encPath,
+        videoId: 'v4',
+        mediaExtension: 'mp4',
+        startMs: 2500,
+      ),
+    ]);
+    expect(results, [1400, 2400]);
+    expect(maxActive, 1, reason: '同一源的关键帧探测必须串行，避免共用临时件被并发删除');
+  });
 }

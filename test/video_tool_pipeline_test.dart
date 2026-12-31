@@ -311,6 +311,39 @@ void main() {
     }
   });
 
+  test('裁剪终点略超探针时长：按实际时长夹紧后继续；起点越界仍报错', () async {
+    final rec = _Recorder();
+    rec.probeByEnc['/lock/a.enc'] = _probe(durationMs: 4000);
+    await _pipeline(rec).crop(
+      source: _video('a'),
+      range: const VideoCropRange(startMs: 1000, endMs: 4003),
+      mode: VideoTrimMode.precise,
+      onProgress: _recordProgress(rec),
+    );
+    expect(rec.specs.single.clips.single.startMs, 1000);
+    expect(rec.specs.single.clips.single.endMs, 4000);
+    expect(rec.encrypts, hasLength(1));
+
+    final recBad = _Recorder();
+    recBad.probeByEnc['/lock/a.enc'] = _probe(durationMs: 4000);
+    await expectLater(
+      _pipeline(recBad).crop(
+        source: _video('a'),
+        range: const VideoCropRange(startMs: 4000, endMs: 4500),
+        mode: VideoTrimMode.precise,
+        onProgress: _recordProgress(recBad),
+      ),
+      throwsA(
+        isA<VideoToolException>().having(
+          (e) => e.code,
+          'code',
+          VideoToolErrorMapper.invalidRange,
+        ),
+      ),
+    );
+    expect(recBad.specs, isEmpty);
+  });
+
   test('自定义密码裁剪：缺密码不读名称/不预留输出；带密码时用认证名称而非锁定占位名', () async {
     final rec = _Recorder()..custom['/lock/a.enc'] = true;
     final locked = _video('a', displayName: VideoItem.lockedDisplayName);
