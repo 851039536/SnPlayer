@@ -137,22 +137,6 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
     _workflow.clearTrimSource();
   }
 
-  /// 输入框提交后把焦点还给页面根节点，恢复方向键/A/D/S 等快捷键
-  ///
-  /// 仅当焦点已不在具体控件上（落在焦点作用域/根节点）时才收回；
-  /// 若焦点已交给另一个输入框或按钮则保持不动，避免和点击目标抢焦点。
-  void _restoreRootFocus() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) {
-        return;
-      }
-      final primary = FocusManager.instance.primaryFocus;
-      if (primary == null || primary == _rootFocus || primary is FocusScopeNode) {
-        _rootFocus.requestFocus();
-      }
-    });
-  }
-
   Future<void> _addCompressItems(BuildContext context) async {
     if (_workflow.processing) {
       return;
@@ -383,7 +367,6 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
           trimEndMs: workflow.trimEndMs,
           trimStartText: workflow.trimStartText,
           trimEndText: workflow.trimEndText,
-          trimDraftRevision: workflow.trimDraftRevision,
           fineTwoRows: workflow.fineTrimRow,
           pauseOnScrub: workflow.pauseOnScrub,
           keyboardShortcuts: workflow.keyboardShortcuts,
@@ -398,9 +381,6 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
           onTrimModeChanged: workflow.setTrimMode,
           onRangeChanged: workflow.updateRange,
           onRangeCommitted: workflow.onTrimRangeCommitted,
-          onTrimDraftChanged: workflow.updateTrimDraft,
-          onTrimCommitField: workflow.commitTrimField,
-          onTrimFieldCommitted: _restoreRootFocus,
           onPauseOnScrubChanged: workflow.setPauseOnScrub,
           onFineTrimRowChanged: workflow.setFineTrimRow,
           onKeyboardShortcutsChanged: workflow.setKeyboardShortcuts,

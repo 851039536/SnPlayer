@@ -11,6 +11,7 @@ import '../../theme/app_font_size.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
+import '../app_dialog.dart';
 import 'trim_range_bar.dart';
 import 'trim_range_editor.dart';
 import 'trim_toolbar.dart';
@@ -83,7 +84,6 @@ class VideoToolsTrimPanel extends StatelessWidget {
   final int trimEndMs;
   final String trimStartText;
   final String trimEndText;
-  final int trimDraftRevision;
   final bool fineTwoRows;
   final bool pauseOnScrub;
   final bool keyboardShortcuts;
@@ -98,11 +98,6 @@ class VideoToolsTrimPanel extends StatelessWidget {
   final ValueChanged<VideoTrimMode>? onTrimModeChanged;
   final ValueChanged<VideoCropRange> onRangeChanged;
   final VoidCallback? onRangeCommitted;
-  final void Function(bool isStart, String text) onTrimDraftChanged;
-  final void Function(bool isStart, String text) onTrimCommitField;
-
-  /// 输入框提交完成回调（把焦点还给页面根节点以恢复快捷键）
-  final VoidCallback? onTrimFieldCommitted;
   final ValueChanged<bool> onPauseOnScrubChanged;
   final ValueChanged<bool> onFineTrimRowChanged;
   final ValueChanged<bool> onKeyboardShortcutsChanged;
@@ -133,7 +128,6 @@ class VideoToolsTrimPanel extends StatelessWidget {
     required this.trimEndMs,
     required this.trimStartText,
     required this.trimEndText,
-    required this.trimDraftRevision,
     required this.fineTwoRows,
     required this.pauseOnScrub,
     required this.keyboardShortcuts,
@@ -148,9 +142,6 @@ class VideoToolsTrimPanel extends StatelessWidget {
     this.onTrimModeChanged,
     required this.onRangeChanged,
     this.onRangeCommitted,
-    required this.onTrimDraftChanged,
-    required this.onTrimCommitField,
-    this.onTrimFieldCommitted,
     required this.onPauseOnScrubChanged,
     required this.onFineTrimRowChanged,
     required this.onKeyboardShortcutsChanged,
@@ -223,50 +214,59 @@ class VideoToolsTrimPanel extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Wrap(
-                  spacing: AppSpacing.spacing2,
-                  runSpacing: AppSpacing.spacing2,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Text(
-                      '裁剪模式',
-                      style: textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                        fontSize: AppFontSize.xs,
+                    Expanded(
+                      child: Wrap(
+                        spacing: AppSpacing.spacing2,
+                        runSpacing: AppSpacing.spacing2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            '裁剪模式',
+                            style: textTheme.bodySmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                              fontSize: AppFontSize.xs,
+                            ),
+                          ),
+                          for (final mode in VideoTrimMode.values)
+                            ChoiceChip(
+                              label: Text(mode.label),
+                              selected: mode == trimMode,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: canEdit
+                                  ? (_) => onTrimModeChanged?.call(mode)
+                                  : null,
+                            ),
+                        ],
                       ),
                     ),
-                    for (final mode in VideoTrimMode.values)
-                      ChoiceChip(
-                        label: Text(mode.label),
-                        selected: mode == trimMode,
-                        visualDensity: VisualDensity.compact,
-                        onSelected: canEdit
-                            ? (_) => onTrimModeChanged?.call(mode)
-                            : null,
+                    IconButton(
+                      tooltip: '裁剪说明',
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: AppSizes.iconButtonSm,
+                        minHeight: AppSizes.iconButtonSm,
                       ),
+                      iconSize: AppSizes.iconSm,
+                      color: colorScheme.onSurfaceVariant,
+                      onPressed: () => _showTrimHelp(context),
+                      icon: const Icon(Icons.help_outline_rounded),
+                    ),
                   ],
                 ),
-                if (trimMode.isFast)
-                  Text(
-                    '快速模式按关键帧切割、不重编码，速度快且画质无损；'
-                    '起点会吸附到最近的关键帧（可能偏差几秒）。不支持流拷贝的编码会提示切换「精确（重编码）」。',
-                    style: hintStyle,
-                  ),
                 const SizedBox(height: AppSpacing.spacing2),
                 TrimRangeEditor(
                   startMs: trimStartMs,
                   endMs: trimEndMs,
                   startText: trimStartText,
                   endText: trimEndText,
-                  draftRevision: trimDraftRevision,
                   currentMs: positionMs,
                   enabled: canEdit,
-                  onDraftChanged: onTrimDraftChanged,
-                  onCommitField: onTrimCommitField,
-                  onCommitted: onTrimFieldCommitted,
                 ),
                 const SizedBox(height: AppSpacing.spacing2),
-                // 时间轴紧跟起止输入：输入数值与拖动手柄在同一屏区，便于对照
+                // 时间轴紧跟起止读数：数值与拖动手柄在同一屏区，便于对照
                 TrimRangeBar(
                   durationMs: durationMs,
                   startMs: trimStartMs,
@@ -280,17 +280,6 @@ class VideoToolsTrimPanel extends StatelessWidget {
                   onSeek: onSeek,
                   onRequestPause: onRequestPause,
                 ),
-                const SizedBox(height: AppSpacing.spacing2),
-                Text(
-                  '拖动手柄改范围并预览，按住 Shift 精细拖动；轨道点击或拖动定位。',
-                  style: hintStyle,
-                ),
-                if (fineTwoRows)
-                  Text(
-                    '精细调节把一条时间轴按先后折成两行：上行前半段、下行后半段，'
-                    '起点和终点仍是同一对手柄，拖到行尾会自动换到另一行继续。',
-                    style: hintStyle,
-                  ),
                 const SizedBox(height: AppSpacing.spacing2),
                 // 步进定位/设为起止紧贴时间轴，偏好开关排在第二行
                 TrimToolbar(
@@ -373,6 +362,74 @@ class VideoToolsTrimPanel extends StatelessWidget {
                   ),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showTrimHelp(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final titleStyle = TextStyle(
+      color: colorScheme.onSurface,
+      fontSize: AppFontSize.compact,
+      fontWeight: FontWeight.w600,
+    );
+    final bodyStyle = TextStyle(
+      color: colorScheme.onSurfaceVariant,
+      fontSize: AppFontSize.xs,
+      height: 1.5,
+    );
+    Widget section(String title, String body) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: AppSpacing.spacing3),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: titleStyle),
+            const SizedBox(height: AppSpacing.spacing1),
+            Text(body, style: bodyStyle),
+          ],
+        ),
+      );
+    }
+
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AppDialog.build(
+        dialogContext,
+        title: '裁剪说明',
+        icon: Icons.help_outline_rounded,
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              section(
+                '快速（关键帧对齐）',
+                '按关键帧切割、不重编码，速度快且画质无损；起点会吸附到最近的关键帧（可能偏差几秒）。'
+                '不支持流拷贝的编码会提示切换精确模式。',
+              ),
+              section(
+                '精确（重编码）',
+                '逐帧重编码，起止位置精确到画面帧，速度较慢且画质有轻微损失。',
+              ),
+              section(
+                '时间轴操作',
+                '拖动手柄改范围并预览，按住 Shift 精细拖动；轨道点击或拖动定位。',
+              ),
+              section(
+                '精细调节（两行）',
+                '把一条时间轴按先后折成两行：上行前半段、下行后半段，'
+                '起点和终点仍是同一对手柄，拖到行尾会自动换到另一行继续。',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('知道了'),
           ),
         ],
       ),

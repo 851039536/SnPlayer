@@ -48,7 +48,6 @@ Future<void> _pumpPanel(
               trimEndMs: 109000,
               trimStartText: '0.0',
               trimEndText: '109.0',
-              trimDraftRevision: 0,
               fineTwoRows: false,
               pauseOnScrub: false,
               keyboardShortcuts: false,
@@ -63,8 +62,6 @@ Future<void> _pumpPanel(
               onTrimModeChanged: (_) {},
               onRangeChanged: (_) {},
               onRangeCommitted: () {},
-              onTrimDraftChanged: (_, __) {},
-              onTrimCommitField: (_, __) => true,
               onPauseOnScrubChanged: (_) {},
               onFineTrimRowChanged: (_) {},
               onKeyboardShortcutsChanged: (_) {},
@@ -112,4 +109,16 @@ void main() {
       expect(wholeButton.height, cutButton.height, reason: '主次操作按钮等高');
     });
   }
+
+  testWidgets('帮助按钮展示快速/精确区别与时间轴操作说明', (tester) async {
+    await _pumpPanel(tester, width: 392.7 - 24 - 2);
+    expect(find.textContaining('快速模式按关键帧切割'), findsNothing);
+    expect(find.textContaining('拖动手柄改范围并预览'), findsNothing);
+    await tester.tap(find.byTooltip('裁剪说明'));
+    await tester.pumpAndSettle();
+    expect(find.text('裁剪说明'), findsOneWidget);
+    expect(find.textContaining('按关键帧切割、不重编码'), findsOneWidget);
+    expect(find.textContaining('逐帧重编码'), findsOneWidget);
+    expect(find.textContaining('拖动手柄改范围并预览'), findsOneWidget);
+  });
 }

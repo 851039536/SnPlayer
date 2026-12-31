@@ -221,116 +221,26 @@ void main() {
     });
   });
 
-  group('TrimRangeEditor 组件同步', () {
-    testWidgets('输入只回传草稿；回车/失焦提交；外部版本变更强制覆盖聚焦中的旧草稿', (tester) async {
-      final hostKey = GlobalKey<_EditorHostState>();
-      final commits = <(bool, String)>[];
+  group('TrimRangeEditor 只读展示', () {
+    testWidgets('起止时间只读展示，不提供输入框', (tester) async {
       await tester.pumpWidget(
-        MaterialApp(
+        const MaterialApp(
           home: Scaffold(
-            body: _EditorHost(key: hostKey, commits: commits),
+            body: TrimRangeEditor(
+              startMs: 1000,
+              endMs: 9000,
+              startText: '1.0',
+              endText: '9.0',
+              currentMs: 2500,
+            ),
           ),
         ),
       );
-      TextField startField() => tester.widget<TextField>(find.byType(TextField).at(0));
-      TextField endField() => tester.widget<TextField>(find.byType(TextField).at(1));
-      expect(startField().controller!.text, '0.0');
-      expect(endField().controller!.text, '10.0');
-
-      // 按键：只更新草稿文本，父层未重置版本
-      await tester.enterText(find.byType(TextField).at(0), '2.0');
-      await tester.pump();
-      expect(startField().controller!.text, '2.0');
-      expect(hostKey.currentState!.draftChanges.last, (true, '2.0'));
-
-      // 回车提交
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pump();
-      expect(commits.last, (true, '2.0'));
-
-      // 外部变更（已提交值变化 + 版本递增）：即使起点输入框仍聚焦也覆盖陈旧草稿
-      hostKey.currentState!.applyExternal(startMs: 5000, endMs: 9000);
-      await tester.pump();
-      expect(startField().controller!.text, '5.0');
-      expect(endField().controller!.text, '9.0');
-
-      // 草稿偏离后，外部提交相同数值（仍递增版本）也必须覆盖
-      await tester.enterText(find.byType(TextField).at(0), '7.5');
-      await tester.pump();
-      expect(startField().controller!.text, '7.5');
-      hostKey.currentState!.applyExternal(startMs: 5000, endMs: 9000);
-      await tester.pump();
-      expect(startField().controller!.text, '5.0');
-
-      // 失焦提交：焦点从终点移到起点时提交终点当前文本
-      await tester.enterText(find.byType(TextField).at(1), '8.5');
-      await tester.pump();
-      await tester.tap(find.byType(TextField).at(0));
-      await tester.pump();
-      expect(commits.last, (false, '8.5'));
-    });
-
-    testWidgets('未编辑失焦不提交；编辑后失焦才提交', (tester) async {
-      final commits = <(bool, String)>[];
-      await tester.pumpWidget(
-        MaterialApp(home: Scaffold(body: _EditorHost(commits: commits))),
-      );
-      await tester.tap(find.byType(TextField).at(0));
-      await tester.pump();
-      await tester.tap(find.byType(TextField).at(1));
-      await tester.pump();
-      expect(commits, isEmpty, reason: '文本未改动时失焦不得提交');
-
-      await tester.enterText(find.byType(TextField).at(0), '3.0');
-      await tester.pump();
-      await tester.tap(find.byType(TextField).at(1));
-      await tester.pump();
-      expect(commits, [(true, '3.0')]);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('1.0'), findsOneWidget);
+      expect(find.text('9.0'), findsOneWidget);
+      expect(find.textContaining('当前 0:02'), findsOneWidget);
+      expect(find.textContaining('选中 0:08'), findsOneWidget);
     });
   });
-}
-
-class _EditorHost extends StatefulWidget {
-  final List<(bool, String)> commits;
-
-  const _EditorHost({super.key, required this.commits});
-
-  @override
-  State<_EditorHost> createState() => _EditorHostState();
-}
-
-class _EditorHostState extends State<_EditorHost> {
-  String _startText = '0.0';
-  String _endText = '10.0';
-  int _revision = 0;
-  final List<(bool, String)> draftChanges = [];
-
-  void applyExternal({required int startMs, required int endMs}) {
-    setState(() {
-      _startText = (startMs / 1000).toStringAsFixed(1);
-      _endText = (endMs / 1000).toStringAsFixed(1);
-      _revision++;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: TrimRangeEditor(
-        startMs: 0,
-        endMs: 10000,
-        startText: _startText,
-        endText: _endText,
-        draftRevision: _revision,
-        currentMs: 0,
-        onDraftChanged: (isStart, text) {
-          // 仅记录草稿，不递增版本（模拟工作流不因按键重建输入框）
-          draftChanges.add((isStart, text));
-        },
-        onCommitField: (isStart, text) {
-          widget.commits.add((isStart, text));
-        },
-      ),
-    );
-  }
 }
