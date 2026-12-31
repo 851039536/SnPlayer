@@ -22,9 +22,10 @@ class StreamCopyCancelledException : Exception()
  *
  * 预检或拷贝中任何不满足条件/读取异常都直接失败（[StreamCopyUnsupportedException] /
  * [IOException]），绝不回退到重编码，也不静默跳过样本。
- * 起点不在关键帧时通过 SEEK_TO_PREVIOUS_SYNC 吸附到不晚于起点的最近关键帧；终点按时间戳截断：
- * 因样本按解码顺序读取，含 B 帧时会被安全截断到首个 PTS≥终点的样本之前，片段实际跨度按已写入
- * 样本的呈现跨度计算，音频与合并偏移使用同一实际跨度。
+ * 起点不在关键帧时通过 SEEK_TO_PREVIOUS_SYNC 吸附到不晚于起点的最近关键帧；终点按时间戳截断。
+ * 写入前校验每条输出轨的 PTS 非负且严格递增：含 B 帧时 MediaExtractor 按解码序返回、PTS 回退，
+ * 而 MediaMuxer 要求 PTS 单调不减，遇到即报不支持并提示切精确模式，绝不产出时间轴损坏的文件。
+ * 片段跨度只由已写入样本的呈现跨度加一帧时长推导，音频与合并偏移使用同一实际跨度。
  */
 object VideoStreamCopy {
     private const val TAG = "SnVideoStreamCopy"
@@ -78,6 +79,8 @@ object VideoStreamCopy {
             val totalWeight = plans.sumOf { weightOf(it) }.coerceAtLeast(1L)
             var completedWeight = 0L
             var outputOffsetUs = 0L
+            var lastVideoPtsUs = -1L
+            var lastAudioPtsUs = -1L
             var lastFraction = 0.0
             var buffer = ByteBuffer.allocateDirect(BUFFER_INITIAL_BYTES)
             val bufferInfo = MediaCodec.BufferInfo()
@@ -122,6 +125,11 @@ object VideoStreamCopy {
                     if (firstVideoUs < 0) {
                         throw StreamCopyUnsupportedException("${segment}起点超出视频时长")
                     }
+                    if (requestedStartUs != null && firstVideoUs > requestedStartUs) {
+                        throw StreamCopyUnsupportedException(
+                            "${segment}起点关键帧晚于选区起点，请切精确模式"
+                        )
+                    }
                     val endLimitUs = plan.endUs ?: Long.MAX_VALUE
 
                     if (audioExtractor != null) {
@@ -141,9 +149,10 @@ object VideoStreamCopy {
                     }
 
                     var maxVideoRelUs = 0L
-                    var gcdRelUs = 0L
                     var videoSamples = 0
                     var lastProgressAtMs = 0L
+                    val formatFrameDurationUs = plan.frameDurationUs
+                    val frameDeltas = ArrayList<Long>()
                     while (true) {
                         checkCancelled(cancelled)
                         val sampleTimeUs = videoExtractor.sampleTime
@@ -160,17 +169,27 @@ object VideoStreamCopy {
                             throw IOException("${segment}视频样本读取失败：$read")
                         }
                         val relUs = sampleTimeUs - firstVideoUs
-                        if (relUs > 0L) {
-                            gcdRelUs = gcd(gcdRelUs, relUs)
+                        val ptsUs = outputOffsetUs + relUs
+                        val previousPtsUs = lastVideoPtsUs
+                        if (relUs < 0L || ptsUs <= previousPtsUs) {
+                            throw StreamCopyUnsupportedException(
+                                "${segment}视频时间戳非单调或为负（含 B 帧/解码序回退），请切精确模式"
+                            )
                         }
                         bufferInfo.set(
                             0,
                             read,
-                            outputOffsetUs + relUs,
+                            ptsUs,
                             keyFrameFlag(videoExtractor.sampleFlags)
                         )
-                        muxer.writeSampleData(videoTrackOut, buffer, bufferInfo)
+                        if (!muxer.writeSampleData(videoTrackOut, buffer, bufferInfo)) {
+                            throw IOException("${segment}视频样本写入封装失败")
+                        }
+                        lastVideoPtsUs = ptsUs
                         videoSamples++
+                        if (previousPtsUs >= 0L && formatFrameDurationUs == null) {
+                            frameDeltas.add(ptsUs - previousPtsUs)
+                        }
                         if (relUs > maxVideoRelUs) {
                             maxVideoRelUs = relUs
                         }
@@ -188,18 +207,14 @@ object VideoStreamCopy {
                         throw StreamCopyUnsupportedException("${segment}选区没有可拷贝的视频帧")
                     }
 
-                    // 含 B 帧时样本按解码顺序返回、呈现时间非单调，终点只能停在安全解码前缀处；
-                    // 片段跨度取「已写入样本的最大呈现时间 + 帧时长」，后续音频与合并偏移统一按
-                    // 实际跨度截断，避免段间空档与音画时长错位。帧时长取相对呈现时间的最大公约数，
-                    // 兼容 B 帧解码顺序（相邻样本差不是帧间隔）。
-                    val frameDurationUs = when {
-                        gcdRelUs > 0L -> gcdRelUs
-                        plan.endUs != null ->
-                            (plan.endUs - firstVideoUs).coerceAtLeast(1L)
-                        else -> throw StreamCopyUnsupportedException(
-                            "${segment}无法确定最后一帧时长（仅有一个可拷贝帧）"
+                    // 片段跨度严格取「已写入样本的呈现跨度 + 一帧时长」，不再用请求跨度兜底：
+                    // 否则仅写出极少帧时，段间偏移与音频窗口会按整段选区推进，合并后时间轴直接
+                    // 跳到选区末尾。含 B 帧时相邻样本 PTS 回退已在写入前判为不支持。
+                    val frameDurationUs = formatFrameDurationUs
+                        ?: StreamCopyWindowCheck.medianPositiveDelta(frameDeltas)
+                        ?: throw StreamCopyUnsupportedException(
+                            "${segment}无法确定帧时长（仅有一个可拷贝帧），请切精确模式"
                         )
-                    }
                     val spanUs = maxVideoRelUs + frameDurationUs
                     val effectiveEndUs = firstVideoUs + spanUs
 
@@ -220,23 +235,38 @@ object VideoStreamCopy {
                             if (read <= 0) {
                                 throw IOException("${segment}音频样本读取失败：$read")
                             }
-                            bufferInfo.set(
-                                0,
-                                read,
-                                outputOffsetUs + (sampleTimeUs - firstVideoUs),
-                                0
-                            )
-                            muxer.writeSampleData(audioTrackOut, buffer, bufferInfo)
+                            val ptsUs = outputOffsetUs + (sampleTimeUs - firstVideoUs)
+                            if (ptsUs < 0L || ptsUs <= lastAudioPtsUs) {
+                                throw StreamCopyUnsupportedException(
+                                    "${segment}音频时间戳非单调或为负，请切精确模式"
+                                )
+                            }
+                            bufferInfo.set(0, read, ptsUs, 0)
+                            if (!muxer.writeSampleData(audioTrackOut, buffer, bufferInfo)) {
+                                throw IOException("${segment}音频样本写入封装失败")
+                            }
+                            lastAudioPtsUs = ptsUs
                             audioSamples++
                             audioExtractor.advance()
                         }
                         if (audioSamples == 0) {
-                            // 该段视频窗口内没有音频样本（音轨较短/空轨/时间轴错位）：
-                            // 跳过该段音频继续出片，不阻断快速流拷贝。
+                            // 合并时某段缺音频会让后续段音频整体提前，不能静默跳过；
+                            // 单段裁剪保持跳过该段音频、出纯视频的现状。
+                            if (plans.size > 1) {
+                                throw StreamCopyUnsupportedException(
+                                    "${segment}选区没有可拷贝的音频帧，请切精确模式"
+                                )
+                            }
                             Log.i(TAG, "${segment}选区没有可拷贝的音频帧，已跳过该段音频")
                         }
                     }
 
+                    Log.i(
+                        TAG,
+                        "${segment} requestedStart=${requestedStartUs ?: 0} first=$firstVideoUs " +
+                            "samples=$videoSamples maxRel=$maxVideoRelUs frame=$frameDurationUs " +
+                            "span=$spanUs offset=$outputOffsetUs"
+                    )
                     completedWeight += weight
                     outputOffsetUs += spanUs
                     report(completedWeight.toDouble() / totalWeight)
@@ -287,6 +317,7 @@ object VideoStreamCopy {
         val audioTrackIndex: Int,
         val videoFormat: MediaFormat,
         val audioFormat: MediaFormat?,
+        val frameDurationUs: Long?,
         val startUs: Long?,
         val endUs: Long?,
         val rotation: Int,
@@ -375,6 +406,7 @@ object VideoStreamCopy {
                 audioTrackIndex = audioIndex,
                 videoFormat = videoFormat,
                 audioFormat = audioFormat,
+                frameDurationUs = StreamCopyWindowCheck.frameDurationFromFormat(videoFormat),
                 startUs = startUs.takeIf { it > 0 },
                 endUs = endUs,
                 rotation = rotation,
@@ -442,17 +474,6 @@ object VideoStreamCopy {
     }
 
     private fun weightOf(plan: ClipPlan): Long = if (plan.estimatedSpanUs > 0) plan.estimatedSpanUs else 1L
-
-    private fun gcd(a: Long, b: Long): Long {
-        var x = a
-        var y = b
-        while (y != 0L) {
-            val t = x % y
-            x = y
-            y = t
-        }
-        return x
-    }
 
     private fun checkCancelled(cancelled: AtomicBoolean) {
         if (cancelled.get() || Thread.currentThread().isInterrupted) {
