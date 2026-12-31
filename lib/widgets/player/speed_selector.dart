@@ -1,4 +1,4 @@
-// lib/widgets/player/speed_selector.dart — 倍速选择底部弹窗（8 档 0.5x~3.0x，GitHub Dark 风格）
+// lib/widgets/player/speed_selector.dart — 倍速选择底部弹窗（8 档预设 + 0.25x~3.0x 自定义滑块，GitHub Dark 风格）
 
 import 'package:flutter/material.dart';
 
@@ -13,8 +13,9 @@ import '../app_pressable.dart';
 
 /// 倍速选择底部弹窗
 ///
-/// 显示 8 档播放速度（0.5x ~ 3.0x，对齐 fnEncryptedPlayer），当前速度高亮。
-class SpeedSelector extends StatelessWidget {
+/// 显示 8 档播放速度（0.5x ~ 3.0x，对齐 fnEncryptedPlayer）与自定义倍速滑块，
+/// 当前速度高亮；选中预设立即生效并关闭，自定义拖动实时生效、点「完成」关闭。
+class SpeedSelector extends StatefulWidget {
   final double currentSpeed;
   final ValueChanged<double> onSpeedSelected;
 
@@ -41,11 +42,49 @@ class SpeedSelector extends StatelessWidget {
     );
   }
 
+  @override
+  State<SpeedSelector> createState() => _SpeedSelectorState();
+}
+
+class _SpeedSelectorState extends State<SpeedSelector> {
+  late double _speed;
+
+  @override
+  void initState() {
+    super.initState();
+    _speed = _clampSpeed(widget.currentSpeed);
+  }
+
+  static double _clampSpeed(double speed) {
+    if (!speed.isFinite) {
+      return 1.0;
+    }
+    return speed.clamp(playbackMinSpeed, playbackMaxSpeed).toDouble();
+  }
+
+  static double _quantizeSpeed(double speed) {
+    final steps = ((speed - playbackMinSpeed) / playbackCustomSpeedStep).round();
+    final quantized =
+        playbackMinSpeed + steps * playbackCustomSpeedStep;
+    return _clampSpeed(quantized);
+  }
+
   String _speedLabel(double speed) {
     if (speed == speed.roundToDouble()) {
       return '${speed.toStringAsFixed(1)}x';
     }
     return '${speed}x';
+  }
+
+  void _selectPreset(double speed) {
+    widget.onSpeedSelected(speed);
+    Navigator.pop(context);
+  }
+
+  void _onCustomChanged(double value) {
+    final speed = _quantizeSpeed(value);
+    setState(() => _speed = speed);
+    widget.onSpeedSelected(speed);
   }
 
   @override
@@ -74,7 +113,23 @@ class SpeedSelector extends StatelessWidget {
               ),
               const SizedBox(height: AppSpacing.spacing4),
               _buildSpeedGrid(context),
+              const SizedBox(height: AppSpacing.spacing4),
+              _buildCustomSpeedRow(),
+              _buildCustomSlider(),
               const SizedBox(height: AppSpacing.spacing2),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text(
+                    '完成',
+                    style: TextStyle(
+                      color: AppColors.playerAccent,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -102,13 +157,62 @@ class SpeedSelector extends StatelessWidget {
     );
   }
 
+  Widget _buildCustomSpeedRow() {
+    return Row(
+      children: [
+        const Text(
+          '自定义倍速',
+          style: TextStyle(
+            color: AppColors.playerOnSurface,
+            fontSize: AppFontSize.compact,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const Spacer(),
+        Text(
+          _speedLabel(_speed),
+          style: const TextStyle(
+            color: AppColors.playerAccent,
+            fontSize: AppFontSize.compact,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCustomSlider() {
+    final divisions =
+        ((playbackMaxSpeed - playbackMinSpeed) / playbackCustomSpeedStep)
+            .round();
+    return SliderTheme(
+      data: SliderTheme.of(context).copyWith(
+        activeTrackColor: AppColors.playerAccent,
+        inactiveTrackColor: AppColors.playerTrack,
+        thumbColor: AppColors.playerAccent,
+        overlayColor: AppColors.playerAccent.withValues(alpha: 0.16),
+        valueIndicatorColor: AppColors.playerSurface,
+        valueIndicatorTextStyle: const TextStyle(
+          color: AppColors.playerOnSurface,
+          fontSize: AppFontSize.xs,
+        ),
+      ),
+      child: Slider(
+        value: _speed,
+        min: playbackMinSpeed,
+        max: playbackMaxSpeed,
+        divisions: divisions,
+        label: _speedLabel(_speed),
+        semanticFormatterCallback: (value) => '${_speedLabel(value)} 倍速',
+        onChanged: _onCustomChanged,
+      ),
+    );
+  }
+
   Widget _buildSpeedOption(BuildContext context, double speed, double width) {
-    final isSelected = (currentSpeed - speed).abs() < 0.001;
+    final isSelected = (_speed - speed).abs() < 0.001;
     return AppPressable(
-      onTap: () {
-        onSpeedSelected(speed);
-        Navigator.pop(context);
-      },
+      onTap: () => _selectPreset(speed),
       selected: isSelected,
       semanticLabel: '${_speedLabel(speed)} 倍速',
       borderRadius: BorderRadius.circular(AppRadius.button),

@@ -7,6 +7,7 @@ import '../../theme/app_font_size.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
+import '../app_pressable.dart';
 
 /// 播放器顶栏（对齐 fnEncryptedPlayer：48px 高、#161b22 底、底部细边）
 class PlayerTopBar extends StatelessWidget {
@@ -100,24 +101,21 @@ class _BarButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: semanticLabel,
-      child: GestureDetector(
-        onTap: onTap,
-        behavior: HitTestBehavior.opaque,
-        child: Container(
-          width: width ?? AppSizes.playerTopBarButton,
-          height: AppSizes.playerTopBarButton,
-          padding: padding,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: AppColors.playerButtonFill,
-            borderRadius: BorderRadius.circular(AppRadius.button),
-            border: Border.all(color: AppColors.playerOutline),
-          ),
-          child: child,
+    return AppPressable(
+      onTap: onTap,
+      semanticLabel: semanticLabel,
+      borderRadius: BorderRadius.circular(AppRadius.button),
+      child: Container(
+        width: width ?? AppSizes.playerTouchHeight,
+        height: AppSizes.playerTouchHeight,
+        padding: padding,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: AppColors.playerButtonFill,
+          borderRadius: BorderRadius.circular(AppRadius.button),
+          border: Border.all(color: AppColors.playerOutline),
         ),
+        child: child,
       ),
     );
   }

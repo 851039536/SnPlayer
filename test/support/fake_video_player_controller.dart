@@ -27,6 +27,7 @@ class FakeVideoPlayerController extends VideoPlayerController {
   int pauseCalls = 0;
   int disposeCalls = 0;
   int setPlaybackSpeedCalls = 0;
+  int setLoopingCalls = 0;
   bool _disposed = false;
 
   /// 是否已调用 dispose
@@ -70,6 +71,11 @@ class FakeVideoPlayerController extends VideoPlayerController {
   /// 直接设置当前位置（模拟播放进度推进）
   void setPosition(Duration position) {
     value = value.copyWith(position: _clamp(position));
+  }
+
+  /// 直接设置错误描述（模拟播放中途出错）
+  void setError(String description) {
+    value = value.copyWith(errorDescription: description);
   }
 
   @override
@@ -154,6 +160,15 @@ class FakeVideoPlayerController extends VideoPlayerController {
     }
     setPlaybackSpeedCalls++;
     value = value.copyWith(playbackSpeed: speed);
+  }
+
+  @override
+  Future<void> setLooping(bool looping) async {
+    if (_disposed) {
+      throw StateError('setLooping called after dispose');
+    }
+    setLoopingCalls++;
+    value = value.copyWith(isLooping: looping);
   }
 
   @override

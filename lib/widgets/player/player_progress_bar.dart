@@ -1,33 +1,39 @@
-// lib/widgets/player/player_progress_bar.dart — 播放器进度条（缓冲分段/点击跳转/拖动预览后松手 seek）
+// lib/widgets/player/player_progress_bar.dart — 播放器进度条（缓冲分段/点击跳转/拖动预览后松手 seek/无障碍滑杆语义）
 
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../config/playback.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_duration.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
+import '../../utils/file_utils.dart';
 
 /// 播放器进度条
 ///
-/// 深色 GitHub 风格：轨道/缓冲/已播分层 + 滑块；点击跳转，拖动仅更新
+/// 深色 GitHub 风格：轨道/缓冲/已播分层 + 滑块；点击松手提交、拖动仅更新
 /// 预览（通过 [onPreviewChanged] 通知外部显示目标时间），松手才真正 seek。
-/// 点击/松手提交统一走 [onSeek]（由控制栏接入 `PlaybackSeekCoordinator`，
-/// 自动恢复/暂停语义由协调器决定）；未提供时兼容回退到控制器直接 seek。
+/// 点击/松手提交统一走 [onSeek]（由控制栏接入 `PlaybackSeekCoordinator`）。
 class PlayerProgressBar extends StatelessWidget {
   final VideoPlayerController controller;
 
-  /// 提交 seek 目标（统一接入协调器；缺省回退 controller.seekTo）
-  final ValueChanged<Duration>? onSeek;
+  /// 提交 seek 目标（统一接入协调器）
+  final ValueChanged<Duration> onSeek;
 
   /// 拖动预览回调：拖动中传目标时间，松手/取消传 null
   final ValueChanged<Duration?>? onPreviewChanged;
 
+  /// 进度条内容横向内边距（控制栏嵌入两端时间标签时传 EdgeInsets.zero）
+  final EdgeInsetsGeometry contentPadding;
+
   const PlayerProgressBar({
     super.key,
     required this.controller,
-    this.onSeek,
+    required this.onSeek,
     this.onPreviewChanged,
+    this.contentPadding =
+        const EdgeInsets.symmetric(horizontal: AppSpacing.spacing3),
   });
 
   @override
@@ -44,12 +50,12 @@ class PlayerProgressBar extends StatelessWidget {
         final progress = totalMs > 0 ? posMs / totalMs : 0.0;
 
         return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.spacing3),
+          padding: contentPadding,
           child: _BufferedSlider(
             progress: progress,
             bufferedRanges: value.buffered,
             duration: duration,
-            onSeek: onSeek ?? controller.seekTo,
+            onSeek: onSeek,
             onPreviewChanged: onPreviewChanged,
           ),
         );
@@ -97,7 +103,8 @@ class _BufferedSliderState extends State<_BufferedSlider> {
     return (localPos.dx / box.size.width).clamp(0.0, 1.0);
   }
 
-  void _onTapDown(TapDownDetails details) {
+  /// 点击松手提交（用 onTapUp 避免慢按触发 onTapDown 后转入拖动时二次 seek）
+  void _onTapUp(TapUpDetails details) {
     final fraction = _fractionAt(details.globalPosition);
     widget.onSeek(_durationAt(fraction));
   }
@@ -129,50 +136,75 @@ class _BufferedSliderState extends State<_BufferedSlider> {
     widget.onPreviewChanged?.call(null);
   }
 
+  /// 无障碍滑杆增减：以当前显示位置为基准跳转 ±[playerSkipSeconds]
+  Duration _shiftedTarget(int seconds) {
+    final base = _durationAt(_displayProgress.clamp(0.0, 1.0));
+    final totalMs = widget.duration.inMilliseconds;
+    final shifted = base.inMilliseconds + seconds * 1000;
+    final clamped = shifted < 0
+        ? 0
+        : (shifted > totalMs ? (totalMs < 0 ? 0 : totalMs) : shifted);
+    return Duration(milliseconds: clamped);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: _onTapDown,
-      onHorizontalDragStart: _onDragStart,
-      onHorizontalDragUpdate: _onDragUpdate,
-      onHorizontalDragEnd: _onDragEnd,
-      onHorizontalDragCancel: _onDragCancel,
-      child: SizedBox(
-        height: AppSizes.playerControlHitHeight,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final width = constraints.maxWidth;
-            final display = _displayProgress.clamp(0.0, 1.0);
-            return Stack(
-              alignment: Alignment.centerLeft,
-              clipBehavior: Clip.none,
-              children: [
-                _track(AppColors.playerTrack),
-                ..._buildBufferedRects(width),
-                FractionallySizedBox(
-                  widthFactor: display,
-                  child: _track(AppColors.playerAccent),
-                ),
-                Positioned(
-                  left: (display * width) - AppSizes.playerThumbIdleSize / 2,
-                  child: AnimatedContainer(
-                    duration: AppDuration.standard,
-                    width: _isDragging
-                        ? AppSizes.playerThumbActiveSize
-                        : AppSizes.playerThumbIdleSize,
-                    height: _isDragging
-                        ? AppSizes.playerThumbActiveSize
-                        : AppSizes.playerThumbIdleSize,
-                    decoration: const BoxDecoration(
-                      color: AppColors.playerAccent,
-                      shape: BoxShape.circle,
+    final display = _displayProgress.clamp(0.0, 1.0);
+    final current = _durationAt(display);
+    final duration = widget.duration;
+    return Semantics(
+      slider: true,
+      label: '播放进度',
+      value: '${FileUtils.formatPlaybackTime(current)} / '
+          '${FileUtils.formatPlaybackTime(duration)}',
+      increasedValue:
+          FileUtils.formatPlaybackTime(_shiftedTarget(playerSkipSeconds)),
+      decreasedValue:
+          FileUtils.formatPlaybackTime(_shiftedTarget(-playerSkipSeconds)),
+      onIncrease: () => widget.onSeek(_shiftedTarget(playerSkipSeconds)),
+      onDecrease: () => widget.onSeek(_shiftedTarget(-playerSkipSeconds)),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: _onTapUp,
+        onHorizontalDragStart: _onDragStart,
+        onHorizontalDragUpdate: _onDragUpdate,
+        onHorizontalDragEnd: _onDragEnd,
+        onHorizontalDragCancel: _onDragCancel,
+        child: SizedBox(
+          height: AppSizes.playerControlHitHeight,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              return Stack(
+                alignment: Alignment.centerLeft,
+                clipBehavior: Clip.none,
+                children: [
+                  _track(AppColors.playerTrack),
+                  ..._buildBufferedRects(width),
+                  FractionallySizedBox(
+                    widthFactor: display,
+                    child: _track(AppColors.playerAccent),
+                  ),
+                  Positioned(
+                    left: (display * width) - AppSizes.playerThumbIdleSize / 2,
+                    child: AnimatedContainer(
+                      duration: AppDuration.standard,
+                      width: _isDragging
+                          ? AppSizes.playerThumbActiveSize
+                          : AppSizes.playerThumbIdleSize,
+                      height: _isDragging
+                          ? AppSizes.playerThumbActiveSize
+                          : AppSizes.playerThumbIdleSize,
+                      decoration: const BoxDecoration(
+                        color: AppColors.playerAccent,
+                        shape: BoxShape.circle,
+                      ),
                     ),
                   ),
-                ),
-              ],
-            );
-          },
+                ],
+              );
+            },
+          ),
         ),
       ),
     );

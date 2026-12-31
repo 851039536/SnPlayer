@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../config/playback.dart';
+import '../../services/playback_seek_coordinator.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_font_size.dart';
 import '../../theme/app_radius.dart';
@@ -14,25 +15,23 @@ import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 import '../../utils/file_utils.dart';
 import '../../utils/player_gesture_model.dart';
-import '../../services/playback_seek_coordinator.dart';
-import 'player_playback_helpers.dart';
 
 /// 播放器手势层（对齐 fnEncryptedPlayer 核心手势）
 ///
-/// - 长按 1 秒进入 3x 快进，松手/取消/转拖动时恢复原倍速
+/// - 长按 1 秒进入 3x 快进（仅播放中生效），松手/取消/转拖动时恢复原倍速
 /// - 单指横滑 seek：拖动中仅显示目标时间预览，松手才真正 seek
 /// - 松手提交统一走 [seekCoordinator]（原先播放中才自动恢复；暂停中保持暂停）
 /// - 单击画面不切播放/暂停，双击不切全屏（显式按钮负责操作）
 class PlayerGesture extends StatefulWidget {
   final Widget child;
   final VideoPlayerController controller;
-  final PlaybackSeekCoordinator? seekCoordinator;
+  final PlaybackSeekCoordinator seekCoordinator;
 
   const PlayerGesture({
     super.key,
     required this.child,
     required this.controller,
-    this.seekCoordinator,
+    required this.seekCoordinator,
   });
 
   @override
@@ -42,33 +41,20 @@ class PlayerGesture extends StatefulWidget {
 class _PlayerGestureState extends State<PlayerGesture> {
   int? _pointerId;
   Offset? _downPosition;
-  DateTime? _downAt;
   Timer? _longPressTimer;
 
   bool _dragging = false;
   bool _ignoringPointer = false;
   bool _fastForwarding = false;
-  bool _resumeAfterDrag = false;
   double _previousSpeed = 1.0;
   double _viewportWidth = 1;
 
   Duration? _dragStartPosition;
   Duration? _dragTargetPosition;
-  late final PlayAfterSeekScheduler _playAfterSeek;
-
-  @override
-  void initState() {
-    super.initState();
-    _playAfterSeek = PlayAfterSeekScheduler(
-      controller: widget.controller,
-      isActive: () => mounted,
-    );
-  }
 
   @override
   void dispose() {
     _longPressTimer?.cancel();
-    _playAfterSeek.dispose();
     super.dispose();
   }
 
@@ -78,7 +64,6 @@ class _PlayerGestureState extends State<PlayerGesture> {
     }
     _pointerId = event.pointer;
     _downPosition = event.localPosition;
-    _downAt = DateTime.now();
     _dragging = false;
     _ignoringPointer = false;
     _longPressTimer?.cancel();
@@ -86,19 +71,17 @@ class _PlayerGestureState extends State<PlayerGesture> {
   }
 
   void _handleLongPressTimer() {
-    final downAt = _downAt;
-    if (!mounted || _pointerId == null || downAt == null) {
-      return;
-    }
-    final held = DateTime.now().difference(downAt);
-    if (!shouldTriggerLongPressFastForward(held: held, dragged: _dragging)) {
+    // 单次定时器在拖动/抬起时会被取消，触发时未拖动即满足长按延迟
+    if (!mounted || _pointerId == null || _dragging) {
       return;
     }
     final controller = widget.controller;
-    if (!controller.value.isInitialized) {
+    final value = controller.value;
+    // 暂停状态下不触发快进：避免画面静止却提示「3x 快进中」
+    if (!value.isInitialized || !value.isPlaying) {
       return;
     }
-    _previousSpeed = controller.value.playbackSpeed;
+    _previousSpeed = value.playbackSpeed;
     controller.setPlaybackSpeed(playerLongPressSpeed);
     setState(() => _fastForwarding = true);
   }
@@ -143,7 +126,6 @@ class _PlayerGestureState extends State<PlayerGesture> {
         return;
       }
       _dragging = true;
-      _resumeAfterDrag = widget.controller.value.isPlaying;
       _dragStartPosition = widget.controller.value.position;
       _dragTargetPosition = _dragStartPosition;
     }
@@ -183,18 +165,8 @@ class _PlayerGestureState extends State<PlayerGesture> {
     final target = _dragTargetPosition;
     final didDrag = _dragging;
     if (didDrag && commit && target != null) {
-      final coordinator = widget.seekCoordinator;
-      if (coordinator != null) {
-        unawaited(coordinator.seekTo(target));
-      } else {
-        widget.controller.seekTo(target);
-        // 仅原先播放中才自动恢复；暂停中拖动跳转保持暂停
-        if (_resumeAfterDrag) {
-          _playAfterSeek.schedule();
-        }
-      }
+      unawaited(widget.seekCoordinator.seekTo(target));
     }
-    _resumeAfterDrag = false;
     if (wasFastForwarding || didDrag) {
       setState(() {
         _dragging = false;
@@ -204,7 +176,6 @@ class _PlayerGestureState extends State<PlayerGesture> {
     }
     _pointerId = null;
     _downPosition = null;
-    _downAt = null;
     _ignoringPointer = false;
   }
 

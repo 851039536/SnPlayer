@@ -284,12 +284,15 @@ class PlaybackSeekCoordinator {
     }
   }
 
-  /// 在播放/暂停之间切换（以控制器真实状态为准）
+  /// 在播放/暂停之间切换（以协调器播放意图为准）
+  ///
+  /// seek/缓冲期间控制器可能瞬时 `isPlaying == false`，此时播放意图仍为 true，
+  /// 按意图判断可保证用户点暂停仍是暂停而非再次 play。
   Future<void> togglePlayback() {
     if (_disposed) {
       return Future<void>.value();
     }
-    if (_controller.value.isPlaying) {
+    if (_desiredPlaying) {
       return pause();
     }
     return play();

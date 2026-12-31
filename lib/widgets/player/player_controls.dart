@@ -1,42 +1,47 @@
-// lib/widgets/player/player_controls.dart — 播放器常驻底栏（进度条 + 时间 + ±10s + 倍速 + 画中画 + 全屏）
+// lib/widgets/player/player_controls.dart — 播放器常驻底栏（进度条 + 时间 + ±10s + 倍速 + 更多 + 全屏）
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../config/playback.dart';
+import '../../services/playback_preference_store.dart';
+import '../../services/playback_seek_coordinator.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_font_size.dart';
-import '../../theme/app_radius.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
 import '../../utils/file_utils.dart';
-import '../../services/playback_seek_coordinator.dart';
-import '../app_pressable.dart';
-import 'player_playback_helpers.dart';
+import '../app_snack_bar.dart';
+import 'player_control_buttons.dart';
+import 'player_helper_sheets.dart';
+import 'player_more_sheet.dart';
 import 'player_progress_bar.dart';
 import 'speed_selector.dart';
 
 /// 播放器底部常驻控制栏（对齐 fnEncryptedPlayer：始终可见，不自动隐藏）
 ///
-/// 上方进度条，下方操作行：播放/暂停、时间、−10s/+10s、倍速、画中画、全屏。
-/// 提供 [seekCoordinator] 时，播放/暂停、±10s 与进度条 seek 全部走统一协调器
-/// （原先播放中才自动恢复、显式暂停取消、seek 目标位置持久化）。
+/// 上方进度条，下方操作行：播放/暂停、时间、−10s/+10s、倍速、更多（循环播放/
+/// 定时关闭/画中画/锁定屏幕/手势说明）、全屏。播放/暂停、±10s 与进度条 seek
+/// 全部走统一协调器；倍速持久化到应用偏好；子部件各自监听控制器以缩小重建范围。
 class PlayerControls extends StatefulWidget {
   final VideoPlayerController controller;
-  final PlaybackSeekCoordinator? seekCoordinator;
+  final PlaybackSeekCoordinator seekCoordinator;
   final bool isFullscreen;
   final VoidCallback onToggleFullscreen;
   final VoidCallback onEnterPip;
+  final VoidCallback onToggleLock;
 
   const PlayerControls({
     super.key,
     required this.controller,
-    this.seekCoordinator,
+    required this.seekCoordinator,
     required this.isFullscreen,
     required this.onToggleFullscreen,
     required this.onEnterPip,
+    required this.onToggleLock,
   });
 
   @override
@@ -44,104 +49,132 @@ class PlayerControls extends StatefulWidget {
 }
 
 class _PlayerControlsState extends State<PlayerControls> {
-  Duration? _seekPreview;
-  late final PlayAfterSeekScheduler _playAfterSeek;
-  Timer? _playRetryTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    _playAfterSeek = PlayAfterSeekScheduler(
-      controller: widget.controller,
-      isActive: () => mounted,
-    );
-  }
+  final ValueNotifier<Duration?> _seekPreview = ValueNotifier<Duration?>(null);
+  Timer? _sleepTimer;
+  int _sleepMinutes = 0;
+  DateTime? _sleepDeadline;
 
   @override
   void dispose() {
-    _playAfterSeek.dispose();
-    _playRetryTimer?.cancel();
+    _sleepTimer?.cancel();
+    _seekPreview.dispose();
     super.dispose();
   }
 
-  void _onSeekPreview(Duration? preview) {
-    if (_seekPreview == preview) {
-      return;
-    }
-    setState(() => _seekPreview = preview);
+  void _togglePlay() {
+    unawaited(widget.seekCoordinator.togglePlayback());
   }
 
-  void _togglePlay(VideoPlayerValue value) {
-    final coordinator = widget.seekCoordinator;
-    if (coordinator != null) {
-      unawaited(coordinator.togglePlayback());
-      return;
-    }
-    if (value.isPlaying) {
-      widget.controller.pause();
-      _playRetryTimer?.cancel();
-      return;
-    }
-    widget.controller.play();
-    _playRetryTimer?.cancel();
-    _playRetryTimer = Timer(playerPlayRetryDelay, () {
-      if (mounted && !widget.controller.value.isPlaying) {
-        widget.controller.play();
-      }
-    });
-  }
-
-  /// 相对当前位置跳转（负值后退、正值快进），结果夹在 [0, duration] 内
+  /// 相对当前位置跳转（负值后退、正值快进），结果由协调器夹取
   void _skip(int seconds) {
-    final delta = Duration(seconds: seconds);
-    final coordinator = widget.seekCoordinator;
-    if (coordinator != null) {
-      unawaited(coordinator.seekBy(delta));
-      return;
-    }
-    final value = widget.controller.value;
-    final wasPlaying = value.isPlaying;
-    widget.controller.seekTo(
-      clampSeekPosition(value.position + delta, value.duration),
-    );
-    // 仅原先播放中才自动恢复；暂停中跳转保持暂停
-    if (wasPlaying) {
-      _playAfterSeek.schedule();
-    }
+    unawaited(widget.seekCoordinator.seekBy(Duration(seconds: seconds)));
   }
 
-  /// 进度条点击/拖动松手提交：统一接入协调器
   void _seekTo(Duration target) {
-    final coordinator = widget.seekCoordinator;
-    if (coordinator != null) {
-      unawaited(coordinator.seekTo(target));
+    unawaited(widget.seekCoordinator.seekTo(target));
+  }
+
+  Future<void> _applySpeed(double speed) async {
+    try {
+      await widget.controller.setPlaybackSpeed(speed);
+    } catch (e) {
+      debugPrint('[SnPlayer] PlayerControls: 设置倍速失败: $e');
       return;
     }
-    widget.controller.seekTo(target);
+    unawaited(PlaybackPreferenceStore.saveSpeed(speed));
   }
 
   void _showSpeedSelector(double currentSpeed) {
     SpeedSelector.show(
       context: context,
       currentSpeed: currentSpeed,
-      onSpeedSelected: widget.controller.setPlaybackSpeed,
+      onSpeedSelected: _applySpeed,
     );
   }
 
-  String _speedLabel(double speed) {
-    if (speed == 1.0) {
-      return '倍速';
+  Future<void> _applyLooping(bool looping) async {
+    try {
+      await widget.controller.setLooping(looping);
+    } catch (e) {
+      debugPrint('[SnPlayer] PlayerControls: 设置循环播放失败: $e');
     }
-    if (speed == speed.roundToDouble()) {
-      return '${speed.toStringAsFixed(1)}x';
-    }
-    return '${speed}x';
   }
 
-  String _timeLabel(VideoPlayerValue value) {
-    final position = _seekPreview ?? value.position;
-    return '${FileUtils.formatPlaybackTime(position)} / '
-        '${FileUtils.formatPlaybackTime(value.duration)}';
+  String get _sleepTimerLabel {
+    final deadline = _sleepDeadline;
+    if (deadline == null || _sleepMinutes <= 0) {
+      return '未开启';
+    }
+    final remaining = deadline.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      return '即将暂停';
+    }
+    return '剩余 ${(remaining.inSeconds / 60).ceil()} 分钟';
+  }
+
+  Future<void> _showSleepTimer() async {
+    final minutes = await PlayerSleepTimerSheet.show(
+      context,
+      activeMinutes: _sleepMinutes,
+    );
+    if (!mounted || minutes == null) {
+      return;
+    }
+    _scheduleSleepTimer(minutes);
+  }
+
+  void _scheduleSleepTimer(int minutes) {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    if (minutes <= 0) {
+      setState(() {
+        _sleepMinutes = 0;
+        _sleepDeadline = null;
+      });
+      AppSnackBar.show(context, '已取消定时关闭');
+      return;
+    }
+    final duration = Duration(minutes: minutes);
+    setState(() {
+      _sleepMinutes = minutes;
+      _sleepDeadline = DateTime.now().add(duration);
+    });
+    _sleepTimer = Timer(duration, () {
+      _sleepTimer = null;
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _sleepMinutes = 0;
+        _sleepDeadline = null;
+      });
+      unawaited(widget.seekCoordinator.pause());
+      AppSnackBar.show(context, '已按定时关闭暂停播放');
+    });
+    AppSnackBar.show(context, '将在 $minutes 分钟后暂停播放');
+  }
+
+  Future<void> _showMore() async {
+    final controller = widget.controller;
+    final action = await PlayerMoreSheet.show(
+      context,
+      isLooping: controller.value.isLooping,
+      sleepTimerLabel: _sleepTimerLabel,
+      onLoopingChanged: (looping) => unawaited(_applyLooping(looping)),
+    );
+    if (!mounted || action == null) {
+      return;
+    }
+    switch (action) {
+      case PlayerMoreAction.sleepTimer:
+        await _showSleepTimer();
+      case PlayerMoreAction.pip:
+        widget.onEnterPip();
+      case PlayerMoreAction.lock:
+        widget.onToggleLock();
+      case PlayerMoreAction.gestureHelp:
+        await PlayerGestureHelpSheet.show(context);
+    }
   }
 
   @override
@@ -160,79 +193,79 @@ class _PlayerControlsState extends State<PlayerControls> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              PlayerProgressBar(
-                controller: widget.controller,
-                onSeek: _seekTo,
-                onPreviewChanged: _onSeekPreview,
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.spacing3,
+                ),
+                child: Row(
+                  children: [
+                    _CurrentTimeText(
+                      controller: widget.controller,
+                      preview: _seekPreview,
+                    ),
+                    const SizedBox(width: AppSpacing.spacing2),
+                    Expanded(
+                      child: PlayerProgressBar(
+                        controller: widget.controller,
+                        onSeek: _seekTo,
+                        onPreviewChanged: (preview) =>
+                            _seekPreview.value = preview,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.spacing2),
+                    _DurationText(controller: widget.controller),
+                  ],
+                ),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(
                   AppSpacing.spacing1,
                   0,
-                  AppSpacing.spacing2,
+                  AppSpacing.spacing1,
                   AppSpacing.spacing1,
                 ),
-                child: ValueListenableBuilder<VideoPlayerValue>(
-                  valueListenable: widget.controller,
-                  builder: (context, value, _) {
-                    return Row(
-                      children: [
-                        _StripIconButton(
-                          onTap: () => _togglePlay(value),
-                          semanticLabel: value.isPlaying ? '暂停' : '播放',
-                          icon: value.isPlaying
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
-                          iconSize: AppSizes.iconLg,
-                        ),
-                        const SizedBox(width: AppSpacing.spacing1),
-                        Expanded(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              _timeLabel(value),
-                              maxLines: 1,
-                              style: const TextStyle(
-                                color: AppColors.playerOnSurface,
-                                fontSize: AppFontSize.xs,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: AppSpacing.spacing2),
-                        _StripTextButton(
-                          label: '−${playerSkipSeconds}s',
-                          semanticLabel: '后退 $playerSkipSeconds 秒',
-                          onTap: () => _skip(-playerSkipSeconds),
-                        ),
-                        _StripTextButton(
-                          label: '+${playerSkipSeconds}s',
-                          semanticLabel: '前进 $playerSkipSeconds 秒',
-                          onTap: () => _skip(playerSkipSeconds),
-                        ),
-                        _StripTextButton(
-                          label: _speedLabel(value.playbackSpeed),
-                          semanticLabel: '播放速度',
-                          onTap: () => _showSpeedSelector(value.playbackSpeed),
-                        ),
-                        _StripIconButton(
-                          onTap: widget.onEnterPip,
-                          semanticLabel: '画中画',
-                          icon: Icons.picture_in_picture_alt_rounded,
-                          iconSize: AppSizes.iconSm,
-                        ),
-                        _StripIconButton(
-                          onTap: widget.onToggleFullscreen,
-                          semanticLabel: widget.isFullscreen ? '退出全屏' : '全屏',
-                          icon: widget.isFullscreen
-                              ? Icons.fullscreen_exit_rounded
-                              : Icons.fullscreen_rounded,
-                          iconSize: AppSizes.iconSm,
-                        ),
-                      ],
-                    );
-                  },
+                child: Row(
+                  children: [
+                    PlayerStripIconButton(
+                      onTap: () => _skip(-playerSkipSeconds),
+                      semanticLabel: '后退 $playerSkipSeconds 秒',
+                      icon: Icons.replay_10_rounded,
+                      iconSize: AppSizes.iconMd,
+                    ),
+                    _PlayPauseButton(
+                      controller: widget.controller,
+                      seekCoordinator: widget.seekCoordinator,
+                      onTap: _togglePlay,
+                    ),
+                    PlayerStripIconButton(
+                      onTap: () => _skip(playerSkipSeconds),
+                      semanticLabel: '前进 $playerSkipSeconds 秒',
+                      icon: Icons.forward_10_rounded,
+                      iconSize: AppSizes.iconMd,
+                    ),
+                    const Spacer(),
+                    _SpeedButton(
+                      controller: widget.controller,
+                      onTap: _showSpeedSelector,
+                    ),
+                    const SizedBox(width: AppSpacing.spacing1),
+                    PlayerStripIconButton(
+                      onTap: () => unawaited(_showMore()),
+                      semanticLabel: '更多',
+                      icon: Icons.more_horiz_rounded,
+                      iconSize: AppSizes.iconMd,
+                      active: _sleepMinutes > 0,
+                    ),
+                    PlayerStripIconButton(
+                      onTap: widget.onToggleFullscreen,
+                      semanticLabel: widget.isFullscreen ? '退出全屏' : '全屏',
+                      icon: widget.isFullscreen
+                          ? Icons.fullscreen_exit_rounded
+                          : Icons.fullscreen_rounded,
+                      iconSize: AppSizes.iconMd,
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -243,71 +276,120 @@ class _PlayerControlsState extends State<PlayerControls> {
   }
 }
 
-class _StripIconButton extends StatelessWidget {
-  final VoidCallback onTap;
-  final String semanticLabel;
-  final IconData icon;
-  final double iconSize;
+String _speedLabel(double speed) {
+  if (speed == 1.0) {
+    return '倍速';
+  }
+  if (speed == speed.roundToDouble()) {
+    return '${speed.toStringAsFixed(1)}x';
+  }
+  return '${speed}x';
+}
 
-  const _StripIconButton({
+/// 播放/暂停按钮：仅监听播放意图，按需重建
+class _PlayPauseButton extends StatelessWidget {
+  final VideoPlayerController controller;
+  final PlaybackSeekCoordinator seekCoordinator;
+  final VoidCallback onTap;
+
+  const _PlayPauseButton({
+    required this.controller,
+    required this.seekCoordinator,
     required this.onTap,
-    required this.semanticLabel,
-    required this.icon,
-    required this.iconSize,
   });
 
   @override
   Widget build(BuildContext context) {
-    return AppPressable(
-      onTap: onTap,
-      semanticLabel: semanticLabel,
-      borderRadius: BorderRadius.circular(AppRadius.card),
-      child: SizedBox(
-        width: AppSizes.playerTouchHeight,
-        height: AppSizes.playerTouchHeight,
-        child: Icon(
-          icon,
-          size: iconSize,
-          color: AppColors.playerOnSurface,
-        ),
-      ),
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: controller,
+      builder: (context, value, _) {
+        final playing = seekCoordinator.desiredPlaying;
+        return PlayerStripIconButton(
+          onTap: onTap,
+          semanticLabel: playing ? '暂停' : '播放',
+          icon: playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          iconSize: AppSizes.iconXl,
+        );
+      },
     );
   }
 }
 
-class _StripTextButton extends StatelessWidget {
-  final String label;
-  final String semanticLabel;
-  final VoidCallback onTap;
+/// 当前播放时间（拖动时显示预览目标时间；固定宽度避免进度条抖动）
+class _CurrentTimeText extends StatelessWidget {
+  final VideoPlayerController controller;
+  final ValueListenable<Duration?> preview;
 
-  const _StripTextButton({
-    required this.label,
-    required this.semanticLabel,
-    required this.onTap,
-  });
+  const _CurrentTimeText({required this.controller, required this.preview});
 
   @override
   Widget build(BuildContext context) {
-    return AppPressable(
-      onTap: onTap,
-      semanticLabel: semanticLabel,
-      borderRadius: BorderRadius.circular(AppRadius.card),
-      child: Container(
-        height: AppSizes.playerTouchHeight,
-        constraints:
-            const BoxConstraints(minWidth: AppSizes.playerTopBarButton),
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.spacing1),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          maxLines: 1,
-          style: const TextStyle(
-            color: AppColors.playerOnSurface,
-            fontSize: AppFontSize.xs,
-            fontWeight: FontWeight.w600,
+    return AnimatedBuilder(
+      animation: Listenable.merge([controller, preview]),
+      builder: (context, _) {
+        final position = preview.value ?? controller.value.position;
+        return SizedBox(
+          width: AppSizes.playerTimeWidth,
+          child: Text(
+            FileUtils.formatPlaybackTime(position),
+            maxLines: 1,
+            style: const TextStyle(
+              color: AppColors.playerOnSurface,
+              fontSize: AppFontSize.xs,
+            ),
           ),
-        ),
-      ),
+        );
+      },
+    );
+  }
+}
+
+/// 视频总时长（固定宽度避免进度条抖动）
+class _DurationText extends StatelessWidget {
+  final VideoPlayerController controller;
+
+  const _DurationText({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: controller,
+      builder: (context, value, _) {
+        return SizedBox(
+          width: AppSizes.playerTimeWidth,
+          child: Text(
+            FileUtils.formatPlaybackTime(value.duration),
+            maxLines: 1,
+            textAlign: TextAlign.right,
+            style: const TextStyle(
+              color: AppColors.playerOnSurfaceMuted,
+              fontSize: AppFontSize.xs,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 倍速按钮：仅倍速变化时重建
+class _SpeedButton extends StatelessWidget {
+  final VideoPlayerController controller;
+  final ValueChanged<double> onTap;
+
+  const _SpeedButton({required this.controller, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: controller,
+      builder: (context, value, _) {
+        return PlayerStripTextButton(
+          label: _speedLabel(value.playbackSpeed),
+          semanticLabel: '播放速度',
+          onTap: () => onTap(value.playbackSpeed),
+        );
+      },
     );
   }
 }

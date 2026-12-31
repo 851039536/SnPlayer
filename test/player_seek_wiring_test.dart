@@ -61,6 +61,7 @@ void main() {
                 isFullscreen: false,
                 onToggleFullscreen: () {},
                 onEnterPip: () {},
+                onToggleLock: () {},
               ),
             ),
           ),
@@ -77,8 +78,8 @@ void main() {
     expect(coordinator.seekToCalls, hasLength(1));
     expect(coordinator.seekToCalls.single, const Duration(minutes: 5));
 
-    // +10s 跳转走协调器 seekBy
-    await tester.tap(find.text('+10s'));
+    // +10s 快进走协调器 seekBy
+    await tester.tap(find.byIcon(Icons.forward_10_rounded));
     await tester.pump();
     expect(coordinator.seekByCalls, <Duration>[const Duration(seconds: 10)]);
 
@@ -129,11 +130,11 @@ void main() {
     await gesture.up();
     await tester.pump();
 
-    // 起始 50s + 滑过 100/400 宽度 × 100s × 0.5 = 62.5s
+    // 起始 50s + 滑过 100/400 宽度 × 100s × 0.25 = 56.25s
     expect(coordinator.seekToCalls, hasLength(1));
     expect(
       coordinator.seekToCalls.single,
-      const Duration(milliseconds: 62500),
+      const Duration(milliseconds: 56250),
     );
     expect(controller.seekCalls, isEmpty, reason: '手势层不得绕过协调器直接 seek');
     await coordinator.dispose();
@@ -166,5 +167,138 @@ void main() {
     await tester.pump();
     expect(targets, <Duration>[const Duration(minutes: 2)]);
     expect(controller.seekCalls, isEmpty);
+  });
+
+  testWidgets('进度条慢按后拖动只提交一次 seek（不因 onTapDown 二次 seek）', (tester) async {
+    final controller = FakeVideoPlayerController(
+      duration: const Duration(minutes: 4),
+    );
+    await controller.initialize();
+    final targets = <Duration>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 304,
+            child: PlayerProgressBar(
+              controller: controller,
+              onSeek: targets.add,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final bar = find.byType(PlayerProgressBar);
+    final center = tester.getCenter(bar);
+    final gesture = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 200));
+    await gesture.moveBy(const Offset(60, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pump();
+
+    expect(targets, hasLength(1));
+    expect(targets.single, greaterThan(const Duration(minutes: 2)));
+  });
+
+  testWidgets('长按快进仅播放中生效：暂停不切倍速，播放中 3x 后松手恢复', (tester) async {    final controller = FakeVideoPlayerController(
+      duration: const Duration(seconds: 100),
+    );
+    await controller.initialize();
+    final coordinator = _RecordingCoordinator(controller);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 400,
+              height: 200,
+              child: PlayerGesture(
+                controller: controller,
+                seekCoordinator: coordinator,
+                child: const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final rect = tester.getRect(find.byType(PlayerGesture));
+
+    // 暂停态：长按不触发快进
+    var gesture = await tester.startGesture(rect.center);
+    await tester.pump(const Duration(milliseconds: 1100));
+    expect(controller.setPlaybackSpeedCalls, 0);
+    await gesture.up();
+    await tester.pump();
+
+    // 播放态：长按进入 3x，松手恢复 1x
+    controller.setPlaying(true);
+    gesture = await tester.startGesture(rect.center);
+    await tester.pump(const Duration(milliseconds: 1100));
+    await tester.pump();
+    expect(controller.value.playbackSpeed, 3.0);
+    expect(find.textContaining('快进中'), findsOneWidget);
+    await gesture.up();
+    await tester.pump();
+    expect(controller.value.playbackSpeed, 1.0);
+    await coordinator.dispose();
+  });
+
+  testWidgets('更多弹窗：切换循环播放并选择定时关闭', (tester) async {
+    final controller = FakeVideoPlayerController(
+      duration: const Duration(minutes: 10),
+    );
+    await controller.initialize();
+    final coordinator = _RecordingCoordinator(controller);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 480,
+              height: 140,
+              child: PlayerControls(
+                controller: controller,
+                seekCoordinator: coordinator,
+                isFullscreen: false,
+                onToggleFullscreen: () {},
+                onEnterPip: () {},
+                onToggleLock: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('循环播放'), findsOneWidget);
+
+    await tester.tap(find.text('循环播放'));
+    await tester.pump();
+    expect(controller.setLoopingCalls, 1);
+    expect(controller.value.isLooping, isTrue);
+
+    await tester.tap(find.text('定时关闭'));
+    await tester.pumpAndSettle();
+    expect(find.text('5 分钟'), findsOneWidget);
+
+    await tester.tap(find.text('5 分钟'));
+    await tester.pumpAndSettle();
+    expect(find.text('将在 5 分钟后暂停播放'), findsOneWidget);
+
+    // 卸载页面以取消定时器
+    await tester.pumpWidget(const SizedBox.shrink());
+    await coordinator.dispose();
   });
 }

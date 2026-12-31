@@ -39,14 +39,23 @@ void main() {
   });
 
   group('dragSeekDeltaSeconds / seekTargetSeconds', () {
-    test('滑过全宽对应 0.5 倍时长', () {
+    test('滑过全宽对应 0.25 倍时长，长视频按 120 秒上限封顶', () {
       expect(
         dragSeekDeltaSeconds(
           dragDx: 400,
           viewportWidth: 400,
           durationSeconds: 100,
         ),
-        closeTo(50, 0.0001),
+        closeTo(25, 0.0001),
+      );
+      // 20 分钟视频：0.25 × 1200 = 300 秒，被 120 秒上限封顶，滑过半宽为 60 秒
+      expect(
+        dragSeekDeltaSeconds(
+          dragDx: 200,
+          viewportWidth: 400,
+          durationSeconds: 1200,
+        ),
+        closeTo(60, 0.0001),
       );
     });
 
@@ -58,7 +67,7 @@ void main() {
           viewportWidth: 400,
           durationSeconds: 100,
         ),
-        closeTo(42.5, 0.0001),
+        closeTo(36.25, 0.0001),
       );
       expect(
         seekTargetSeconds(

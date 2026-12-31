@@ -95,6 +95,9 @@ class AppSizes {
   /// 44px — 播放器触控按钮命中高度
   static const double playerTouchHeight = 44.0;
 
+  /// 48px — 播放器进度条两端时间标签固定宽度（避免时间变化时进度条抖动）
+  static const double playerTimeWidth = 48.0;
+
   /// 44px — 紧凑列表行高度
   static const double compactRowHeight = 44.0;
 

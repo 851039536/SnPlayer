@@ -203,6 +203,30 @@ void main() {
       expect(controller.value.position, const Duration(seconds: 30));
       await coord.dispose();
     });
+
+    test('seek/缓冲期间控制器瞬时暂停时 togglePlayback 按播放意图暂停而非再次播放', () async {
+      final controller = await _initializedController(playing: true);
+      final rec = _PositionRecorder();
+      final coord = _coordinator(controller, rec);
+      final gate = Completer<void>();
+      controller.seekHandler = (target) async {
+        await gate.future;
+        controller.setPosition(target);
+        controller.setPlaying(false);
+      };
+      final seekFuture = coord.seekTo(const Duration(seconds: 30));
+      await Future<void>.delayed(Duration.zero);
+      controller.setPlaying(false);
+      final toggleFuture = coord.togglePlayback();
+      gate.complete();
+      await seekFuture;
+      await toggleFuture;
+      await Future<void>.delayed(const Duration(milliseconds: 70));
+      expect(controller.pauseCalls, 1);
+      expect(controller.playCalls, 0);
+      expect(controller.value.isPlaying, isFalse);
+      await coord.dispose();
+    });
   });
 
   group('PlaybackSeekCoordinator 目标位置持久化与 restart', () {

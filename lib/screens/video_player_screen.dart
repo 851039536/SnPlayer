@@ -8,16 +8,21 @@ import 'package:video_player/video_player.dart';
 
 import '../models/video_metadata.dart';
 import '../services/file_intent_gateway.dart';
+import '../services/playback_preference_store.dart';
 import '../services/playback_session_context.dart';
 import '../theme/app_colors.dart';
 import '../utils/percent.dart';
 import '../utils/playback_cache_naming.dart';
+import '../widgets/app_snack_bar.dart';
+import '../widgets/player/player_buffering_indicator.dart';
 import '../widgets/player/player_controls.dart';
 import '../widgets/player/player_error_view.dart';
 import '../widgets/player/player_gesture.dart';
 import '../widgets/player/player_loading_view.dart';
+import '../widgets/player/player_lock_overlay.dart';
 import '../widgets/player/player_top_bar.dart';
 import '../widgets/video_dialogs.dart';
+import 'player_error_guard.dart';
 import 'player_page_actions.dart';
 import 'player_session.dart';
 
@@ -70,6 +75,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   bool _isFullscreen = false;
   bool _isDefaultKey = true;
   bool _inPip = false;
+  bool _locked = false;
+
+  /// 播放中途错误监听守卫
+  late final PlaybackErrorGuard _errorGuard;
 
   /// 全量解密回退的进度（0.0~1.0），null = 未进入全量解密阶段
   double? _decryptProgress;
@@ -78,6 +87,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _errorGuard = PlaybackErrorGuard(onError: _onPlaybackError);
     _session = PlayerPlaybackSession(
       videoId: widget.videoId,
       encPath: widget.encPath,
@@ -100,6 +110,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         _isLoading = false;
         _isDefaultKey = _session.isDefaultKey;
       });
+      _errorGuard.attach(result.controller);
+      unawaited(_applySavedSpeed(result.controller));
       final resumedFrom = result.resumedFrom;
       if (resumedFrom != null) {
         showResumeSnackBar(context, resumedFrom, () {
@@ -120,6 +132,37 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     }
   }
 
+  /// 播放中途出错（如流式代理断开）：展示错误页并可重试
+  void _onPlaybackError(String message) {
+    if (!mounted || _error != null || _isLoading) {
+      return;
+    }
+    setState(() {
+      _error = '播放失败: $message';
+    });
+  }
+
+  /// 应用上次保存的倍速（读取失败回退 1.0x，不阻断播放）
+  Future<void> _applySavedSpeed(VideoPlayerController controller) async {
+    final speedBeforeLoad = controller.value.playbackSpeed;
+    final speed = await PlaybackPreferenceStore.loadSpeed();
+    if (!mounted || !identical(_session.controller, controller)) {
+      return;
+    }
+    // 读取期间用户已手动调整倍速：以用户选择为准，不回写旧偏好
+    if ((controller.value.playbackSpeed - speedBeforeLoad).abs() > 0.001) {
+      return;
+    }
+    if ((speedBeforeLoad - speed).abs() < 0.001) {
+      return;
+    }
+    try {
+      await controller.setPlaybackSpeed(speed);
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoPlayerScreen._applySavedSpeed: $e');
+    }
+  }
+
   /// 更换密码：校验并更新本次运行解锁缓存后重建播放源
   Future<void> _changePassword() async {
     final unlocked = await VideoDialogs.showPasswordDialog(
@@ -134,6 +177,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   /// 重建播放源（更换密码与错误重试共用）
   Future<void> _reloadPlayback() async {
+    _errorGuard.detach();
     setState(() {
       _isLoading = true;
       _error = null;
@@ -148,6 +192,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         _isLoading = false;
         _isDefaultKey = _session.isDefaultKey;
       });
+      final controller = _session.controller;
+      if (controller != null) {
+        _errorGuard.attach(controller);
+        unawaited(_applySavedSpeed(controller));
+      }
     } on PlayerSessionCancelledException {
       return;
     } catch (e) {
@@ -225,6 +274,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       await FileIntentGateway.enterPip(width: width, height: height);
     } catch (e) {
       debugPrint('[SnPlayer] VideoPlayerScreen._enterPip: $e');
+      if (mounted) {
+        AppSnackBar.showError(context, '进入画中画失败');
+      }
     }
   }
 
@@ -234,19 +286,35 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       return;
     }
     setState(() => _isFullscreen = entering);
-    if (entering) {
-      await PlayerSystemUi.enterFullscreen();
-    } else {
-      await PlayerSystemUi.exitFullscreen();
+    try {
+      if (entering) {
+        await PlayerSystemUi.enterFullscreen();
+      } else {
+        await PlayerSystemUi.exitFullscreen();
+      }
+    } catch (e) {
+      debugPrint('[SnPlayer] VideoPlayerScreen._setFullscreen: $e');
+      if (mounted) {
+        setState(() => _isFullscreen = !entering);
+        AppSnackBar.showError(context, '切换全屏失败');
+      }
     }
   }
 
   Future<void> _toggleFullscreen() => _setFullscreen(!_isFullscreen);
 
+  void _setLocked(bool locked) {
+    if (_locked == locked) {
+      return;
+    }
+    setState(() => _locked = locked);
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     FileIntentGateway.setPipModeListener(null);
+    _errorGuard.detach();
     // 退出页面时务必恢复系统栏与方向，否则会残留全屏态影响列表页
     unawaited(PlayerSystemUi.restore());
     // 会话销毁：持久化目标位置、await 控制器 dispose、finally 停代理/释放租约
@@ -267,15 +335,23 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final seekCoordinator = _session.seekCoordinator;
     final showControls = !_isLoading &&
         _error == null &&
+        !_locked &&
         controller != null &&
         controller.value.isInitialized &&
         seekCoordinator != null;
     final canChangePassword = !_isDefaultKey && !_isLoading && _error == null;
 
     return PopScope(
-      canPop: !_isFullscreen,
+      canPop: !_isFullscreen && !_locked,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _isFullscreen) {
+        if (didPop) {
+          return;
+        }
+        if (_locked) {
+          _setLocked(false);
+          return;
+        }
+        if (_isFullscreen) {
           unawaited(_setFullscreen(false));
         }
       },
@@ -288,7 +364,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
             bottom: false,
             child: Column(
               children: [
-                if (!_isFullscreen)
+                if (!_isFullscreen && !_locked)
                   PlayerTopBar(
                     title: widget.title,
                     onBack: () => Navigator.of(context).pop(),
@@ -309,6 +385,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                     isFullscreen: _isFullscreen,
                     onToggleFullscreen: _toggleFullscreen,
                     onEnterPip: _enterPip,
+                    onToggleLock: () => _setLocked(true),
                   ),
               ],
             ),
@@ -331,24 +408,38 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       );
     }
     final controller = _session.controller;
-    if (controller == null || !controller.value.isInitialized) {
+    final seekCoordinator = _session.seekCoordinator;
+    if (controller == null ||
+        !controller.value.isInitialized ||
+        seekCoordinator == null) {
       return const SizedBox.shrink();
+    }
+    final content = Stack(
+      fit: StackFit.expand,
+      children: [
+        Center(
+          child: AspectRatio(
+            aspectRatio: _aspectRatioOf(controller),
+            child: VideoPlayer(controller),
+          ),
+        ),
+        PlayerBufferingIndicator(controller: controller),
+      ],
+    );
+    if (_locked) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          content,
+          PlayerLockOverlay(onUnlock: () => _setLocked(false)),
+        ],
+      );
     }
     return PlayerGesture(
       key: ValueKey(controller),
       controller: controller,
-      seekCoordinator: _session.seekCoordinator,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Center(
-            child: AspectRatio(
-              aspectRatio: _aspectRatioOf(controller),
-              child: VideoPlayer(controller),
-            ),
-          ),
-        ],
-      ),
+      seekCoordinator: seekCoordinator,
+      child: content,
     );
   }
 
