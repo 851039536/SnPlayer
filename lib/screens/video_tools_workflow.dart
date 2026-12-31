@@ -379,6 +379,9 @@ class VideoToolsWorkflow extends ChangeNotifier {
         _compress.processing) {
       return;
     }
+    // 恢复非推荐码率组合时保留用户手选码率的语义，避免切换分辨率时被推荐值覆盖
+    _compressBitrateTouched =
+        saved.videoBitrateKbps != saved.resolution.recommendedVideoBitrateKbps;
     _compress.setOptions(saved);
   }
 
@@ -390,6 +393,9 @@ class VideoToolsWorkflow extends ChangeNotifier {
     BuildContext context,
     VideoToolOperations operations,
   ) {
+    if (processing) {
+      return Future<void>.value();
+    }
     return _compress.run(context, operations);
   }
 

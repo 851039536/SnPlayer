@@ -42,11 +42,45 @@ class VideoToolsCompressPanel extends StatelessWidget {
 
   bool get _atLimit => items.length >= VideoToolsConfig.compressMaxBatch;
 
+  /// 队列内视频时长一致时才提供统一预计输出大小
+  int? get _sharedDurationMs {
+    if (items.isEmpty) {
+      return null;
+    }
+    final first = items.first.durationMs;
+    if (first == null || first <= 0) {
+      return null;
+    }
+    return items.every((video) => video.durationMs == first) ? first : null;
+  }
+
+  /// 队列内视频宽度一致时返回，用于目标分辨率提示
+  int? get _sharedWidth {
+    if (items.isEmpty) {
+      return null;
+    }
+    final first = items.first.videoWidth;
+    if (first == null) {
+      return null;
+    }
+    return items.every((video) => video.videoWidth == first) ? first : null;
+  }
+
+  int? get _sharedHeight {
+    if (items.isEmpty) {
+      return null;
+    }
+    final first = items.first.videoHeight;
+    if (first == null) {
+      return null;
+    }
+    return items.every((video) => video.videoHeight == first) ? first : null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final first = items.isEmpty ? null : items.first;
     return VideoToolPanelCard(
       title: '要压缩的视频',
       subtitle: '已选 ${items.length}/${VideoToolsConfig.compressMaxBatch} · '
@@ -101,9 +135,9 @@ class VideoToolsCompressPanel extends StatelessWidget {
           const SizedBox(height: AppSpacing.spacing2),
           CompressOptionsPanel(
             options: options,
-            durationMs: first?.durationMs,
-            sourceWidth: first?.videoWidth,
-            sourceHeight: first?.videoHeight,
+            durationMs: _sharedDurationMs,
+            sourceWidth: _sharedWidth,
+            sourceHeight: _sharedHeight,
             bitrateTouched: bitrateTouched,
             onBitrateTouched: onBitrateTouched,
             onChanged: onOptionsChanged,

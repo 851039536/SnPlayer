@@ -106,6 +106,11 @@ class VideoToolBatchCompressController extends ChangeNotifier {
     if (_processing) {
       return;
     }
+    if (operations.isBusy) {
+      _error = VideoToolErrorMapper.messageFor(VideoToolErrorMapper.busy);
+      notifyListeners();
+      return;
+    }
     final invalid = _options.validate();
     if (invalid != null) {
       _error = invalid;

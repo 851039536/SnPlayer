@@ -53,16 +53,18 @@ class CompressOptionsStore {
 
   static CompressOptions? _fromJson(Map<String, dynamic> raw) {
     final defaults = CompressOptions.defaults();
-    final resolution = _enumByName(
-      CompressResolution.values,
-      raw['resolution'],
-      defaults.resolution,
-    );
-    final codec = _enumByName(
-      CompressCodec.values,
-      raw['codec'],
-      defaults.codec,
-    );
+    final resolution = raw.containsKey('resolution')
+        ? _enumByNameOrNull(CompressResolution.values, raw['resolution'])
+        : defaults.resolution;
+    if (resolution == null) {
+      return null;
+    }
+    final codec = raw.containsKey('codec')
+        ? _enumByNameOrNull(CompressCodec.values, raw['codec'])
+        : defaults.codec;
+    if (codec == null) {
+      return null;
+    }
     final options = CompressOptions(
       resolution: resolution,
       videoBitrateKbps:
@@ -79,7 +81,8 @@ class CompressOptionsStore {
     return options;
   }
 
-  static T _enumByName<T extends Enum>(List<T> values, Object? raw, T fallback) {
+  /// 按枚举名解析；字段值非法/类型不符返回 null（整份配置按损坏处理，不静默回退）
+  static T? _enumByNameOrNull<T extends Enum>(List<T> values, Object? raw) {
     if (raw is String) {
       for (final value in values) {
         if (value.name == raw) {
@@ -87,7 +90,7 @@ class CompressOptionsStore {
         }
       }
     }
-    return fallback;
+    return null;
   }
 
   /// 读取上次保存的压缩参数；不存在/损坏/读取失败返回 null

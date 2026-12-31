@@ -99,9 +99,13 @@ data class VideoTransformRequest(
             } else {
                 false
             }
+            if ((videoKbps.value ?: 0) > Int.MAX_VALUE / 1000 ||
+                (audioKbps.value ?: 0) > Int.MAX_VALUE / 1000
+            ) {
+                return null
+            }
             val videoBitrateBps = videoKbps.value?.let { it * 1000 }
-            val audioBitrateBps = audioKbps.value?.let { it * 1000 }
-            // 快速模式只做关键帧对齐 + 流拷贝，不接受压缩参数（会阻断 transmux）
+            val audioBitrateBps = audioKbps.value?.let { it * 1000 }            // 快速模式只做关键帧对齐 + 流拷贝，不接受压缩参数（会阻断 transmux）
             if (fastMode && (
                     videoBitrateBps != null || audioBitrateBps != null ||
                     width.value != null || height.value != null ||
@@ -131,24 +135,37 @@ data class VideoTransformRequest(
             )
         }
 
-        /** 字段缺失返回 valid=true/value=null；存在则必须是 >0 的数值，否则 valid=false */
+        /** 字段缺失返回 valid=true/value=null；存在则必须是 >0 的整型数值，否则 valid=false */
         private fun parseOptionalPositiveInt(args: Map<*, *>, key: String): OptionalInt {
             if (!args.containsKey(key)) {
                 return OptionalInt(null, true)
             }
-            val value = (args[key] as? Number)?.toInt() ?: return OptionalInt(null, false)
+            val value = when (val raw = args[key]) {
+                is Int -> raw
+                is Long -> {
+                    if (raw > Int.MAX_VALUE) {
+                        return OptionalInt(null, false)
+                    }
+                    raw.toInt()
+                }
+                else -> return OptionalInt(null, false)
+            }
             if (value <= 0) {
                 return OptionalInt(null, false)
             }
             return OptionalInt(value, true)
         }
 
-        /** 字段缺失返回非 null 的包装（value=null）；存在则必须是 >=0 的数值，否则返回 null 表示非法 */
+        /** 字段缺失返回非 null 的包装（value=null）；存在则必须是 >=0 的整型数值，否则返回 null 表示非法 */
         private fun parseOptionalNonNegativeLong(map: Map<*, *>, key: String): ValueBox<Long?>? {
             if (!map.containsKey(key)) {
                 return ValueBox(null)
             }
-            val value = (map[key] as? Number)?.toLong() ?: return null
+            val value = when (val raw = map[key]) {
+                is Int -> raw.toLong()
+                is Long -> raw
+                else -> return null
+            }
             if (value < 0) {
                 return null
             }

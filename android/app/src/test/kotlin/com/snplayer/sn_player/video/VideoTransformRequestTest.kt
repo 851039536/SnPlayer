@@ -120,4 +120,35 @@ class VideoTransformRequestTest {
         val badType = mapOf("path" to clip.absolutePath, "startMs" to "0")
         assertNull(VideoTransformRequest.parse(baseArgs(clip).apply { put("clips", listOf(badType)) }))
     }
+
+    @Test
+    fun fractionalAndOverflowingNumbersAreRejected() {
+        val clip = tempClip()
+        // 浮点码率/时长不再被静默截断为整数
+        assertNull(
+            VideoTransformRequest.parse(
+                baseArgs(clip).apply { put("videoBitrateKbps", 500.5) }
+            )
+        )
+        assertNull(
+            VideoTransformRequest.parse(
+                baseArgs(clip).apply { put("audioBitrateKbps", 32.1) }
+            )
+        )
+        // kbps * 1000 溢出 Int 的取值范围
+        assertNull(
+            VideoTransformRequest.parse(
+                baseArgs(clip).apply { put("videoBitrateKbps", 3_000_000) }
+            )
+        )
+        val floatStart = mapOf("path" to clip.absolutePath, "startMs" to 0.5)
+        assertNull(
+            VideoTransformRequest.parse(
+                baseArgs(clip).apply { put("clips", listOf(floatStart)) }
+            )
+        )
+        // 合法 Long 仍可解析（Dart 大整数可能以 Long 传输）
+        val longArgs = baseArgs(clip).apply { put("videoBitrateKbps", 500L) }
+        assertNotNull(VideoTransformRequest.parse(longArgs))
+    }
 }

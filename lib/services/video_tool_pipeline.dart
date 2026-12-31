@@ -263,6 +263,7 @@ class VideoToolPipeline {
     }
     final decryptPassword = custom ? password : null;
     final outputPassword = custom ? password! : defaultPassword;
+    VideoEncoderCapabilities? compressionCapabilities;
     if (compressOptions != null) {
       final error = compressOptions.validate();
       if (error != null) {
@@ -270,6 +271,18 @@ class VideoToolPipeline {
           VideoToolErrorMapper.invalidOptions,
           detail: error,
         );
+      }
+      // HEVC 能力在解密前校验，避免不支持的设备白解密整个源文件（批量时逐项重复）
+      if (compressOptions.codec == CompressCodec.hevc) {
+        token?.throwIfCancelled();
+        final capabilities = await _deps.compressionCapabilities();
+        token?.throwIfCancelled();
+        if (!capabilities.hevcHardwareSupported) {
+          throw const VideoToolException(
+            VideoToolErrorMapper.videoCodecUnsupported,
+          );
+        }
+        compressionCapabilities = capabilities;
       }
     }
     final baseDisplayName = await _stages.resolveDisplayName(
@@ -342,16 +355,12 @@ class VideoToolPipeline {
           );
         }
         token?.throwIfCancelled();
-        final capabilities = compressOptions.codec == CompressCodec.hevc
-            ? await _deps.compressionCapabilities()
-            : VideoEncoderCapabilities.none;
-        token?.throwIfCancelled();
         final plan = VideoCompressPlanner.plan(
           probe: probe,
           options: compressOptions,
           mediaExtension: source.mediaExtension,
           sourcePlainBytes: sourceBytes,
-          capabilities: capabilities,
+          capabilities: compressionCapabilities ?? VideoEncoderCapabilities.none,
         );
         if (plan.skipBeforeTransform) {
           throw const VideoToolException(

@@ -1140,9 +1140,10 @@ void main() {
     );
     expect(recUnsupported.capabilityQueries, 1);
     expect(recUnsupported.specs, isEmpty);
-    expect(recUnsupported.events, isNot(contains('encrypt')));
-    expect(recUnsupported.deleted, contains(recUnsupported.decryptOuts.single));
-    expect(recUnsupported.releasedOutputs, ['/lock/out.enc']);
+    expect(recUnsupported.events, isEmpty);
+    expect(recUnsupported.decryptOuts, isEmpty);
+    expect(recUnsupported.releasedOutputs, isEmpty);
+    expect(recUnsupported.allTempPaths, isEmpty);
     expect(recUnsupported.allTempPaths.any(CacheActivityRegistry.isPinned),
         isFalse);
 

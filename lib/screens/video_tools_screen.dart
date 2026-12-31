@@ -64,8 +64,9 @@ class _VideoToolsScreenState extends State<VideoToolsScreen> {
     if (_workflow.clips.isNotEmpty) {
       return true;
     }
-    final autoAdded = widget.initialVideo == null ? 0 : 1;
-    return _workflow.compressItems.length > autoAdded;
+    // 卡片入口自动加入的当前视频不计入；其余任何用户手动加入的条目都需确认
+    final initialId = widget.initialVideo?.id;
+    return _workflow.compressItems.any((video) => video.id != initialId);
   }
 
   @override

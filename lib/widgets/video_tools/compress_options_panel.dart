@@ -73,7 +73,7 @@ class _CompressOptionsPanelState extends State<CompressOptionsPanel> {
     final hevcReady = _capabilities?.hevcHardwareSupported == true;
     final targetSize = _targetSize(options.resolution);
     final estimateText = widget.durationMs == null
-        ? '时长未知，无法估算输出大小'
+        ? '时长未知或队列内视频时长不一致，无法估算输出大小'
         : '预计输出大小约 ${FileUtils.formatFileSize(options.estimateBytes(widget.durationMs!))}（实际受设备编码器影响）';
 
     return Column(

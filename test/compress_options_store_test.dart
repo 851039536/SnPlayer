@@ -63,8 +63,34 @@ void main() {
       '"audioBitrateKbps":32,"frameRateCap":0}}',
     );
     expect(await newStore().load(), isNull);
+    await File('${dir.path}/compress_options.json').writeAsString(
+      '{"options":{"resolution":"p1080","videoBitrateKbps":500,'
+      '"audioBitrateKbps":32,"frameRateCap":0}}',
+    );
+    expect(await newStore().load(), isNull);
+    await File('${dir.path}/compress_options.json').writeAsString(
+      '{"options":{"resolution":"p720","videoBitrateKbps":500,'
+      '"audioBitrateKbps":32,"frameRateCap":0,"codec":"av1"}}',
+    );
+    expect(await newStore().load(), isNull);
     await File('${dir.path}/compress_options.json').writeAsString('not-json');
     expect(await newStore().load(), isNull);
+  });
+
+  test('恢复非推荐码率后切换分辨率保留用户码率', () async {
+    await newStore().save(CompressOptions.defaults().copyWith(
+      resolution: CompressResolution.p480,
+      videoBitrateKbps: 360,
+    ));
+
+    final workflow = VideoToolsWorkflow(compressOptionsStore: newStore());
+    addTearDown(workflow.dispose);
+    await _waitUntil(
+      () => workflow.compressOptions.resolution == CompressResolution.p480,
+      reason: '工作流恢复上次压缩参数',
+    );
+    expect(workflow.compressBitrateTouched, isTrue);
+    expect(workflow.compressOptions.videoBitrateKbps, 360);
   });
 
   test('工作流自动恢复上次压缩参数，修改选项后立即持久化', () async {
