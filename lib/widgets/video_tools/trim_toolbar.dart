@@ -103,89 +103,116 @@ class TrimToolbar extends StatelessWidget {
   ) {
     return Row(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        IconButton(
+        _buildStepButton(
           tooltip: '后退 $stepSeconds 秒',
-          visualDensity: VisualDensity.compact,
-          constraints: const BoxConstraints(
-            minWidth: AppSizes.iconButtonSm,
-            minHeight: AppSizes.iconButtonSm,
-          ),
-          iconSize: AppSizes.iconSm,
+          icon: Icons.skip_previous_rounded,
           color: colorScheme.onSurface,
           onPressed: enabled ? () => onNudge(-1) : null,
-          icon: const Icon(Icons.skip_previous_rounded),
         ),
-        DropdownButton<int>(
-          value: stepSeconds,
-          isDense: true,
-          underline: const SizedBox.shrink(),
-          style: textStyle,
-          items: VideoToolsConfig.trimStepSecondsOptions.map((seconds) {
-            return DropdownMenuItem<int>(
-              value: seconds,
-              child: Text('$seconds 秒'),
-            );
-          }).toList(),
-          onChanged: enabled
-              ? (value) {
-                  if (value != null) {
-                    onStepSecondsChanged(value);
-                  }
-                }
-              : null,
-        ),
-        IconButton(
-          tooltip: '前进 $stepSeconds 秒',
-          visualDensity: VisualDensity.compact,
-          constraints: const BoxConstraints(
-            minWidth: AppSizes.iconButtonSm,
-            minHeight: AppSizes.iconButtonSm,
+        SizedBox(
+          height: AppSizes.trimControlHeight,
+          child: Center(
+            child: DropdownButton<int>(
+              value: stepSeconds,
+              isDense: true,
+              underline: const SizedBox.shrink(),
+              style: textStyle,
+              items: VideoToolsConfig.trimStepSecondsOptions.map((seconds) {
+                return DropdownMenuItem<int>(
+                  value: seconds,
+                  child: Text('$seconds 秒'),
+                );
+              }).toList(),
+              onChanged: enabled
+                  ? (value) {
+                      if (value != null) {
+                        onStepSecondsChanged(value);
+                      }
+                    }
+                  : null,
+            ),
           ),
-          iconSize: AppSizes.iconSm,
+        ),
+        _buildStepButton(
+          tooltip: '前进 $stepSeconds 秒',
+          icon: Icons.skip_next_rounded,
           color: colorScheme.onSurface,
           onPressed: enabled ? () => onNudge(1) : null,
-          icon: const Icon(Icons.skip_next_rounded),
         ),
       ],
     );
   }
 
+  Widget _buildStepButton({
+    required String tooltip,
+    required IconData icon,
+    required Color color,
+    required VoidCallback? onPressed,
+  }) {
+    return SizedBox(
+      width: AppSizes.trimControlHeight,
+      height: AppSizes.trimControlHeight,
+      child: IconButton(
+        tooltip: tooltip,
+        padding: EdgeInsets.zero,
+        visualDensity: VisualDensity.compact,
+        constraints: const BoxConstraints.tightFor(
+          width: AppSizes.trimControlHeight,
+          height: AppSizes.trimControlHeight,
+        ),
+        iconSize: AppSizes.iconMd,
+        color: color,
+        onPressed: onPressed,
+        icon: Icon(icon),
+      ),
+    );
+  }
+
   Widget _buildSnapGroup(BuildContext context, ColorScheme colorScheme) {
-    const labelStyle = TextStyle(fontSize: AppFontSize.xs);
     return Row(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        TextButton.icon(
+        _buildSnapButton(
+          label: '设为起点',
+          icon: Icons.first_page_rounded,
+          color: colorScheme.primary,
           onPressed: enabled ? onSnapStart : null,
-          style: TextButton.styleFrom(
-            foregroundColor: colorScheme.primary,
-            visualDensity: VisualDensity.compact,
-            minimumSize: const Size(0, AppSizes.buttonHeight),
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.spacing2,
-            ),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          icon: const Icon(Icons.first_page_rounded, size: AppSizes.iconSm),
-          label: const Text('设为起点', style: labelStyle),
         ),
         const SizedBox(width: AppSpacing.spacing1),
-        TextButton.icon(
+        _buildSnapButton(
+          label: '设为终点',
+          icon: Icons.last_page_rounded,
+          color: colorScheme.tertiary,
           onPressed: enabled ? onSnapEnd : null,
-          style: TextButton.styleFrom(
-            foregroundColor: colorScheme.tertiary,
-            visualDensity: VisualDensity.compact,
-            minimumSize: const Size(0, AppSizes.buttonHeight),
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.spacing2,
-            ),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          icon: const Icon(Icons.last_page_rounded, size: AppSizes.iconSm),
-          label: const Text('设为终点', style: labelStyle),
         ),
       ],
+    );
+  }
+
+  Widget _buildSnapButton({
+    required String label,
+    required IconData icon,
+    required Color color,
+    required VoidCallback? onPressed,
+  }) {
+    return TextButton.icon(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        foregroundColor: color,
+        minimumSize: const Size(0, AppSizes.trimControlHeight),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.spacing1,
+        ),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      icon: Icon(icon, size: AppSizes.iconMd),
+      label: Text(
+        label,
+        style: const TextStyle(fontSize: AppFontSize.xs),
+      ),
     );
   }
 }

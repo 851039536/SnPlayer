@@ -68,10 +68,6 @@ class VideoToolCutFlow {
     if (_clips.atLimit) {
       return '已达到 ${VideoToolsConfig.mergeMaxClips} 个片段上限，请先删除不需要的片段后再加入。';
     }
-    // 草稿有改动时以动作冲刷结果为准，不用陈旧的已提交状态禁用按钮
-    if (_trim.draftDirty) {
-      return null;
-    }
     if (!_rangeMeetsMinimum) {
       return '请先选择有效的片段范围。';
     }
@@ -88,9 +84,6 @@ class VideoToolCutFlow {
     if (_clips.atLimit) {
       return false;
     }
-    if (_trim.draftDirty) {
-      return true;
-    }
     return _rangeMeetsMinimum && !_committedCurrentRange;
   }
 
@@ -104,10 +97,6 @@ class VideoToolCutFlow {
     }
     final source = _trim.source;
     if (source == null || _isProcessing()) {
-      return;
-    }
-    // 先提交输入框里的最新数值，确保“显示的范围”就是“加入列表的范围”
-    if (!_trim.flushDraft()) {
       return;
     }
     if (!_keyframeSnap.isInFlightFor(_trim.startMs, _trim.endMs)) {
@@ -125,9 +114,6 @@ class VideoToolCutFlow {
     final current = _trim.source;
     if (current == null || current.id != source.id) {
       _onChanged();
-      return;
-    }
-    if (!_trim.flushDraft()) {
       return;
     }
     _commitCut();

@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sn_player/models/video_item.dart';
 import 'package:sn_player/models/video_tool_options.dart';
+import 'package:sn_player/theme/app_sizes.dart';
+import 'package:sn_player/widgets/video_tools/trim_range_bar.dart';
+import 'package:sn_player/widgets/video_tools/trim_range_row.dart';
 import 'package:sn_player/widgets/video_tools/video_tools_trim_panel.dart';
 
 VideoItem _source() {
@@ -143,6 +146,43 @@ void main() {
               rowY)
           .abs(),
       lessThan(4),
+    );
+  });
+
+  testWidgets('时间轴减高约 1/3，工具条按钮放大并垂直居中', (tester) async {
+    await _pumpPanel(tester, width: 392.7 - 24 - 2);
+    expect(tester.takeException(), isNull);
+    expect(TrimTimelineMetrics.rowHeight, 44);
+    expect(tester.getSize(find.byType(TrimRangeBar)).height, 44);
+
+    final back = find.byTooltip('后退 5 秒');
+    final forward = find.byTooltip('前进 5 秒');
+    final snapStart = find.widgetWithText(TextButton, '设为起点');
+    final snapEnd = find.widgetWithText(TextButton, '设为终点');
+    expect(tester.getSize(back).height, AppSizes.trimControlHeight);
+    expect(tester.getSize(forward).height, AppSizes.trimControlHeight);
+    expect(
+      tester.getSize(snapStart.first).height,
+      greaterThanOrEqualTo(AppSizes.trimControlHeight),
+    );
+    expect(
+      tester.getSize(snapEnd.first).height,
+      greaterThanOrEqualTo(AppSizes.trimControlHeight),
+    );
+
+    final stepCenter = tester.getCenter(back).dy;
+    final dropdownCenter =
+        tester.getCenter(find.byType(DropdownButton<int>)).dy;
+    expect((dropdownCenter - stepCenter).abs(), lessThanOrEqualTo(1));
+    expect(
+      (tester.getCenter(forward).dy - stepCenter).abs(),
+      lessThanOrEqualTo(1),
+    );
+
+    final snapCenter = tester.getCenter(snapStart.first).dy;
+    expect(
+      (tester.getCenter(snapEnd.first).dy - snapCenter).abs(),
+      lessThanOrEqualTo(1),
     );
   });
 }

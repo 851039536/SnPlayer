@@ -11,11 +11,12 @@ import '../../utils/video_tool_trim_range.dart';
 class TrimTimelineMetrics {
   TrimTimelineMetrics._();
 
-  static const double trackHeight = 40;
-  static const double trackAreaHeight = 48;
+  static const double trackHeight = 24;
+  static const double trackAreaHeight = 28;
   static const double scaleHeight = 16;
   static const double rowHeight = trackAreaHeight + scaleHeight;
   static const double gripWidth = 8;
+  static const double playheadOverhang = 2;
 }
 
 /// 裁剪时间轴单行视图
@@ -137,9 +138,10 @@ class TrimTimelineRowView extends StatelessWidget {
                 if (row.index == playheadRow)
                   Positioned(
                     left: (playheadX - 1).clamp(0, width > 2 ? width - 2 : 0),
-                    top: trackTop - 3,
+                    top: trackTop - TrimTimelineMetrics.playheadOverhang,
                     width: 2,
-                    height: trackHeight + 6,
+                    height:
+                        trackHeight + TrimTimelineMetrics.playheadOverhang * 2,
                     child: ColoredBox(color: colorScheme.error),
                   ),
                 if (row.index == startRow)

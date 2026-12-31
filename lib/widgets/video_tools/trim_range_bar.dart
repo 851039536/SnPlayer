@@ -312,7 +312,7 @@ class _TrimRangeBarState extends State<TrimRangeBar> {
     final isStart = mode == _DragMode.start;
     return trimBoundaryRow(
       isStart,
-      isStart ? widget.startMs : widget.endMs,
+      isStart ? _calcStartMs : _calcEndMs,
       rows,
     );
   }

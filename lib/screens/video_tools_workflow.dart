@@ -96,9 +96,6 @@ class VideoToolsWorkflow extends ChangeNotifier {
   int get durationMs => _trim.durationMs;
   int get trimStartMs => _trim.startMs;
   int get trimEndMs => _trim.endMs;
-  String get trimStartText => _trim.startText;
-  String get trimEndText => _trim.endText;
-  int get trimDraftRevision => _trim.draftRevision;
   int get trimStepSeconds => _trim.stepSeconds;
   bool get pauseOnScrub => _trim.pauseOnScrub;
   bool get fineTrimRow => _trim.fineTrimRow;
@@ -181,23 +178,9 @@ class VideoToolsWorkflow extends ChangeNotifier {
     _trim.setError(message);
   }
 
-  /// 外部提交/改变选区（拖动时间轴等）：覆盖陈旧输入草稿
+  /// 外部改变选区（拖动时间轴等）
   void updateRange(VideoCropRange range) {
     _trim.updateRange(range);
-  }
-
-  /// 输入框按键：只更新草稿文本（不触发通知，输入框自身已显示文本）
-  void updateTrimDraft(bool isStart, String text) {
-    _trim.updateDraft(isStart, text);
-  }
-
-  /// 提交单个起止输入框（失焦/回车）：非法时恢复已提交值并报错
-  bool commitTrimField(bool isStart, String rawText) {
-    final ok = _trim.commitField(isStart, rawText);
-    if (ok && isStart) {
-      unawaited(snapTrimStartToKeyframe());
-    }
-    return ok;
   }
 
   void setPauseOnScrub(bool value) {
