@@ -35,9 +35,7 @@ internal object StreamCopyWindowCheck {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(path)
-            if (!extractor.selectTrack(audioTrackIndex)) {
-                return true
-            }
+            extractor.selectTrack(audioTrackIndex)
             if (window.firstVideoUs > 0) {
                 extractor.seekTo(window.firstVideoUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }
@@ -66,9 +64,7 @@ internal object StreamCopyWindowCheck {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(path)
-            if (!extractor.selectTrack(videoTrackIndex)) {
-                return null
-            }
+            extractor.selectTrack(videoTrackIndex)
             if (startUs != null && startUs > 0) {
                 extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }
